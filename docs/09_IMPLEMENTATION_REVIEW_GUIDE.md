@@ -57,7 +57,7 @@ This document was prepared for **independent architectural and game-design revie
 
 ## 2. Original User-Authored Hero Mechanics (Intent, Not Numerical Specs)
 
-Full mechanics for **Heroes 1–15** live in [`docs/02_HERO_DESIGNS.md`](02_HERO_DESIGNS.md) (`4` implemented: **1 Miravel / Hero Luís**, **6 Ogre**, **8 Old Man Swordsman**, **11 Chain Laser Shooter**; `11` documented-only future heroes).
+Full mechanics for **Heroes 1–16** live in [`docs/02_HERO_DESIGNS.md`](02_HERO_DESIGNS.md) (`4` implemented: **1 Miravel / Hero Luís**, **6 Ogre**, **8 Old Man Swordsman**, **11 Chain Laser Shooter**; `12` documented-only future heroes, with the complete Hero 16 specification in [`docs/12_HERO_16_FPS_SPEC.md`](12_HERO_16_FPS_SPEC.md)).
 
 ---
 
@@ -122,7 +122,7 @@ Run `Moba.LaneSlice.LaneEditor.RunBalanceExperiments` to write `prototype/Artifa
 
 ## 7. Unresolved Design Questions & Exposed `LaneTuning` Flags
 
-Check [`docs/05_OPEN_QUESTIONS.md`](05_OPEN_QUESTIONS.md) for all open questions across Heroes 1–15, map/team format (`5v5` vs. `6v6`), trees vs. bushes, and engine direction (Unity trial vs. UE5). Six policy questions are exposed directly on `LaneTuning`:
+Check [`docs/05_OPEN_QUESTIONS.md`](05_OPEN_QUESTIONS.md) for all open questions across Heroes 1–16, map/team format (`5v5` vs. `6v6`), trees vs. bushes, and engine direction (Unity trial vs. UE5). Six policy questions are exposed directly on `LaneTuning`:
 
 - `ogreImmuneDuringRecovery = true`
 - `ogreRStacksCursePerStrike = false`

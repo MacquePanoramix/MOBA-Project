@@ -18,7 +18,7 @@
 
 ## Roster design philosophy
 
-The fifteen hero concepts explore different ways to move, attack, farm, control units, and warp an encounter (including non-conventional control schemes such as RTS multi-unit micro, continuous flight steering, and twin-stick WASD shooting):
+The sixteen hero concepts explore different ways to move, attack, farm, control units, and warp an encounter (including non-conventional control schemes such as RTS multi-unit micro, continuous flight steering, twin-stick WASD shooting, and first-person shooter gunplay):
 
 1. **Luís:** sustain, orb denial, illusion mind games, anti-casting curse, escalating zone/channel teamfight.
 2. **All-Passive Hero:** Q/W/E/R all passive; satisfy behavioral triggers and overlap buffs to enter a strong state.
@@ -35,6 +35,7 @@ The fifteen hero concepts explore different ways to move, attack, farm, control 
 13. **Kobold King:** RTS-controlled hero with three periodic kobold servants (Whip slow, Sling stun, Spear armor-shred) gaining proximity buffs and creep/monster bonus gold, plus R heart-attack succession body-swap into a selected servant.
 14. **Mr. Random:** receives an entire custom modular procedurally generated Passive + Q/W/E/R kit at match start with soft internal synergy and soft lane-position affinity.
 15. **Twin-Stick Shooter Roguelike:** WASD movement (no Stop) + continuous cursor-aimed physical projectiles; begins with 0 active abilities and drafts 3–4 rarity-driven new abilities/upgrades per level into RMB, Shift, Q, and E (Ultimate).
+16. **FPS *(Provisional Name)*:** first-person shooter perspective (`WASD` + immediate mouse aim, jump/crouch, manaless ammo/fuel, default handgun + guaranteed-crit knife) with a permanent pre-match `64`-combination loadout across Tactical Equipment (`Explosive Grenade`/`Smoke Grenade`/`C4`/`Flashbang`), Primary Weapons (`Assault Rifle`/`Shotgun`/`Submachine Gun`/`Marksman Rifle`), and Heavy Arsenal (`Sniper Rifle` with private extended scope vision / `Bazooka` / `Heavy Machine Gun` / `Flamethrower`).
 
 ## Failure shapes to watch
 

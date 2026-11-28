@@ -1,4 +1,4 @@
-# Fifteen Hero Concepts — User-Authored Mechanics
+# Sixteen Hero Concepts — User-Authored Mechanics
 
 These are **working transcriptions of Luís's hero designs**. Each kit records the mechanics he described and flags tentative numbers and open questions. Design feedback appears at the end.
 
@@ -546,6 +546,40 @@ Acquired abilities fill slots in acquisition order (all default bindings compati
 
 ---
 
+## 16. FPS *(Provisional Name)*
+
+*Status: Documented concept for future roster — **do not implement yet.** Conceptual mechanics, loadout structure, friendly-fire/on-hit rules, and qualitative scaling relationships are approved; numerical parameters and marked implementation questions remain provisional/undecided. Complete canonical specification: [`docs/12_HERO_16_FPS_SPEC.md`](12_HERO_16_FPS_SPEC.md).*
+
+### Core concept & permanent pre-match loadout (`64` combinations)
+- Brings traditional first-person shooter gameplay (`WASD` directional movement with fixed backward penalty, normalized diagonal input safeguard, immediate `Mouse` camera rotation, fixed-height `Spacebar` jump, `Ctrl` crouch, **no sprint**) into the shared MOBA battlefield while retaining shared attributes (zero universal bonuses), items, gold/XP, mitigation, CC, terrain, fog of war, objectives, and team combat.
+- Supports **mobile gunslinger**, **precision marksman**, **heavy weapons specialist**, **tactical specialist**, **demolition expert**, and **close-range fighter** identities via post-hero-select, pre-match permanent selection (**cannot change mid-match**; visible to allies and enemies on the scoreboard once the match begins):
+  - **1 of 4 Tactical Equipment (`2`):** `Explosive Grenade`, `Smoke Grenade`, `C4`, or `Flashbang`.
+  - **1 of 4 Primary Weapons (`3`):** `Assault Rifle`, `Shotgun`, `Submachine Gun`, or `Marksman Rifle`.
+  - **1 of 4 Heavy Weapons / Ultimate (`4`):** `Sniper Rifle`, `Bazooka`, `Heavy Machine Gun`, or `Flamethrower`.
+- **Resource model:** **Manaless** (Mana and RCR grant zero resource benefit; no secondary Energy bar). Managed via fixed handgun/temporary weapon magazines, fixed Flamethrower fuel capacity, temporary availability durations (timers keep ticking during CC; enter cooldown when emptied, expired, switched/unequipped, or on death with unused ammo forfeited), reloads, equip animations (`Availability` starts only *after* equip finishes), and cooldowns.
+
+### Kit summary
+- **Passive — First-Person Combat (Default Handgun + FPS Rules):** Always available whenever no temporary weapon is equipped (`1` returns; re-pressing `2`/`3`/`4` unequips back to handgun except C4 detonate override). Unlimited reserve ammo; `R` reloads (**AGI** bounded diminishing returns; interrupted by Knife, switching, or action-blocking CC — must restart cleanly); **Physical** damage (**AD** Linear); fires continuously while holding `LMB` including semiauto-style weapons (**AS** Global AS `sqrt` curve); zero random crits (guaranteed fixed-multiplier aim headshots); movement accuracy penalty (**AGI** bounded, never `0`, stationary unscaled, airborne penalty); recoil (**STR** bounded, never `0`); fixed distance falloff (except Sniper); bullets stop on 1st enemy unit, pass through allies, blocked by terrain.
+- **Ability 1 — Knife (`RMB` while holding handgun):** Fixed-range **Physical** melee always critically striking with fixed multiplier; `0 Mana` / `0 ammo`; low cooldown (**AS** Global AS curve only — **AH & AGI do not reduce Knife CD**); triggers basic-attack & on-hit effects; interrupts reload; shares brief action lockout with handgun while keeping independent cooldowns; higher ranks boost damage and lower base CD.
+- **Ability 2 — Tactical Equipment (`2`, `1` use per availability window):**
+  - **Option A — Explosive Grenade:** Throwable **Physical** AoE with outer-edge falloff and **full friendly fire & self-damage**; **AD** Linear, **INT** Bounded radius.
+  - **Option B — Smoke Grenade:** Vision-blocking cloud for **all** teams including allies (inside↔outside block, MOBA + FPS vision; projectiles/abilities still pass through); **INT** Bounded radius, **INT** **Linear** duration.
+  - **Option C — C4:** Place with `2` → returns to handgun → `2` remotely detonates; max `1` persistent charge; enemy-destroyable; cooldown starts on detonation/destruction; survives FPS death & usable post-respawn (not while dead; fountain does not affect); **Physical** AoE with outer-edge falloff and **full FF & self-damage** (**AD** Linear, **INT** Bounded radius).
+  - **Option D — Flashbang:** Directional blind blocked by obstacles (stronger when facing, weaker when turned away) affecting allies, enemies, and self (removes MOBA personal & allied vision; allows movement & casts); **INT** Bounded radius & duration.
+- **Ability 3 — Primary Weapon (`3`, `RMB` = fixed-MS ADS zoom/accuracy):**
+  - **Option A — Assault Rifle:** Versatile medium-range sustained **Physical**; moderate long-range falloff.
+  - **Option B — Shotgun:** Close-range multi-pellet burst; substantial distance falloff; independent per-pellet miss/body/headshot check; fixed base pellet spread (AGI reduces only movement penalty); on-hit triggers **at most once per target per shot**.
+  - **Option C — Submachine Gun:** High fire rate, relatively good moving accuracy, close-range sustained output, heavy distance falloff.
+  - **Option D — Marksman Rifle:** Deliberate longer-range precision, lower moving accuracy than SMG, **no** Sniper extended FoW scope vision.
+- **Ability 4 — Heavy Arsenal (`4`):**
+  - **Option A — Sniper Rifle:** `1` bullet per activation (instant CD on fire), **zero** distance falloff, high fixed headshot multiplier, **pierces enemies** (blocked by terrain; passes allies), **private extended scope vision** across unobstructed lines of sight (never revealed to allies or allied minimap), scope sway reduced by **STR** (bounded, never `0`); **AD** Linear, **STR** recoil, **AGI** equip/move-accuracy, no separate AS effect.
+  - **Option B — Bazooka:** `1` visible travelling rocket (avoidable; instant CD on fire), **Physical** AoE with outer falloff & **full FF & self-damage**; **AD** Linear, **INT** Bounded radius.
+  - **Option C — Heavy Machine Gun:** Large fixed mag, gradual spin-up, noticeable equipped MS penalty (**STR** bounded reduction, never zero, distinct from fixed ADS MS penalty), **AD** Linear, **AS** Global AS max fire rate, **STR** bounded recoil.
+  - **Option D — Flamethrower:** Continuous hold-`LMB` close-range **Magical** AoE draining fixed fuel + lingering burn with **full FF** (direct & burn); **AD** Linear direct dmg, **AS** Global AS accelerates **both** fuel consumption & direct tick rate without granting extra fuel, **INT** Bounded area & burn duration.
+- **AH, Item & Match State Rules:** **AH** speeds cooldowns of Abilities `2`/`3`/`4` only (not Knife, equip, reload, mag size, or availability duration). Fountain refills handgun only. Enemies spotted exclusively through Sniper scope stay hidden from allied minimaps. See [`docs/12_HERO_16_FPS_SPEC.md`](12_HERO_16_FPS_SPEC.md) for all scaling/item/death/HUD tables and open provisional questions.
+
+---
+
 ## Design feedback (non-canonical)
 
 - Luís: orb denial, W/E interaction and escalating R are standouts; avoid overwhelming raw amplification.
@@ -560,3 +594,4 @@ Acquired abilities fill slots in acquisition order (all default bindings compati
 - Kobold King: cohesive RTS-micro pet hero where each servant fills a distinct combat job (slow line, ranged stun, piercing armor-shred nuke) and R's succession cheat-death turns servant positioning into a tense escape/bait mechanic; requires multi-unit selection controls beyond single-hero MOBA input.
 - Mr. Random & Twin-Stick Shooter Roguelike: complementary roguelike pillars separated cleanly by pre-match full-kit roll (Mr. Random) vs. level-by-level acquisition + WASD/cursor control (Twin-Stick); our context-aware control profiles and data-driven ability cards are designed to accommodate both without rewriting shared input systems.
 - Mr. Random: high-replayability roguelike-style kit concept; needs strict per-slot power-budget constraints and readable auto-generated tooltips/telegraphs so opponents aren't blindsided by illegible spells.
+- FPS (Hero 16): bold genre-crossing first-person shooter concept with high tactical identity (`64` permanent pre-match loadouts, deliberate FF/ammo/reload risk, private Sniper scope FoW); preserve every asymmetric tradeoff via live playtesting and model its `WASD`/`1..4`/`Ctrl`/`Space` inputs inside a dedicated mutually exclusive `ControlContext` later rather than warping conventional top-down heroes.

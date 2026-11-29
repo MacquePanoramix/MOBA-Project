@@ -79,9 +79,10 @@ namespace Moba.LaneSlice
             float itemMaxMana = 0f, itemManaRegen = 0f, itemPctManaRegen = 0f, itemRcr = 0f;
             ItemPassiveFlags rawPassives = ItemPassiveFlags.None;
 
-            for (int i = 0; i < h.items.Length; i++)
+            for (int i = -1; i < h.items.Length; i++)
             {
-                if (h.items[i] == 0 || !LaneItems.TryGet(h.items[i], out LaneItemDef item)) continue;
+                int slotItemId = i < 0 ? h.starterItemId : h.items[i];
+                if (slotItemId == 0 || !LaneItems.TryGet(slotItemId, out LaneItemDef item)) continue;
                 itemHp += item.AddMaxHp;
                 itemAd += item.AddAttackDamage;
                 itemAs += item.AddAttackSpeed;
@@ -169,10 +170,23 @@ namespace Moba.LaneSlice
             h.cooldownReduction = h.abilityHaste / (100f + h.abilityHaste);
             h.armor = baseArmor + itemArmor + swordBonus - swordShred - moltenShred + h.cowardShieldBonus;
             h.magicResist = baseMr + itemMr + swordBonus - swordShred - moltenShred + h.cowardShieldBonus;
-            h.regenRate = baseRegen + itemRegen;
+            float vitalityRegen = h.vitalityBuffTimer > 0f
+                ? tuning.vitalityBuffFlatRegen + h.maxHp * tuning.vitalityBuffPctMaxHpRegen
+                : 0f;
+            h.regenRate = baseRegen + itemRegen + vitalityRegen;
             h.healPower = Mathf.Max(0.1f, 1f + itemHeal + ovHeal + h.takedownHealBonus);
             h.itemAlliedAuraRegen = itemAuraRegen;
-            h.moveSpeed = baseSpeed + itemSpeed + h.momentumBonus + h.slipperyBonus;
+            float buffSpeedMult = 1f;
+            if (h.wandererBuffTimer > 0f && h.lastHeroDamageAge >= 4.0f && h.lastCombatDealtHeroAge >= 4.0f)
+            {
+                buffSpeedMult += tuning.wandererBuffSpeedBonus;
+            }
+            if (h.trailblazerTimer > 0f && h.HasPassive(ItemPassiveFlags.Trailblazer) &&
+                h.lastHeroDamageAge >= 3.0f && h.lastCombatDealtHeroAge >= 3.0f && IsInTrailblazerZone(h))
+            {
+                buffSpeedMult += tuning.trailblazerSpeedBonus * ComputeHatchetLaneSafeguard(h);
+            }
+            h.moveSpeed = (baseSpeed + itemSpeed + h.momentumBonus + h.slipperyBonus) * buffSpeedMult;
             h.turnRate = turnRate;
 
             h.resourceKind = GetHeroResourceKind(h.heroId);
@@ -260,7 +274,50 @@ namespace Moba.LaneSlice
             if (!tuning.isStandardMode || matchTime >= 0f)
             {
                 h.goldExact += tuning.passiveGoldPerSecond * dt;
+                if (h.HasPassive(ItemPassiveFlags.GuidingFlame))
+                {
+                    h.goldExact += tuning.lanternGuidingFlameGps * ComputeLanternSoftAbuseMult(h) * dt;
+                }
             }
+            if (h.HasPassive(ItemPassiveFlags.Companionship))
+            {
+                if (h.lanternCharges < tuning.lanternMaxCharges)
+                {
+                    h.lanternChargeTimer += dt;
+                    while (h.lanternChargeTimer >= tuning.lanternChargeSeconds && h.lanternCharges < tuning.lanternMaxCharges)
+                    {
+                        h.lanternChargeTimer -= tuning.lanternChargeSeconds;
+                        h.lanternCharges++;
+                    }
+                }
+                else
+                {
+                    h.lanternChargeTimer = 0f;
+                }
+            }
+            else
+            {
+                h.lanternCharges = 0;
+                h.lanternChargeTimer = 0f;
+            }
+
+            if (h.wardCharges < tuning.wardMaxCharges)
+            {
+                float rechargeDur = h.HasPassive(ItemPassiveFlags.GuidingLight)
+                    ? tuning.wardChargeLanternSeconds
+                    : tuning.wardChargeNormalSeconds;
+                h.wardChargeTimer += dt;
+                while (h.wardChargeTimer >= rechargeDur && h.wardCharges < tuning.wardMaxCharges)
+                {
+                    h.wardChargeTimer -= rechargeDur;
+                    h.wardCharges++;
+                }
+            }
+            else
+            {
+                h.wardChargeTimer = 0f;
+            }
+
             h.cdQ = Mathf.Max(0f, h.cdQ - dt);
             h.cdW = Mathf.Max(0f, h.cdW - dt);
             h.cdE = Mathf.Max(0f, h.cdE - dt);
@@ -298,8 +355,37 @@ namespace Moba.LaneSlice
             h.healReceivedMult = 1f;
             ReapplyActiveZonesOnHero(h);
 
-            // Timers: damage age, Momentum Greaves, Shield, Grievous, Slippery Trickster, First Strike
+            // Timers: damage age, Momentum Greaves, Shield, Grievous, Slippery Trickster, First Strike, Stage F Buffs/Trailblazer
             h.lastHeroDamageAge += dt;
+            h.lastCombatDealtHeroAge += dt;
+            if (h.bushRevealTimer > 0f) h.bushRevealTimer = Mathf.Max(0f, h.bushRevealTimer - dt);
+
+            bool stageFBuffChanged = false;
+            if (h.vitalityBuffTimer > 0f)
+            {
+                h.vitalityBuffTimer = Mathf.Max(0f, h.vitalityBuffTimer - dt);
+                if (h.vitalityBuffTimer <= 0f) stageFBuffChanged = true;
+            }
+            if (h.wandererBuffTimer > 0f)
+            {
+                h.wandererBuffTimer = Mathf.Max(0f, h.wandererBuffTimer - dt);
+                if (h.wandererBuffTimer <= 0f) stageFBuffChanged = true;
+            }
+            if (h.trailblazerTimer > 0f)
+            {
+                h.trailblazerTimer = Mathf.Max(0f, h.trailblazerTimer - dt);
+                stageFBuffChanged = true;
+            }
+            if (h.hatchetMomentumStacks > 0 && matchTime - h.hatchetLastCampClearTime >= tuning.hatchetDecayDelay)
+            {
+                h.hatchetDecayAccum += dt;
+                if (h.hatchetDecayAccum >= tuning.hatchetDecayInterval)
+                {
+                    h.hatchetDecayAccum -= tuning.hatchetDecayInterval;
+                    h.hatchetMomentumStacks = Mathf.Max(0, h.hatchetMomentumStacks - 1);
+                }
+            }
+            if (stageFBuffChanged) RecalcHeroStats(h, preserveHpRatio: true);
             if (h.fountainRushCd > 0f) h.fountainRushCd = Mathf.Max(0f, h.fountainRushCd - dt);
             bool inFountainNow = map.IsInFountain(h.team, h.motor.Position);
             if (tuning.isStandardMode)
@@ -1081,6 +1167,15 @@ namespace Moba.LaneSlice
             }
         }
 
+        private bool IsInTrailblazerZone(HeroState h)
+        {
+            if (h == null) return false;
+            Vector2 p = h.motor.Position;
+            if (map.IsInRiver(p)) return true;
+            if (!tuning.isStandardMode || Mathf.Abs(p.x) <= 58f || Mathf.Abs(p.y) >= 46f) return true;
+            return false;
+        }
+
         private float GetTargetMaxHp(LaneTargetKind kind, int targetId)
         {
             if (kind == LaneTargetKind.Hero)
@@ -1096,6 +1191,11 @@ namespace Moba.LaneSlice
                 {
                     if (minions[i].id == targetId) return minions[i].maxHp;
                 }
+            }
+            else if (kind == LaneTargetKind.Monster)
+            {
+                MonsterState mon = FindMonsterById(targetId);
+                if (mon != null) return mon.maxHp;
             }
             return 0f;
         }
@@ -1142,6 +1242,22 @@ namespace Moba.LaneSlice
                 if (tower != null && tower.id == targetId)
                 {
                     DealDamageToTower(tower, dmg, attacker.id, attacker.team);
+                }
+            }
+            else if (kind == LaneTargetKind.Monster)
+            {
+                MonsterState mon = FindMonsterById(targetId);
+                if (mon != null && mon.hp > 0f)
+                {
+                    DealDamageToMonster(mon, dmg, isMagic, attacker.id);
+                }
+            }
+            else if (kind == LaneTargetKind.Ward)
+            {
+                WardState w = FindWardById(targetId);
+                if (w != null && w.team != attacker.team && w.hp > 0)
+                {
+                    DamageWard(w, attacker);
                 }
             }
         }
@@ -1678,6 +1794,12 @@ namespace Moba.LaneSlice
                     DealDamageToMinion(minions[i], outerDmg, false, h.id, h.team);
                 }
             }
+            for (int i = 0; i < monsters.Count; i++)
+            {
+                int zone = ClassifyOgreQZone(monsters[i].motor.Position, origin, fwd, centralRange, centralHalfW, outerRange, totalHalfW);
+                if (zone == 1) DealDamageToMonster(monsters[i], centralDmg, false, h.id, isAoe: true);
+                else if (zone == 2) DealDamageToMonster(monsters[i], outerDmg, false, h.id, isAoe: true);
+            }
 
             PushEvent(isCritBanner ? LaneEventKind.OgreStrike : LaneEventKind.OgreSlam, h.team, origin, fwd, centralRange, centralDmg,
                 isCritBanner ? $"CRIT {Mathf.RoundToInt(centralDmg)}!" : "CENTRAL");
@@ -1717,6 +1839,13 @@ namespace Moba.LaneSlice
                     minions[i].motor = new MovementMotor(moved, minions[i].motor.HeadingDegrees);
                 }
             }
+            for (int i = 0; i < monsters.Count; i++)
+            {
+                if (IsInCone(monsters[i].motor.Position, origin, fwd, wRange + 0.35f, tuning.ogreWArcCos))
+                {
+                    DealDamageToMonster(monsters[i], dmg, false, h.id, isAoe: true);
+                }
+            }
 
             PushEvent(isCritBanner ? LaneEventKind.OgreStrike : LaneEventKind.OgreSweep, h.team, origin, fwd, wRange, dmg,
                 isCritBanner ? $"CRIT {Mathf.RoundToInt(dmg)}!" : string.Empty);
@@ -1749,6 +1878,13 @@ namespace Moba.LaneSlice
                 {
                     DealDamageToMinion(minions[i], dmg, false, h.id, h.team);
                     minions[i].stunTimer = Mathf.Max(minions[i].stunTimer, stun);
+                }
+            }
+            for (int i = 0; i < monsters.Count; i++)
+            {
+                if (Vector2.Distance(monsters[i].motor.Position, origin) <= eRadius + monsters[i].radius)
+                {
+                    DealDamageToMonster(monsters[i], dmg, false, h.id, isAoe: true);
                 }
             }
 
@@ -1807,6 +1943,13 @@ namespace Moba.LaneSlice
                             closestMinionId = minions[i].id;
                         }
                     }
+                }
+            }
+            for (int i = 0; i < monsters.Count; i++)
+            {
+                if (IsInCone(monsters[i].motor.Position, origin, fwd, tuning.swordsmanQRange + monsters[i].radius, tuning.swordsmanQArcCos))
+                {
+                    DealDamageToMonster(monsters[i], dmg, false, h.id, isAoe: true);
                 }
             }
 

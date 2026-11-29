@@ -198,11 +198,11 @@ namespace Moba.LaneSlice
 
         private static void CheckStageCIconsAndCatalogQuery()
         {
-            Assert(LaneItems.Catalog.Length == 44, $"Expected 44-item catalog, got {LaneItems.Catalog.Length}");
+            Assert(LaneItems.Catalog.Length == 47, $"Expected 47-item catalog, got {LaneItems.Catalog.Length}");
             Assert(LaneItemCatalogQuery.AllStatFilters.Length == 15,
                 $"Expected all 15 stat filters, got {LaneItemCatalogQuery.AllStatFilters.Length}");
 
-            // 1. All 44 item icons generate cleanly at 64x64
+            // 1. All 47 item icons generate cleanly at 64x64
             for (int i = 0; i < LaneItems.Catalog.Length; i++)
             {
                 Texture2D icon = LaneItemIcons.GetIcon(LaneItems.Catalog[i].Id);
@@ -211,9 +211,9 @@ namespace Moba.LaneSlice
             }
 
             // 2. Zero role lockouts & complete catalog availability
-            var results = new List<LaneItemDef>(48);
+            var results = new List<LaneItemDef>(52);
             LaneItemCatalogQuery.FilterItems(ItemBrowseTab.All, ItemStatFilter.None, "", results);
-            Assert(results.Count == 44, $"Unfiltered catalog returns all 44 items, got {results.Count}");
+            Assert(results.Count == 47, $"Unfiltered catalog returns all 47 items, got {results.Count}");
 
             // 3. Every one of the 15 stat filters matches >= 1 item
             for (int f = 0; f < LaneItemCatalogQuery.AllStatFilters.Length; f++)
@@ -261,7 +261,7 @@ namespace Moba.LaneSlice
 
             // 7. Category tab counts
             LaneItemCatalogQuery.FilterItems(ItemBrowseTab.Starters, ItemStatFilter.None, "", results);
-            Assert(results.Count == 5, $"Expected 5 starters, got {results.Count}");
+            Assert(results.Count == 8, $"Expected 8 starters, got {results.Count}");
             LaneItemCatalogQuery.FilterItems(ItemBrowseTab.Provisional, ItemStatFilter.None, "", results);
             Assert(results.Count == 17, $"Expected 17 provisional items, got {results.Count}");
 

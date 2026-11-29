@@ -847,9 +847,31 @@ namespace Moba.LaneSlice
             GUILayout.EndHorizontal();
             GUILayout.EndVertical();
 
-            // Right: Gold & Inventory
-            GUILayout.BeginVertical(GUILayout.Width(190f));
-            GUILayout.Label($"<b>Gold: <color=#ffdf5c>{h.gold}g</color></b>");
+            // Right: Gold, Starter Slot, Shared Wards & 6 Regular Slots
+            GUILayout.BeginVertical(GUILayout.Width(214f));
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"<b>Gold: <color=#ffdf5c>{h.gold}g</color></b>", GUILayout.Width(86f));
+            if (GUILayout.Button($"[5]Obs:{h.wardCharges}", GUILayout.Width(58f), GUILayout.Height(18f)))
+            {
+                scene.IssueLocalOrder(new LaneOrder { team = localTeam, kind = LaneOrderKind.PlaceObserverWard, point = new Vector2(h.x, h.y) });
+            }
+            if (GUILayout.Button($"[6]Sen", GUILayout.Width(52f), GUILayout.Height(18f)))
+            {
+                scene.IssueLocalOrder(new LaneOrder { team = localTeam, kind = LaneOrderKind.PlaceSentryWard, point = new Vector2(h.x, h.y) });
+            }
+            GUILayout.EndHorizontal();
+            if (h.starterItemId > 0 && LaneItems.TryGet(h.starterItemId, out LaneItemDef sDef))
+            {
+                string stMeta = h.lanternCharges > 0 ? $" ({h.lanternCharges}c)" : (h.hatchetMomentumStacks > 0 ? $" (x{h.hatchetMomentumStacks})" : "");
+                GUILayout.Label($"<color=#ffcf68>Starter:</color> {sDef.Name}{stMeta}", sheetSectionStyle);
+            }
+            else if (h.vitalityBuffTimer > 0f || h.wandererBuffTimer > 0f || h.trailblazerTimer > 0f)
+            {
+                string bTxt = h.vitalityBuffTimer > 0f ? $"Vit {h.vitalityBuffTimer:0}s " : "";
+                if (h.wandererBuffTimer > 0f) bTxt += $"Wan {h.wandererBuffTimer:0}s ";
+                if (h.trailblazerTimer > 0f) bTxt += $"Trl {h.trailblazerTimer:0}s";
+                GUILayout.Label($"<color=#8dff9e>{bTxt.Trim()}</color>", sheetSectionStyle);
+            }
             bool canShopNow = h.phase == LanePhase.Dead || h.inFountain;
             for (int row = 0; row < 2; row++)
             {
@@ -1038,7 +1060,24 @@ namespace Moba.LaneSlice
             for (int i = 0; i < snap.minions.Count; i++)
             {
                 MinionSnap m = snap.minions[i];
+                bool vis = m.team == localTeam || (localTeam == LaneTeam.Blue ? m.visibleToBlue : m.visibleToRed);
+                if (!vis) continue;
                 Dot(m.x, m.y, 3f, m.team == LaneTeam.Blue ? new Color(0.5f, 0.85f, 1f) : new Color(1f, 0.5f, 0.5f));
+            }
+            for (int i = 0; i < snap.monsters.Count; i++)
+            {
+                MonsterSnap mon = snap.monsters[i];
+                if (mon.hp <= 0f) continue;
+                bool vis = !snap.isStandardMode || (localTeam == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed);
+                Color mc = mon.isRiverWanderer ? new Color(0.35f, 0.92f, 0.96f) : (mon.isBuff ? new Color(0.95f, 0.65f, 0.25f) : new Color(0.60f, 0.72f, 0.45f));
+                Dot(mon.x, mon.y, mon.isBuff || mon.isRiverWanderer ? 5f : 3.5f, vis ? mc : new Color(0.35f, 0.40f, 0.35f, 0.5f));
+            }
+            for (int i = 0; i < snap.wards.Count; i++)
+            {
+                WardSnap w = snap.wards[i];
+                bool vis = w.team == localTeam || (localTeam == LaneTeam.Blue ? w.visibleToBlue : w.visibleToRed);
+                if (!vis) continue;
+                Dot(w.x, w.y, 4f, w.isSentry ? new Color(0.55f, 0.65f, 1f) : new Color(0.95f, 0.90f, 0.35f));
             }
             for (int i = 0; i < snap.orbs.Count; i++)
             {
@@ -1046,7 +1085,8 @@ namespace Moba.LaneSlice
                 Dot(o.x, o.y, 4f, Color.green);
             }
             if (self != null && self.phase != LanePhase.Dead) Dot(self.x, self.y, 7f, Color.yellow);
-            if (enemy != null && enemy.phase != LanePhase.Dead && !enemy.invisible) Dot(enemy.x, enemy.y, 7f, new Color(1f, 0.45f, 0.1f));
+            bool enemyVis = enemy != null && enemy.phase != LanePhase.Dead && (localTeam == LaneTeam.Blue ? enemy.visibleToBlue : enemy.visibleToRed);
+            if (enemyVis) Dot(enemy.x, enemy.y, 7f, new Color(1f, 0.45f, 0.1f));
         }
 
         private void DrawHeroSheetDrawer(HeroSnap liveSelf, bool inMatch)

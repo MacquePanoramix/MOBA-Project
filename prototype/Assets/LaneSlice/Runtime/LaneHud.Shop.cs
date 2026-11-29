@@ -536,12 +536,38 @@ namespace Moba.LaneSlice
 
         private void DrawShopInventoryBar(HeroSnap h, float innerW, bool canShopHere)
         {
-            float slotW = Mathf.Floor((innerW - 120f - 5f * 5f) / LaneItems.MaxSlots);
+            float slotW = Mathf.Floor((innerW - 220f - 5f * 5f) / LaneItems.MaxSlots);
             GUILayout.BeginHorizontal(cardBoxStyle, GUILayout.Height(62f));
             int owned = 0;
             for (int i = 0; i < h.items.Length; i++) if (h.items[i] > 0) owned++;
             GUILayout.Label($"<b>Inventory ({owned}/{LaneItems.MaxSlots})</b>\n<color=#9fb0c2>Sell {Mathf.RoundToInt(LaneItems.SellRefundRatio * 100f)}%</color>",
-                sheetSectionStyle, GUILayout.Width(100f));
+                sheetSectionStyle, GUILayout.Width(92f));
+
+            // Permanent Dedicated Starter Slot (never occupies regular 6 slots)
+            if (h.starterItemId > 0 && LaneItems.TryGet(h.starterItemId, out LaneItemDef starterDef))
+            {
+                bool locked = snap != null && snap.isStandardMode && snap.baseGatesOpen;
+                GUILayout.BeginHorizontal(sheetFactPillStyle, GUILayout.Width(112f), GUILayout.Height(46f));
+                if (GUILayout.Button(LaneItemIcons.GetIcon(starterDef.Id), GUILayout.Width(28f), GUILayout.Height(34f)))
+                {
+                    selectedShopItemId = starterDef.Id;
+                    focusedShopTreeItemId = starterDef.Id;
+                }
+                GUILayout.Label($"<color=#ffcf68><b>STARTER</b></color>{(locked ? " [LOCK]" : "")}\n{(starterDef.Name.Length > 12 ? starterDef.Name.Substring(0, 11) + "…" : starterDef.Name)}",
+                    sheetSectionStyle);
+                GUILayout.EndHorizontal();
+                Rect sRect = GUILayoutUtility.GetLastRect();
+                if (Event.current.type == EventType.Repaint && sRect.Contains(Event.current.mousePosition))
+                {
+                    SetHoverTooltip(LaneHeroSheet.BuildItemTooltip(starterDef, false), GUIUtility.GUIToScreenPoint(sRect.position), sRect.size);
+                }
+            }
+            else
+            {
+                bool gatesOpen = snap != null && snap.isStandardMode && snap.baseGatesOpen;
+                GUILayout.Box(gatesOpen ? "<color=#6a7788>Starter [LOCKED]</color>" : "<color=#7dd8ff>Starter Slot\n(Open until -30s)</color>",
+                    sheetFactPillStyle, GUILayout.Width(112f), GUILayout.Height(46f));
+            }
 
             for (int s = 0; s < LaneItems.MaxSlots; s++)
             {
@@ -597,6 +623,31 @@ namespace Moba.LaneSlice
             {
                 shopFeedback = "Move inside your Fountain (or wait while Dead) to buy items.";
                 shopFeedbackTimer = 2.0f;
+                return;
+            }
+            if (target.IsStarter && snap != null && snap.isStandardMode)
+            {
+                if (snap != null && snap.isStandardMode && snap.baseGatesOpen)
+                {
+                    shopFeedback = "Starter item became permanent when base gates opened (-30s).";
+                    shopFeedbackTimer = 2.0f;
+                    return;
+                }
+                if (h.starterItemId != 0)
+                {
+                    shopFeedback = "Starter slot already filled (use Undo before -30s to switch).";
+                    shopFeedbackTimer = 2.0f;
+                    return;
+                }
+                if (h.gold < target.Cost)
+                {
+                    shopFeedback = $"Need {target.Cost}g (have {h.gold}g).";
+                    shopFeedbackTimer = 2.0f;
+                    return;
+                }
+                scene.SendLocalBuyItemSmart(target.Id);
+                shopFeedback = $"Equipped Starter: {target.Name}";
+                shopFeedbackTimer = 2.2f;
                 return;
             }
             AutoPurchasePlan plan = LaneItems.ResolveAutoPurchase(target.Id, h.items, h.gold);

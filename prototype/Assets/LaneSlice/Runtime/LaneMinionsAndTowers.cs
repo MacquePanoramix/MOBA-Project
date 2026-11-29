@@ -1007,6 +1007,22 @@ namespace Moba.LaneSlice
                     DealDamageToTower(tower, p.damage, p.sourceHeroId, p.team);
                 }
             }
+            else if (p.targetKind == LaneTargetKind.Monster)
+            {
+                MonsterState m = FindMonsterById(p.targetId);
+                if (m != null && m.hp > 0f)
+                {
+                    DealDamageToMonster(m, p.damage, p.isMagic, p.sourceHeroId);
+                }
+            }
+            else if (p.targetKind == LaneTargetKind.Ward)
+            {
+                WardState w = FindWardById(p.targetId);
+                if (w != null && w.team != p.team && w.hp > 0)
+                {
+                    DamageWard(w, FindHeroById(p.sourceHeroId));
+                }
+            }
         }
     }
 }

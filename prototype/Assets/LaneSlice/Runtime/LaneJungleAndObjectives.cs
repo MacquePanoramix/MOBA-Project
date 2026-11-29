@@ -1,0 +1,849 @@
+using System;
+using System.Collections.Generic;
+using Moba.MovementLab;
+using UnityEngine;
+
+namespace Moba.LaneSlice
+{
+    public sealed partial class LaneMatch
+    {
+        private enum MonsterSizeTier : byte
+        {
+            Small = 0,
+            Medium = 1,
+            LargeOrBuff = 2,
+        }
+
+        private sealed class CampState
+        {
+            public string campId;
+            public string zone;
+            public string archetypeStr;
+            public Vector2 anchor;
+            public float clearRadius;
+            public bool isBuff;
+            public MonsterArchetype primaryArchetype;
+            public bool alive;
+            public bool initialSpawnDone;
+            public float respawnTimer;
+            public readonly List<int> memberIds = new List<int>(4);
+        }
+
+        private sealed class MonsterState
+        {
+            public int id;
+            public string campId;
+            public string zone;
+            public MonsterArchetype archetype;
+            public MonsterSizeTier sizeTier;
+            public bool isBuff;
+            public bool isRiverWanderer;
+            public string riverHalf = string.Empty;
+            public Vector2 homePos;
+            public Vector2 campAnchor;
+            public MovementMotor motor;
+            public float hp;
+            public float maxHp;
+            public float attackDamage;
+            public float attackRange = 1.65f;
+            public float attackCooldown;
+            public float moveSpeed = 2.0f;
+            public float radius = 0.48f;
+            public float goldReward;
+            public float xpReward;
+
+            public bool provoked;
+            public bool returning;
+            public int aggroHeroId;
+            public int lastAttackerHeroId;
+            public float aggroTimeout;
+
+            // Telegraphed slam for HeavySolo / BuffGuardian
+            public bool hasSlam;
+            public float slamCooldown;
+            public float slamWindupTimer;
+            public float slamWindupDuration = 0.85f;
+            public Vector2 slamCenter;
+            public float slamRadius = 2.35f;
+
+            // Per-hero Woodland Mastery ICD
+            public readonly Dictionary<int, float> woodlandMasteryIcdByHero = new Dictionary<int, float>();
+        }
+
+        private sealed class RiverShrineState
+        {
+            public int id;
+            public LaneTeam team;
+            public string half;
+            public Vector2 pos;
+            public float timeLeft;
+            public float radius;
+        }
+
+        private readonly List<CampState> jungleCamps = new List<CampState>();
+        private readonly List<MonsterState> monsters = new List<MonsterState>();
+        private readonly List<RiverShrineState> riverShrines = new List<RiverShrineState>();
+
+        private bool initialWanderersSpawned;
+        private bool subsequentWandererScheduled;
+        private float nextWandererTimer;
+        private float nextWandererTimeAbs;
+        private string nextWandererHalf = string.Empty;
+        private bool wandererNoticeSent;
+        private Vector2 northWandererAnchor = new Vector2(-1.8f, 11.5f);
+        private Vector2 southWandererAnchor = new Vector2(1.8f, -11.5f);
+        private int wandererRngState = 104729;
+
+        private void InitializeJungleAndRiver()
+        {
+            jungleCamps.Clear();
+            monsters.Clear();
+            riverShrines.Clear();
+            initialWanderersSpawned = false;
+            subsequentWandererScheduled = false;
+            nextWandererTimer = 0f;
+            nextWandererTimeAbs = tuning.isStandardMode ? tuning.riverWandererFirstSpawn : 0f;
+            nextWandererHalf = tuning.isStandardMode ? "North & South" : string.Empty;
+            wandererNoticeSent = false;
+
+            if (!tuning.isStandardMode || map.SylvanData == null) return;
+
+            if (map.SylvanData.camps != null)
+            {
+                for (int i = 0; i < map.SylvanData.camps.Length; i++)
+                {
+                    CampSpecDto c = map.SylvanData.camps[i];
+                    MonsterArchetype arch = ClassifyCampArchetype(c.archetype, out bool isBuff);
+                    jungleCamps.Add(new CampState
+                    {
+                        campId = c.id ?? $"CAMP_{i}",
+                        zone = c.zone ?? "Safe",
+                        archetypeStr = c.archetype ?? string.Empty,
+                        anchor = new Vector2(c.x, c.y),
+                        clearRadius = c.clearRadius > 0.5f ? c.clearRadius : 4.2f,
+                        isBuff = isBuff,
+                        primaryArchetype = arch,
+                        alive = false,
+                        initialSpawnDone = false,
+                        respawnTimer = 0f,
+                    });
+                }
+            }
+
+            if (map.SylvanData.objectives != null)
+            {
+                for (int i = 0; i < map.SylvanData.objectives.Length; i++)
+                {
+                    ObjectiveSpecDto o = map.SylvanData.objectives[i];
+                    if (o.id == "RP_N") northWandererAnchor = new Vector2(o.x, o.y);
+                    else if (o.id == "RP_S") southWandererAnchor = new Vector2(o.x, o.y);
+                }
+            }
+        }
+
+        private static MonsterArchetype ClassifyCampArchetype(string arch, out bool isBuff)
+        {
+            isBuff = false;
+            if (string.IsNullOrEmpty(arch)) return MonsterArchetype.SmallPack;
+            if (arch.IndexOf("Vitality", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                isBuff = true;
+                return MonsterArchetype.VitalityBuff;
+            }
+            if (arch.IndexOf("Wanderer", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                isBuff = true;
+                return MonsterArchetype.WandererBuff;
+            }
+            if (arch.IndexOf("Golem", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                arch.IndexOf("Sentinel", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return MonsterArchetype.HeavySolo;
+            }
+            if (arch.IndexOf("Heavy Trio", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return MonsterArchetype.MixedTrio;
+            }
+            return MonsterArchetype.SmallPack;
+        }
+
+        private void TickJungleAndRiver(float dt)
+        {
+            if (tuning.isStandardMode && matchTime >= 60f)
+            {
+                for (int i = 0; i < jungleCamps.Count; i++)
+                {
+                    CampState camp = jungleCamps[i];
+                    if (!camp.initialSpawnDone)
+                    {
+                        camp.initialSpawnDone = true;
+                        SpawnCampMonsters(camp);
+                        continue;
+                    }
+                    if (!camp.alive && camp.respawnTimer > 0f)
+                    {
+                        camp.respawnTimer -= dt;
+                        if (camp.respawnTimer <= 0f)
+                        {
+                            camp.respawnTimer = 0f;
+                            SpawnCampMonsters(camp);
+                        }
+                    }
+                }
+            }
+
+            TickRiverWandererSpawns(dt);
+            TickRiverShrines(dt);
+            TickMonsters(dt);
+        }
+
+        private void SpawnCampMonsters(CampState camp)
+        {
+            camp.memberIds.Clear();
+            camp.alive = true;
+
+            bool isSafe = string.Equals(camp.zone, "Safe", StringComparison.OrdinalIgnoreCase);
+            float baseGold = isSafe ? 82f : 76f;
+            float baseXp = isSafe ? 148f : 134f;
+
+            if (camp.primaryArchetype == MonsterArchetype.VitalityBuff || camp.primaryArchetype == MonsterArchetype.WandererBuff)
+            {
+                SpawnMonsterInternal(camp, camp.primaryArchetype, MonsterSizeTier.LargeOrBuff, true, camp.anchor,
+                    hp: 860f, dmg: 38f, range: 1.75f, speed: 1.95f, radius: 0.62f,
+                    gold: baseGold * 0.70f, xp: baseXp * 0.70f, hasSlam: true);
+                SpawnMonsterInternal(camp, MonsterArchetype.SmallPack, MonsterSizeTier.Small, false, camp.anchor + new Vector2(-1.4f, 0.9f),
+                    hp: 240f, dmg: 14f, range: 1.45f, speed: 2.15f, radius: 0.36f,
+                    gold: baseGold * 0.15f, xp: baseXp * 0.15f, hasSlam: false);
+                SpawnMonsterInternal(camp, MonsterArchetype.SmallPack, MonsterSizeTier.Small, false, camp.anchor + new Vector2(1.4f, -0.9f),
+                    hp: 240f, dmg: 14f, range: 1.45f, speed: 2.15f, radius: 0.36f,
+                    gold: baseGold * 0.15f, xp: baseXp * 0.15f, hasSlam: false);
+            }
+            else if (camp.primaryArchetype == MonsterArchetype.HeavySolo)
+            {
+                SpawnMonsterInternal(camp, MonsterArchetype.HeavySolo, MonsterSizeTier.LargeOrBuff, false, camp.anchor,
+                    hp: 740f, dmg: 34f, range: 1.75f, speed: 1.85f, radius: 0.60f,
+                    gold: baseGold, xp: baseXp, hasSlam: true);
+            }
+            else if (camp.primaryArchetype == MonsterArchetype.MixedTrio)
+            {
+                SpawnMonsterInternal(camp, MonsterArchetype.MixedTrio, MonsterSizeTier.Medium, false, camp.anchor,
+                    hp: 460f, dmg: 26f, range: 1.65f, speed: 2.0f, radius: 0.50f,
+                    gold: baseGold * 0.52f, xp: baseXp * 0.52f, hasSlam: false);
+                SpawnMonsterInternal(camp, MonsterArchetype.SmallPack, MonsterSizeTier.Small, false, camp.anchor + new Vector2(-1.3f, 0.8f),
+                    hp: 220f, dmg: 15f, range: 3.1f, speed: 2.15f, radius: 0.36f,
+                    gold: baseGold * 0.24f, xp: baseXp * 0.24f, hasSlam: false);
+                SpawnMonsterInternal(camp, MonsterArchetype.SmallPack, MonsterSizeTier.Small, false, camp.anchor + new Vector2(1.3f, -0.8f),
+                    hp: 220f, dmg: 15f, range: 3.1f, speed: 2.15f, radius: 0.36f,
+                    gold: baseGold * 0.24f, xp: baseXp * 0.24f, hasSlam: false);
+            }
+            else // SmallPack (3 swift skirmishers)
+            {
+                Vector2[] offs = { new Vector2(0f, 1.0f), new Vector2(-1.1f, -0.7f), new Vector2(1.1f, -0.7f) };
+                for (int i = 0; i < offs.Length; i++)
+                {
+                    SpawnMonsterInternal(camp, MonsterArchetype.SmallPack, MonsterSizeTier.Small, false, camp.anchor + offs[i],
+                        hp: 260f, dmg: 16f, range: 1.50f, speed: 2.25f, radius: 0.38f,
+                        gold: baseGold / 3f, xp: baseXp / 3f, hasSlam: false);
+                }
+            }
+        }
+
+        private MonsterState SpawnMonsterInternal(
+            CampState camp,
+            MonsterArchetype archetype,
+            MonsterSizeTier sizeTier,
+            bool isBuff,
+            Vector2 rawPos,
+            float hp,
+            float dmg,
+            float range,
+            float speed,
+            float radius,
+            float gold,
+            float xp,
+            bool hasSlam)
+        {
+            Vector2 p = map.NearestWalkable(rawPos, BlueMainAlive(), RedMainAlive());
+            var m = new MonsterState
+            {
+                id = AllocId(),
+                campId = camp != null ? camp.campId : string.Empty,
+                zone = camp != null ? camp.zone : "River",
+                archetype = archetype,
+                sizeTier = sizeTier,
+                isBuff = isBuff,
+                isRiverWanderer = archetype == MonsterArchetype.RiverWanderer,
+                homePos = p,
+                campAnchor = camp != null ? camp.anchor : p,
+                motor = new MovementMotor(p, 180f),
+                hp = hp,
+                maxHp = hp,
+                attackDamage = dmg,
+                attackRange = range,
+                moveSpeed = speed,
+                radius = radius,
+                goldReward = gold,
+                xpReward = xp,
+                hasSlam = hasSlam,
+                slamCooldown = 4.0f,
+            };
+            monsters.Add(m);
+            camp?.memberIds.Add(m.id);
+            return m;
+        }
+
+        private void TickRiverWandererSpawns(float dt)
+        {
+            if (!tuning.isStandardMode) return;
+            if (!initialWanderersSpawned)
+            {
+                nextWandererHalf = "North & South";
+                nextWandererTimeAbs = tuning.riverWandererFirstSpawn;
+                if (matchTime >= tuning.riverWandererFirstSpawn)
+                {
+                    initialWanderersSpawned = true;
+                    SpawnRiverWanderer("North", northWandererAnchor);
+                    SpawnRiverWanderer("South", southWandererAnchor);
+                    nextWandererHalf = string.Empty;
+                    nextWandererTimeAbs = 0f;
+                }
+                return;
+            }
+
+            int activeWanderers = CountLivingRiverWanderers();
+            if (activeWanderers > 0) return; // Zero uncontrolled accumulation if an initial creature lingers
+
+            if (!subsequentWandererScheduled)
+            {
+                TryScheduleNextRiverWanderer();
+                return;
+            }
+
+            nextWandererTimer -= dt;
+            if (!wandererNoticeSent && nextWandererTimer <= tuning.riverWandererNoticeLead)
+            {
+                wandererNoticeSent = true;
+                Vector2 spot = nextWandererHalf == "North" ? northWandererAnchor : southWandererAnchor;
+                PushEvent(LaneEventKind.RiverWandererNotice, LaneTeam.Blue, spot, Vector2.up, 2.0f, nextWandererTimer,
+                    $"River Wanderer spawns {nextWandererHalf} in {Mathf.CeilToInt(Mathf.Max(1f, nextWandererTimer))}s");
+            }
+            if (nextWandererTimer <= 0f)
+            {
+                subsequentWandererScheduled = false;
+                string half = string.IsNullOrEmpty(nextWandererHalf) ? "North" : nextWandererHalf;
+                Vector2 anchor = half == "North" ? northWandererAnchor : southWandererAnchor;
+                SpawnRiverWanderer(half, anchor);
+                nextWandererHalf = string.Empty;
+                nextWandererTimeAbs = 0f;
+            }
+        }
+
+        private void SpawnRiverWanderer(string half, Vector2 anchor)
+        {
+            MonsterState w = SpawnMonsterInternal(
+                camp: null,
+                archetype: MonsterArchetype.RiverWanderer,
+                sizeTier: MonsterSizeTier.LargeOrBuff,
+                isBuff: false,
+                rawPos: anchor,
+                hp: 420f,
+                dmg: 0f,
+                range: 0f,
+                speed: 1.65f,
+                radius: 0.48f,
+                gold: 65f,
+                xp: 110f,
+                hasSlam: false);
+            w.riverHalf = half;
+            w.campAnchor = anchor;
+        }
+
+        private void TryScheduleNextRiverWanderer()
+        {
+            if (!tuning.isStandardMode || !initialWanderersSpawned || subsequentWandererScheduled) return;
+            if (CountLivingRiverWanderers() > 0) return;
+            subsequentWandererScheduled = true;
+            nextWandererTimer = tuning.riverWandererRespawn;
+            nextWandererTimeAbs = matchTime + nextWandererTimer;
+            wandererNoticeSent = false;
+            wandererRngState = unchecked(wandererRngState * 1103515245 + 12345);
+            nextWandererHalf = ((wandererRngState >> 16) & 1) == 0 ? "North" : "South";
+        }
+
+        private int CountLivingRiverWanderers()
+        {
+            int count = 0;
+            for (int i = 0; i < monsters.Count; i++)
+            {
+                if (monsters[i].isRiverWanderer && monsters[i].hp > 0f) count++;
+            }
+            return count;
+        }
+
+        private void TickRiverShrines(float dt)
+        {
+            for (int i = riverShrines.Count - 1; i >= 0; i--)
+            {
+                riverShrines[i].timeLeft -= dt;
+                if (riverShrines[i].timeLeft <= 0f) riverShrines.RemoveAt(i);
+            }
+        }
+
+        private void TickMonsters(float dt)
+        {
+            for (int i = monsters.Count - 1; i >= 0; i--)
+            {
+                MonsterState m = monsters[i];
+                if (m.hp <= 0f)
+                {
+                    monsters.RemoveAt(i);
+                    continue;
+                }
+
+                if (m.attackCooldown > 0f) m.attackCooldown = Mathf.Max(0f, m.attackCooldown - dt);
+                if (m.slamCooldown > 0f) m.slamCooldown = Mathf.Max(0f, m.slamCooldown - dt);
+
+                if (m.isRiverWanderer)
+                {
+                    TickRiverWanderer(m, dt);
+                    continue;
+                }
+
+                if (m.slamWindupTimer > 0f)
+                {
+                    m.motor.Stop();
+                    m.slamWindupTimer -= dt;
+                    if (m.slamWindupTimer <= 0f)
+                    {
+                        ExecuteMonsterSlam(m);
+                    }
+                    continue;
+                }
+
+                if (m.returning)
+                {
+                    m.hp = Mathf.Min(m.maxHp, m.hp + m.maxHp * 0.25f * dt);
+                    if (Vector2.Distance(m.motor.Position, m.homePos) <= 0.45f)
+                    {
+                        m.motor.SetPositionPreserveSpeed(m.homePos);
+                        m.motor.Stop();
+                        m.returning = false;
+                        m.provoked = false;
+                        m.aggroHeroId = 0;
+                        m.hp = m.maxHp;
+                    }
+                    else
+                    {
+                        if (!m.motor.IsMoving || Vector2.Distance(m.motor.Destination, m.homePos) > 0.5f)
+                        {
+                            map.SetMotorDestination(m.motor, m.homePos, BlueMainAlive(), RedMainAlive());
+                        }
+                        m.motor.Tick(dt, new MovementTuning
+                        {
+                            MaxSpeed = m.moveSpeed * 1.45f,
+                            Acceleration = 18f,
+                            Deceleration = 24f,
+                            TurnRate = 480f,
+                            TurnSlowdownAngle = 90f,
+                        });
+                    }
+                    continue;
+                }
+
+                if (!m.provoked)
+                {
+                    m.motor.Stop();
+                    continue;
+                }
+
+                m.aggroTimeout -= dt;
+                HeroState target = FindHeroById(m.aggroHeroId);
+                bool invalidTarget = target == null || target.phase == LanePhase.Dead || m.aggroTimeout <= 0f;
+                float distFromAnchor = Vector2.Distance(m.motor.Position, m.campAnchor);
+                float targetDistFromAnchor = target != null ? Vector2.Distance(target.motor.Position, m.campAnchor) : 999f;
+
+                // Hard leash & no Dota lane-pulling: reset if monster or hero exceeds leash radius
+                if (invalidTarget || distFromAnchor > tuning.campLeashRadius || targetDistFromAnchor > tuning.campLeashRadius + 1.2f)
+                {
+                    m.returning = true;
+                    m.provoked = false;
+                    m.aggroHeroId = 0;
+                    m.slamWindupTimer = 0f;
+                    continue;
+                }
+
+                float dToTarget = Vector2.Distance(m.motor.Position, target.motor.Position);
+                if (dToTarget <= m.attackRange + LaneMap.UnitRadius + 0.15f)
+                {
+                    m.motor.Stop();
+                    m.motor.TurnToward(target.motor.Position, new MovementTuning { TurnRate = 420f }, dt);
+
+                    if (m.hasSlam && m.slamCooldown <= 0f)
+                    {
+                        m.slamCenter = target.motor.Position;
+                        m.slamWindupTimer = m.slamWindupDuration;
+                        m.slamCooldown = 6.5f;
+                    }
+                    else if (m.attackCooldown <= 0f)
+                    {
+                        m.attackCooldown = 1.15f;
+                        DealDamageToHero(target, m.attackDamage, isMagic: false, isTrueDamage: false,
+                            attackerHeroId: 0, attackerTeam: LaneTeam.Red, triggerMiravelWard: false, flags: DamageFlags.None);
+                    }
+                }
+                else
+                {
+                    Vector2 safeChase = map.NearestWalkable(target.motor.Position, BlueMainAlive(), RedMainAlive());
+                    if (Vector2.Distance(safeChase, m.campAnchor) > tuning.campLeashRadius)
+                    {
+                        safeChase = map.NearestWalkable(
+                            m.campAnchor + (safeChase - m.campAnchor).normalized * (tuning.campLeashRadius - 0.5f),
+                            BlueMainAlive(), RedMainAlive());
+                    }
+                    if (!m.motor.IsMoving || Vector2.Distance(m.motor.Destination, safeChase) > 0.6f)
+                    {
+                        map.SetMotorDestination(m.motor, safeChase, BlueMainAlive(), RedMainAlive());
+                    }
+                    m.motor.Tick(dt, new MovementTuning
+                    {
+                        MaxSpeed = m.moveSpeed,
+                        Acceleration = 14f,
+                        Deceleration = 18f,
+                        TurnRate = 420f,
+                        TurnSlowdownAngle = 85f,
+                    });
+                }
+            }
+        }
+
+        private void ExecuteMonsterSlam(MonsterState m)
+        {
+            float dmg = m.attackDamage * 1.65f;
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                HeroState h = heroes[i];
+                if (h.phase == LanePhase.Dead) continue;
+                if (Vector2.Distance(h.motor.Position, m.slamCenter) <= m.slamRadius)
+                {
+                    DealDamageToHero(h, dmg, isMagic: false, isTrueDamage: false,
+                        attackerHeroId: 0, attackerTeam: LaneTeam.Red, triggerMiravelWard: false, flags: DamageFlags.None);
+                }
+            }
+        }
+
+        private void TickRiverWanderer(MonsterState m, float dt)
+        {
+            if (m.provoked && m.aggroTimeout > 0f)
+            {
+                m.aggroTimeout -= dt;
+                HeroState chaser = FindHeroById(m.lastAttackerHeroId);
+                Vector2 awayDir = chaser != null
+                    ? DirectionTo(chaser.motor.Position, m.motor.Position, Vector2.right)
+                    : DirectionTo(m.campAnchor, m.motor.Position, Vector2.right);
+                Vector2 desired = m.homePos + Vector2.ClampMagnitude((m.motor.Position + awayDir * 4.5f) - m.homePos, 11.5f);
+                Vector2 fleeDest = map.NearestWalkable(desired, BlueMainAlive(), RedMainAlive());
+                if (!m.motor.IsMoving || Vector2.Distance(m.motor.Destination, fleeDest) > 1.0f)
+                {
+                    map.SetMotorDestination(m.motor, fleeDest, BlueMainAlive(), RedMainAlive());
+                }
+                m.motor.Tick(dt, new MovementTuning
+                {
+                    MaxSpeed = m.moveSpeed,
+                    Acceleration = 16f,
+                    Deceleration = 20f,
+                    TurnRate = 480f,
+                    TurnSlowdownAngle = 80f,
+                });
+                return;
+            }
+
+            // Peaceful wander inside own river half around anchor
+            m.provoked = false;
+            float phase = (matchTime * 0.55f + m.id * 1.7f);
+            Vector2 patrol = map.NearestWalkable(m.homePos + new Vector2(Mathf.Cos(phase) * 3.8f, Mathf.Sin(phase) * 5.2f),
+                BlueMainAlive(), RedMainAlive());
+            if (!m.motor.IsMoving && Vector2.Distance(m.motor.Position, patrol) > 0.6f)
+            {
+                map.SetMotorDestination(m.motor, patrol, BlueMainAlive(), RedMainAlive());
+            }
+            m.motor.Tick(dt, new MovementTuning
+            {
+                MaxSpeed = m.moveSpeed * 0.65f,
+                Acceleration = 10f,
+                Deceleration = 14f,
+                TurnRate = 320f,
+                TurnSlowdownAngle = 85f,
+            });
+        }
+
+        private void DealDamageToMonster(MonsterState m, float rawDamage, bool isMagic, int attackerHeroId, bool isAoe = false)
+        {
+            if (m == null || m.hp <= 0f || rawDamage <= 0f) return;
+
+            HeroState attacker = FindHeroById(attackerHeroId);
+            float bonusFlat = 0f;
+            if (attacker != null && attacker.HasPassive(ItemPassiveFlags.WoodlandMastery))
+            {
+                if (!m.woodlandMasteryIcdByHero.TryGetValue(attacker.id, out float lastTs) ||
+                    matchTime - lastTs >= tuning.woodlandMasteryIcd)
+                {
+                    bonusFlat = tuning.woodlandMasteryFlatDmg;
+                    m.woodlandMasteryIcdByHero[attacker.id] = matchTime;
+                }
+            }
+
+            float mitigated = (rawDamage + bonusFlat) * ResistanceFactor(m.isRiverWanderer ? 5f : 12f);
+            float actualDmg = Mathf.Min(m.hp, Mathf.Max(0f, mitigated));
+            m.hp = Mathf.Max(0f, m.hp - actualDmg);
+
+            if (attacker != null && attacker.phase != LanePhase.Dead)
+            {
+                m.provoked = true;
+                m.returning = false;
+                m.lastAttackerHeroId = attacker.id;
+                m.aggroHeroId = attacker.id;
+                m.aggroTimeout = m.isRiverWanderer ? 4.5f : 6.0f;
+
+                if (attacker.HasPassive(ItemPassiveFlags.NaturesRemedy) && actualDmg > 0f)
+                {
+                    float vamp = actualDmg * tuning.naturesRemedyOmnivamp * (isAoe ? tuning.naturesRemedyAoeScale : 1f);
+                    if (vamp > 0.05f) HealHero(attacker, vamp, HealSourceKind.AbilityOrItem);
+                }
+            }
+
+            if (m.hp <= 0f)
+            {
+                OnMonsterKilled(m, attacker);
+            }
+        }
+
+        private void OnMonsterKilled(MonsterState m, HeroState killer)
+        {
+            if (killer != null && killer.phase != LanePhase.Dead)
+            {
+                if (killer.HasPassive(ItemPassiveFlags.NaturesRemedy))
+                {
+                    float killHeal = m.sizeTier == MonsterSizeTier.LargeOrBuff
+                        ? 80f
+                        : (m.sizeTier == MonsterSizeTier.Medium ? 45f : 22f);
+                    HealHero(killer, killHeal, HealSourceKind.AbilityOrItem);
+                }
+
+                float gold = m.goldReward;
+                float xp = m.xpReward;
+
+                if (m.isRiverWanderer)
+                {
+                    killer.goldExact += gold;
+                    GrantHeroXp(killer, xp);
+                    if (killer.HasPassive(ItemPassiveFlags.Trailblazer))
+                    {
+                        killer.trailblazerTimer = tuning.trailblazerDuration;
+                        RecalcHeroStats(killer, preserveHpRatio: true);
+                    }
+                    riverShrines.Add(new RiverShrineState
+                    {
+                        id = AllocId(),
+                        team = killer.team,
+                        half = m.riverHalf,
+                        pos = m.homePos,
+                        timeLeft = tuning.riverShrineDuration,
+                        radius = tuning.riverShrineVisionRadius,
+                    });
+                    PushEvent(LaneEventKind.MonsterSlain, killer.team, m.motor.Position, Vector2.up, 1.4f, gold, "River Wanderer");
+                    TryScheduleNextRiverWanderer();
+                    return;
+                }
+
+                // Ordinary / Buff Camp reward: Forester's Hatchet Bountiful Harvest (scaled by lane-farming safeguard)
+                if (killer.HasPassive(ItemPassiveFlags.BountifulHarvest))
+                {
+                    float bonusMult = 1f + killer.hatchetMomentumStacks * tuning.hatchetMomentumStep * ComputeHatchetLaneSafeguard(killer);
+                    gold *= bonusMult;
+                    xp *= bonusMult;
+                }
+
+                killer.goldExact += gold;
+                GrantHeroXp(killer, xp);
+
+                if (m.isBuff)
+                {
+                    if (m.archetype == MonsterArchetype.VitalityBuff) killer.vitalityBuffTimer = tuning.buffDurationSeconds;
+                    else if (m.archetype == MonsterArchetype.WandererBuff) killer.wandererBuffTimer = tuning.buffDurationSeconds;
+                    RecalcHeroStats(killer, preserveHpRatio: true);
+                }
+            }
+
+            if (m.isRiverWanderer)
+            {
+                TryScheduleNextRiverWanderer();
+                return;
+            }
+
+            // Check if entire camp is now cleared
+            CampState camp = FindCampById(m.campId);
+            if (camp != null)
+            {
+                bool anyAlive = false;
+                for (int i = 0; i < camp.memberIds.Count; i++)
+                {
+                    int memberId = camp.memberIds[i];
+                    if (memberId == m.id) continue;
+                    MonsterState sibling = FindMonsterById(memberId);
+                    if (sibling != null && sibling.hp > 0f)
+                    {
+                        anyAlive = true;
+                        break;
+                    }
+                }
+                if (!anyAlive)
+                {
+                    camp.alive = false;
+                    camp.respawnTimer = camp.isBuff ? tuning.campBuffRespawn : tuning.campOrdinaryRespawn;
+
+                    if (killer != null && killer.phase != LanePhase.Dead)
+                    {
+                        if (killer.HasPassive(ItemPassiveFlags.BountifulHarvest))
+                        {
+                            killer.hatchetMomentumStacks = Mathf.Min(tuning.hatchetMomentumMax, killer.hatchetMomentumStacks + 1);
+                            killer.hatchetLastCampClearTime = matchTime;
+                            killer.hatchetDecayAccum = 0f;
+                        }
+                        if (killer.HasPassive(ItemPassiveFlags.Trailblazer))
+                        {
+                            killer.trailblazerTimer = tuning.trailblazerDuration;
+                            RecalcHeroStats(killer, preserveHpRatio: true);
+                        }
+                    }
+                }
+            }
+
+            if (killer != null)
+            {
+                PushEvent(LaneEventKind.MonsterSlain, killer.team, m.motor.Position, Vector2.up, 1.2f, m.goldReward, m.campId);
+            }
+        }
+
+        private MonsterState FindMonsterById(int id)
+        {
+            for (int i = 0; i < monsters.Count; i++)
+            {
+                if (monsters[i].id == id) return monsters[i];
+            }
+            return null;
+        }
+
+        private CampState FindCampById(string campId)
+        {
+            for (int i = 0; i < jungleCamps.Count; i++)
+            {
+                if (jungleCamps[i].campId == campId) return jungleCamps[i];
+            }
+            return null;
+        }
+
+        private float ComputeLanternSoftAbuseMult(HeroState h)
+        {
+            if (h == null) return 1f;
+            PruneRecentLaneCs(h);
+            float recentCs = h.recentPersonalLaneCsTimes.Count;
+            if (recentCs <= tuning.lanternSoftCsGrace) return 1f;
+            return Mathf.Max(0.15f, Mathf.Exp(-0.45f * (recentCs - tuning.lanternSoftCsGrace)));
+        }
+
+        private float ComputeHatchetLaneSafeguard(HeroState h)
+        {
+            if (h == null) return 1f;
+            PruneRecentLaneCs(h);
+            float recentCs = h.recentPersonalLaneCsTimes.Count;
+            if (recentCs <= tuning.hatchetLaneCsGrace) return 1f;
+            return Mathf.Max(0.20f, Mathf.Exp(-0.40f * (recentCs - tuning.hatchetLaneCsGrace)));
+        }
+
+        private void PruneRecentLaneCs(HeroState h)
+        {
+            if (h == null) return;
+            float cutoff = matchTime - tuning.lanternSoftCsWindow;
+            for (int i = h.recentPersonalLaneCsTimes.Count - 1; i >= 0; i--)
+            {
+                if (h.recentPersonalLaneCsTimes[i] < cutoff)
+                {
+                    h.recentPersonalLaneCsTimes.RemoveAt(i);
+                }
+            }
+        }
+
+        private void TryTriggerAlliedCompanionsLantern(HeroState killerHero, Vector2 deathPos)
+        {
+            if (killerHero == null || killerHero.HasPassive(ItemPassiveFlags.Companionship)) return;
+
+            float radSq = tuning.lanternTriggerRadius * tuning.lanternTriggerRadius;
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                HeroState ally = heroes[i];
+                if (ally.team != killerHero.team || ally.id == killerHero.id || ally.phase == LanePhase.Dead) continue;
+                if (!ally.HasPassive(ItemPassiveFlags.Companionship)) continue;
+                if (ally.lanternCharges < 1) continue;
+                if ((ally.motor.Position - deathPos).sqrMagnitude > radSq) continue;
+
+                ally.lanternCharges -= 1;
+                float mult = ComputeLanternSoftAbuseMult(ally);
+                ally.goldExact += tuning.lanternTriggerGold * mult;
+            }
+        }
+
+        public int SpawnTestMonsterForPreview(
+            Vector2 pos,
+            MonsterArchetype archetype = MonsterArchetype.HeavySolo,
+            bool isBuff = false,
+            float hp = 600f,
+            float gold = 75f,
+            float xp = 120f,
+            string campId = "TEST_CAMP",
+            bool clearCampWithSingleMember = true)
+        {
+            CampState camp = null;
+            if (archetype != MonsterArchetype.RiverWanderer)
+            {
+                camp = FindCampById(campId);
+                if (camp == null)
+                {
+                    camp = new CampState
+                    {
+                        campId = campId,
+                        zone = "Safe",
+                        archetypeStr = archetype.ToString(),
+                        anchor = pos,
+                        clearRadius = 4.2f,
+                        isBuff = isBuff,
+                        primaryArchetype = archetype,
+                        alive = true,
+                        initialSpawnDone = true,
+                    };
+                    jungleCamps.Add(camp);
+                }
+                else if (clearCampWithSingleMember)
+                {
+                    camp.memberIds.Clear();
+                    camp.alive = true;
+                }
+            }
+
+            MonsterState m = SpawnMonsterInternal(
+                camp,
+                archetype,
+                archetype == MonsterArchetype.SmallPack ? MonsterSizeTier.Small : MonsterSizeTier.LargeOrBuff,
+                isBuff,
+                pos,
+                hp,
+                dmg: archetype == MonsterArchetype.RiverWanderer ? 0f : 26f,
+                range: 1.65f,
+                speed: 2.0f,
+                radius: 0.50f,
+                gold: gold,
+                xp: xp,
+                hasSlam: false);
+            return m.id;
+        }
+    }
+}

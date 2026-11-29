@@ -15,36 +15,43 @@ namespace Moba.LaneSlice
     }
 
     [Flags]
-    public enum ItemPassiveFlags : uint
+    public enum ItemPassiveFlags : ulong
     {
-        None = 0u,
-        WoundedStrike = 1u << 0,
-        FinalJudgment = 1u << 1,
-        FlightReflex = 1u << 2,
-        LingeringRestoration = 1u << 3,
-        FountainOfLife = 1u << 4,
-        AdaptiveScales = 1u << 5,
-        PrimordialVitality = 1u << 6,
-        DragonfireAndMoltenEdge = 1u << 7,
-        AncientVitality = 1u << 8,
-        GiantsMight = 1u << 9,
-        ImmovableMountain = 1u << 10,
-        FirstStrike = 1u << 11,
-        Weightlessness = 1u << 12,
-        CrescentStrike = 1u << 13,
-        SlipperyTrickster = 1u << 14,
-        MossMend = 1u << 15,
-        Cleaver = 1u << 16,
-        Sturdy = 1u << 17,
-        Wither = 1u << 18,
-        Windstrider = 1u << 19,
-        TitanAegis = 1u << 20,
-        AlliedRegenAura = 1u << 21,
-        DewSip = 1u << 22,
-        Wellspring = 1u << 23,
-        AstralSurge = 1u << 24,
-        TidecallerFlow = 1u << 25,
-        FrugalFocus = 1u << 26,
+        None = 0ul,
+        WoundedStrike = 1ul << 0,
+        FinalJudgment = 1ul << 1,
+        FlightReflex = 1ul << 2,
+        LingeringRestoration = 1ul << 3,
+        FountainOfLife = 1ul << 4,
+        AdaptiveScales = 1ul << 5,
+        PrimordialVitality = 1ul << 6,
+        DragonfireAndMoltenEdge = 1ul << 7,
+        AncientVitality = 1ul << 8,
+        GiantsMight = 1ul << 9,
+        ImmovableMountain = 1ul << 10,
+        FirstStrike = 1ul << 11,
+        Weightlessness = 1ul << 12,
+        CrescentStrike = 1ul << 13,
+        SlipperyTrickster = 1ul << 14,
+        MossMend = 1ul << 15,
+        Cleaver = 1ul << 16,
+        Sturdy = 1ul << 17,
+        Wither = 1ul << 18,
+        Windstrider = 1ul << 19,
+        TitanAegis = 1ul << 20,
+        AlliedRegenAura = 1ul << 21,
+        DewSip = 1ul << 22,
+        Wellspring = 1ul << 23,
+        AstralSurge = 1ul << 24,
+        TidecallerFlow = 1ul << 25,
+        FrugalFocus = 1ul << 26,
+        Companionship = 1ul << 27,
+        GuidingFlame = 1ul << 28,
+        GuidingLight = 1ul << 29,
+        WoodlandMastery = 1ul << 30,
+        NaturesRemedy = 1ul << 31,
+        BountifulHarvest = 1ul << 32,
+        Trailblazer = 1ul << 33,
     }
 
     public readonly struct RecipeIngredient
@@ -271,6 +278,9 @@ namespace Moba.LaneSlice
         public const int BrawlersBuckler = 303;
         public const int ManaDewVial = 304;
         public const int VitalityVest = 305;
+        public const int CompanionsLantern = 306;
+        public const int ForestersHatchet = 307;
+        public const int PathfindersCompass = 308;
 
         public const int SapphireShard = 311;
         public const int DewdropCharm = 312;
@@ -413,6 +423,72 @@ namespace Moba.LaneSlice
                 fantasy: "Quilted jerkin sewn with hearty roots for simple early toughness.",
                 addMaxHp: 160f, addRegen: 1.5f,
                 summary: "+160 HP, +1.5 HP/s"),
+
+            // =========================================================================
+            // APPROVED DEDICATED STARTER SLOT ITEMS (v0.4.0 Stage F — Provisional Values)
+            // =========================================================================
+            new LaneItemDef(LaneItemIds.CompanionsLantern, "Companion's Lantern", 350, LaneItemCategory.Starter, isApproved: true,
+                fantasy: "Warm trail lantern carried beside allies to steady their pace and light shared paths.",
+                addMaxHp: 65f, addMoveSpeed: 0.08f,
+                passiveFlags: ItemPassiveFlags.Companionship | ItemPassiveFlags.GuidingFlame | ItemPassiveFlags.GuidingLight,
+                passives: new[]
+                {
+                    new ItemPassiveDoc("Companionship",
+                        "Stores up to 4 charges (23s recharge). When an eligible non-Lantern ally last-hits an enemy lane minion nearby, consumes 1 charge to grant +14g without reducing the ally's reward.",
+                        new[] { "Soft safeguard lowers bonus if holder farms >3.5 CS / 2m (recovers when supporting)" },
+                        "Flat bonus per charge: +14g (normal lane last-hits stay untouched)."),
+                    new ItemPassiveDoc("Guiding Flame",
+                        "Generates +0.39 gold per second from 0:00 independently while roaming or warding.",
+                        new[] { "Also respects soft sustained-farming safeguard" },
+                        "Additional passive income: +0.39 g/s (+23.4 GPM)."),
+                    new ItemPassiveDoc("Guiding Light",
+                        "Reduces shared Observer/Sentry ward charge replenishment from 180s to 120s (independent of Ability Haste).",
+                        new[] { "Preserves shared 2-charge pool & 2-active ward cap" },
+                        "Ward recharge: 180s -> 120s."),
+                },
+                summary: "+65 HP, +0.08 MS • Support Starter (Companionship, Guiding Flame, Guiding Light)"),
+
+            new LaneItemDef(LaneItemIds.ForestersHatchet, "Forester's Hatchet", 350, LaneItemCategory.Starter, isApproved: true,
+                fantasy: "Balanced woodland cleaver built for patient, rhythmic clearing of deep Safe Jungle camps.",
+                addMaxHp: 60f, addRegen: 1.5f,
+                passiveFlags: ItemPassiveFlags.WoodlandMastery | ItemPassiveFlags.NaturesRemedy | ItemPassiveFlags.BountifulHarvest,
+                passives: new[]
+                {
+                    new ItemPassiveDoc("Woodland Mastery",
+                        "Deals +18 flat bonus damage on hits and abilities vs neutral jungle monsters and River Wanderers (0.65s per-monster ICD).",
+                        new[] { "Designed to work across melee, ranged, heavy hitter, and spellcaster kits" },
+                        "Monster bonus dmg: +18 flat / 0.65s per monster."),
+                    new ItemPassiveDoc("Nature's Remedy",
+                        "Restores 12% omnivamp from non-overkill damage dealt to neutral monsters (65% AoE) plus +22/+45/+80 HP on small/medium/large monster kills.",
+                        new[] { "Zero healing against enemy heroes or lane minions" },
+                        "Sustain: 12% monster omnivamp + kill heal (+22/+45/+80 HP)."),
+                    new ItemPassiveDoc("Bountiful Harvest",
+                        "Completing ordinary/buff jungle camps grants up to 4 momentum stacks (+5%/+10%/+15%/+20% camp gold & XP). Does not trigger on River Wanderers or Major Objectives.",
+                        new[] { "Decays 1 stack every 45s after 75s without clearing; softened if excessive lane CS" },
+                        "Camp bonus: +5% per stack up to +20% (Safe Jungle farming rhythm)."),
+                },
+                summary: "+60 HP, +1.5 HP/s • Safe Jungle Starter (Woodland Mastery, Nature's Remedy, Bountiful Harvest)"),
+
+            new LaneItemDef(LaneItemIds.PathfindersCompass, "Pathfinder's Compass", 350, LaneItemCategory.Starter, isApproved: true,
+                fantasy: "Brass surveyor's dial guiding skirmishing junglers rapidly through contested river banks and approaches.",
+                addMaxHp: 55f, addMoveSpeed: 0.08f,
+                passiveFlags: ItemPassiveFlags.WoodlandMastery | ItemPassiveFlags.NaturesRemedy | ItemPassiveFlags.Trailblazer,
+                passives: new[]
+                {
+                    new ItemPassiveDoc("Woodland Mastery",
+                        "Deals +18 flat bonus damage on hits and abilities vs neutral jungle monsters and River Wanderers (0.65s per-monster ICD).",
+                        new[] { "Shared jungle baseline across all hero archetypes" },
+                        "Monster bonus dmg: +18 flat / 0.65s per monster."),
+                    new ItemPassiveDoc("Nature's Remedy",
+                        "Restores 12% omnivamp from non-overkill damage dealt to neutral monsters (65% AoE) plus +22/+45/+80 HP on small/medium/large monster kills.",
+                        new[] { "Zero healing against enemy heroes or lane minions" },
+                        "Sustain: 12% monster omnivamp + kill heal (+22/+45/+80 HP)."),
+                    new ItemPassiveDoc("Trailblazer",
+                        "Clearing an eligible jungle camp or defeating a River Wanderer grants +15% Movement Speed for 18s in the river and lane approaches until entering enemy hero combat.",
+                        new[] { "Non-stacking duration refresh; ends immediately on enemy hero combat" },
+                        "River/Approach MS: +15% for 18s (active outside own deep Safe Jungle)."),
+                },
+                summary: "+55 HP, +0.08 MS • Advanced Jungle Starter (Woodland Mastery, Nature's Remedy, Trailblazer)"),
 
             new LaneItemDef(LaneItemIds.SapphireShard, "Sapphire Shard", 200, LaneItemCategory.ProvisionalComponent, isApproved: false,
                 fantasy: "Chipped blue prism expanding an arcanist's working reserve.",

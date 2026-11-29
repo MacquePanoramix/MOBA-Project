@@ -135,6 +135,22 @@ namespace Moba.LaneSlice
                     }
                 }
             }
+            else if (kind == LaneTargetKind.Monster)
+            {
+                MonsterState mon = FindMonsterById(targetId);
+                if (mon != null && mon.hp > 0f)
+                {
+                    DealDamageToMonster(mon, baseDamage, isMagic: false, shooter.id);
+                }
+            }
+            else if (kind == LaneTargetKind.Ward)
+            {
+                WardState w = FindWardById(targetId);
+                if (w != null && w.team != shooter.team && w.hp > 0)
+                {
+                    DamageWard(w, shooter);
+                }
+            }
         }
 
         private bool FindClosestUnvisitedChainTarget(
@@ -190,6 +206,20 @@ namespace Moba.LaneSlice
                     kind = LaneTargetKind.Hero;
                     targetId = ill.id;
                     pos = ill.motor.Position;
+                }
+            }
+
+            for (int i = 0; i < monsters.Count; i++)
+            {
+                MonsterState mon = monsters[i];
+                if (mon.hp <= 0f || visited.Contains(mon.id)) continue;
+                float dSq = (mon.motor.Position - from).sqrMagnitude;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    kind = LaneTargetKind.Monster;
+                    targetId = mon.id;
+                    pos = mon.motor.Position;
                 }
             }
 
@@ -264,6 +294,16 @@ namespace Moba.LaneSlice
                     DealDamageToMinion(m, dmg, false, h.id, h.team);
                     ApplyLaserStackMinion(m);
                     if (m.hp <= 0f) AwardLaserQKillBonus(h, m.motor.Position);
+                }
+            }
+            for (int i = 0; i < monsters.Count; i++)
+            {
+                MonsterState mon = monsters[i];
+                if (mon.hp <= 0f || h.laserQHitIds.Contains(mon.id)) continue;
+                if (IsInBeam(mon.motor.Position, origin, fwd, h.laserQCurRange, tuning.laserQHalfWidth + mon.radius))
+                {
+                    h.laserQHitIds.Add(mon.id);
+                    DealDamageToMonster(mon, baseDmg, false, h.id, isAoe: true);
                 }
             }
 
@@ -503,6 +543,15 @@ namespace Moba.LaneSlice
                 if (IsInBeam(ill.motor.Position, origin, fwd, tuning.laserRRange, tuning.laserRHalfWidth + pad))
                 {
                     scratchBeamTargets.Add((LaneTargetKind.Hero, ill.id, ill.motor.Position));
+                }
+            }
+            for (int i = 0; i < monsters.Count; i++)
+            {
+                MonsterState mon = monsters[i];
+                if (mon.hp <= 0f) continue;
+                if (IsInBeam(mon.motor.Position, origin, fwd, tuning.laserRRange, tuning.laserRHalfWidth + mon.radius))
+                {
+                    scratchBeamTargets.Add((LaneTargetKind.Monster, mon.id, mon.motor.Position));
                 }
             }
 

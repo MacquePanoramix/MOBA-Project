@@ -190,6 +190,22 @@ namespace Moba.LaneSlice
             public readonly Dictionary<int, float> recentEnemyDamagers = new Dictionary<int, float>();
             public readonly Stack<ShopUndoEntry> shopUndoStack = new Stack<ShopUndoEntry>();
 
+            // Stage F Starter Slot, Lantern/Hatchet/Compass, Jungle Buffs & Shared Wards
+            public int starterItemId;
+            public int lanternCharges;
+            public float lanternChargeTimer;
+            public readonly List<float> recentPersonalLaneCsTimes = new List<float>();
+            public int hatchetMomentumStacks;
+            public float hatchetLastCampClearTime = -999f;
+            public float hatchetDecayAccum;
+            public float trailblazerTimer;
+            public float vitalityBuffTimer;
+            public float wandererBuffTimer;
+            public int wardCharges = 1;
+            public float wardChargeTimer;
+            public float lastCombatDealtHeroAge = 999f;
+            public float bushRevealTimer;
+
             public readonly int[] items = new int[LaneItems.MaxSlots];
         }
 
@@ -416,6 +432,7 @@ namespace Moba.LaneSlice
             }
 
             InitializeOpeningPhase();
+            InitializeJungleAndRiver();
         }
 
         public int AddExtraHeroForTest(LaneTeam team, LaneHeroId heroId, Vector2 pos)
@@ -744,6 +761,22 @@ namespace Moba.LaneSlice
             return h.id;
         }
 
+        public void SetPreviewHeroPosition(int heroId, Vector2 pos, float headingDeg = 90f)
+        {
+            HeroState h = FindHeroById(heroId);
+            if (h == null) return;
+            Vector2 safe = map.NearestWalkable(pos, BlueMainAlive(), RedMainAlive());
+            h.motor = new MovementMotor(safe, headingDeg);
+            h.prevMotorPos = safe;
+            ClearAttackAndRoute(h);
+        }
+
+        public void SetPreviewHeroPosition(LaneTeam team, Vector2 pos, float headingDeg = 90f)
+        {
+            HeroState h = GetHero(team);
+            if (h != null) SetPreviewHeroPosition(h.id, pos, headingDeg);
+        }
+
         public int SpawnPreviewDummyMinion(LaneTeam team, Vector2 pos, bool ranged = false, float maxHp = 800f, float hpFraction = 1f)
         {
             Vector2 safe = map.ClampInsideLane(pos);
@@ -1015,7 +1048,9 @@ namespace Moba.LaneSlice
             if (order.kind == LaneOrderKind.AttackMove ||
                 order.kind == LaneOrderKind.AttackHero ||
                 order.kind == LaneOrderKind.AttackMinion ||
-                order.kind == LaneOrderKind.AttackTower)
+                order.kind == LaneOrderKind.AttackTower ||
+                order.kind == LaneOrderKind.AttackMonster ||
+                order.kind == LaneOrderKind.AttackWard)
             {
                 if (!profile.SupportsBasicAttack)
                 {
@@ -1236,10 +1271,14 @@ namespace Moba.LaneSlice
                 case LaneOrderKind.AttackHero:
                 case LaneOrderKind.AttackMinion:
                 case LaneOrderKind.AttackTower:
+                case LaneOrderKind.AttackMonster:
+                case LaneOrderKind.AttackWard:
                     if (IsBusyCasting(h)) return;
                     LaneTargetKind tk = order.kind == LaneOrderKind.AttackHero
                         ? LaneTargetKind.Hero
-                        : (order.kind == LaneOrderKind.AttackMinion ? LaneTargetKind.Minion : LaneTargetKind.Tower);
+                        : (order.kind == LaneOrderKind.AttackMinion ? LaneTargetKind.Minion
+                        : (order.kind == LaneOrderKind.AttackMonster ? LaneTargetKind.Monster
+                        : (order.kind == LaneOrderKind.AttackWard ? LaneTargetKind.Ward : LaneTargetKind.Tower)));
                     if (!IsValidHostileTarget(h.team, tk, order.targetId, out Vector2 tPos, out _))
                     {
                         TryRouteHero(h, order.point);
@@ -1248,6 +1287,13 @@ namespace Moba.LaneSlice
                     h.isAttackMoving = false;
                     h.attackTargetKind = tk;
                     h.attackTargetId = order.targetId;
+                    break;
+
+                case LaneOrderKind.PlaceObserverWard:
+                    TryPlaceWard(h, order.point, isSentry: false, out _);
+                    break;
+                case LaneOrderKind.PlaceSentryWard:
+                    TryPlaceWard(h, order.point, isSentry: true, out _);
                     break;
 
                 case LaneOrderKind.CastQ:
@@ -1318,6 +1364,32 @@ namespace Moba.LaneSlice
                 return false;
             }
 
+            if (plan.TargetItem.IsStarter && tuning.isStandardMode)
+            {
+                if (tuning.isStandardMode && baseGatesOpen)
+                {
+                    reason = "Starter item selection became permanent when base gates opened (-30s).";
+                    return false;
+                }
+                if (h.starterItemId != 0)
+                {
+                    reason = "Dedicated Starter Slot already filled (use Undo before -30s to change).";
+                    return false;
+                }
+                if (goldInt < plan.TargetItem.Cost)
+                {
+                    reason = $"Need {plan.TargetItem.Cost}g (have {goldInt}g).";
+                    return false;
+                }
+                PushShopUndoSnapshot(h);
+                h.starterItemId = plan.TargetItem.Id;
+                h.goldExact -= plan.TargetItem.Cost;
+                RecalcHeroStats(h, preserveHpRatio: true);
+                PushEvent(LaneEventKind.Purchase, h.team, h.motor.Position, Vector2.up, 1f, plan.TargetItem.Cost, plan.TargetItem.Name);
+                reason = $"Equipped Starter: {plan.TargetItem.Name}.";
+                return true;
+            }
+
             if (!plan.CanPurchase)
             {
                 reason = plan.Reason;
@@ -1382,6 +1454,12 @@ namespace Moba.LaneSlice
             }
 
             int goldInt = Mathf.FloorToInt(h.goldExact);
+            if (LaneItems.TryGet(itemId, out LaneItemDef rawDef) && rawDef.IsStarter && tuning.isStandardMode)
+            {
+                bool boughtStarter = TryBuyItem(h, rawDef.Id, out reason);
+                if (boughtStarter) boughtIds.Add(rawDef.Id);
+                return boughtStarter;
+            }
             AutoPurchasePlan auto = LaneItems.ResolveAutoPurchase(itemId, h.items, goldInt);
             if (!auto.ValidItem || !auto.CanBuyAnything)
             {
@@ -1483,6 +1561,8 @@ namespace Moba.LaneSlice
                 TickOpeningPhase();
 
                 TickWaveSpawns(dt);
+                TickJungleAndRiver(dt);
+                TickWardsAndVision(dt);
                 TickOrbs(dt);
                 TickZones(dt);
                 map.TickTrees(dt, IsAreaOccupiedByLivingUnit);
@@ -1547,9 +1627,11 @@ namespace Moba.LaneSlice
             kind = LaneTargetKind.None;
             targetId = 0;
 
-            HeroState enemy = GetEnemyHero(h.team);
-            if (IsHostileHeroTargetable(enemy))
+            for (int hi = 0; hi < heroes.Count; hi++)
             {
+                HeroState enemy = heroes[hi];
+                if (enemy.team == h.team || !IsHostileHeroTargetable(enemy)) continue;
+                if (tuning.isStandardMode && !IsHeroVisibleToTeam(enemy, h.team)) continue;
                 float dSq = (enemy.motor.Position - searchCenter).sqrMagnitude;
                 if (dSq <= bestDistSq)
                 {
@@ -1579,12 +1661,40 @@ namespace Moba.LaneSlice
             {
                 MinionState m = minions[i];
                 if (m.team == h.team || m.hp <= 0f) continue;
+                if (tuning.isStandardMode && !IsPointVisibleToTeam(h.team, m.motor.Position, map.IsInsideBush(m.motor.Position, out int mBush), mBush, false)) continue;
                 float dSq = (m.motor.Position - searchCenter).sqrMagnitude;
                 if (dSq < bestDistSq)
                 {
                     bestDistSq = dSq;
                     kind = LaneTargetKind.Minion;
                     targetId = m.id;
+                }
+            }
+
+            for (int i = 0; i < monsters.Count; i++)
+            {
+                MonsterState mon = monsters[i];
+                if (mon.hp <= 0f) continue;
+                if (tuning.isStandardMode && !IsPointVisibleToTeam(h.team, mon.motor.Position, map.IsInsideBush(mon.motor.Position, out int mb), mb, false)) continue;
+                float dSq = (mon.motor.Position - searchCenter).sqrMagnitude;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    kind = LaneTargetKind.Monster;
+                    targetId = mon.id;
+                }
+            }
+
+            for (int i = 0; i < wards.Count; i++)
+            {
+                WardState w = wards[i];
+                if (w.team == h.team || w.hp <= 0 || !IsWardVisibleToTeam(w, h.team)) continue;
+                float dSq = (w.pos - searchCenter).sqrMagnitude;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    kind = LaneTargetKind.Ward;
+                    targetId = w.id;
                 }
             }
 
@@ -1616,7 +1726,10 @@ namespace Moba.LaneSlice
             {
                 case LaneTargetKind.Hero:
                     HeroState enemy = FindHeroById(id);
-                    if (enemy != null && enemy.team != selfTeam && IsHostileHeroTargetable(enemy))
+                    if (enemy != null && enemy.team != selfTeam &&
+                        enemy.phase != LanePhase.Dead && enemy.phase != LanePhase.ExecuteDash &&
+                        (!enemy.invisible || (tuning.isStandardMode && IsPointUnderTrueSight(selfTeam, enemy.motor.Position))) &&
+                        (!tuning.isStandardMode || IsHeroVisibleToTeam(enemy, selfTeam)))
                     {
                         pos = enemy.motor.Position;
                         radius = 0.52f;
@@ -1653,6 +1766,30 @@ namespace Moba.LaneSlice
                     {
                         pos = tower.pos;
                         radius = GetStructureRadius(tower);
+                        return true;
+                    }
+                    return false;
+                }
+
+                case LaneTargetKind.Monster:
+                {
+                    MonsterState mon = FindMonsterById(id);
+                    if (mon != null && mon.hp > 0f)
+                    {
+                        pos = mon.motor.Position;
+                        radius = mon.radius;
+                        return true;
+                    }
+                    return false;
+                }
+
+                case LaneTargetKind.Ward:
+                {
+                    WardState w = FindWardById(id);
+                    if (w != null && w.team != selfTeam && w.hp > 0 && IsWardVisibleToTeam(w, selfTeam))
+                    {
+                        pos = w.pos;
+                        radius = 0.30f;
                         return true;
                     }
                     return false;
@@ -2098,6 +2235,18 @@ namespace Moba.LaneSlice
 
             if (attacker != null)
             {
+                attacker.lastCombatDealtHeroAge = 0f;
+                attacker.bushRevealTimer = Mathf.Max(attacker.bushRevealTimer, 2.0f);
+                if (attacker.trailblazerTimer > 0f)
+                {
+                    attacker.trailblazerTimer = 0f;
+                    RecalcHeroStats(attacker, preserveHpRatio: true);
+                }
+                if (target.trailblazerTimer > 0f)
+                {
+                    target.trailblazerTimer = 0f;
+                }
+                target.bushRevealTimer = Mathf.Max(target.bushRevealTimer, 2.0f);
                 target.lastHeroAttackerId = attackerHeroId;
                 target.lastHeroDamageAge = 0f;
                 bool recalcTarget = false;
@@ -2232,6 +2381,9 @@ namespace Moba.LaneSlice
                 {
                     killerHero.goldExact += gold;
                     killerHero.creepScore++;
+                    killerHero.recentPersonalLaneCsTimes.Add(matchTime);
+                    PruneRecentLaneCs(killerHero);
+                    TryTriggerAlliedCompanionsLantern(killerHero, m.motor.Position);
                 }
 
                 // Shared proximity XP (100/65/45/35/28/24% in Standard; 100% single-hero in QuickTesting)
@@ -2404,6 +2556,11 @@ namespace Moba.LaneSlice
             victim.miravelLifeAura = 0f;
             victim.netRegenRate = 0f;
             victim.lastHeroDamageAge = 999f;
+            victim.lastCombatDealtHeroAge = 999f;
+            victim.bushRevealTimer = 0f;
+            victim.vitalityBuffTimer = 0f;
+            victim.wandererBuffTimer = 0f;
+            victim.trailblazerTimer = 0f;
             victim.laserStacks = 0;
             victim.laserStackTimer = 0f;
             victim.laserQCurRange = 0f;
@@ -2654,6 +2811,18 @@ namespace Moba.LaneSlice
                     inFountain = map.IsInFountain(h.team, h.motor.Position),
                     canUndoShop = h.shopUndoStack.Count > 0 && (h.phase == LanePhase.Dead || map.IsInFountain(h.team, h.motor.Position)),
                     undoStackCount = h.shopUndoStack.Count,
+                    starterItemId = h.starterItemId,
+                    lanternCharges = h.lanternCharges,
+                    lanternChargeTimer = h.lanternChargeTimer,
+                    hatchetMomentumStacks = h.hatchetMomentumStacks,
+                    trailblazerTimer = h.trailblazerTimer,
+                    vitalityBuffTimer = h.vitalityBuffTimer,
+                    wandererBuffTimer = h.wandererBuffTimer,
+                    wardCharges = h.wardCharges,
+                    wardChargeTimer = h.wardChargeTimer,
+                    activeWardCount = CountActiveWards(h.id),
+                    visibleToBlue = IsHeroVisibleToTeam(h, LaneTeam.Blue),
+                    visibleToRed = IsHeroVisibleToTeam(h, LaneTeam.Red),
                 };
                 for (int r = 0; r < h.rQueue.Count; r++)
                 {
@@ -2725,6 +2894,10 @@ namespace Moba.LaneSlice
                     slowTimer = m.slowTimer,
                     stunTimer = m.stunTimer,
                     laserStacks = m.laserStacks,
+                    visibleToBlue = !tuning.isStandardMode || m.team == LaneTeam.Blue ||
+                        IsPointVisibleToTeam(LaneTeam.Blue, m.motor.Position, map.IsInsideBush(m.motor.Position, out int mb), mb, false),
+                    visibleToRed = !tuning.isStandardMode || m.team == LaneTeam.Red ||
+                        IsPointVisibleToTeam(LaneTeam.Red, m.motor.Position, map.IsInsideBush(m.motor.Position, out int mr), mr, false),
                 });
             }
 
@@ -2801,6 +2974,72 @@ namespace Moba.LaneSlice
             {
                 snap.beams.Add(laserBeams[i]);
             }
+
+            for (int i = 0; i < monsters.Count; i++)
+            {
+                MonsterState mon = monsters[i];
+                if (mon.hp <= 0f) continue;
+                bool inBush = map.IsInsideBush(mon.motor.Position, out int mBush);
+                snap.monsters.Add(new MonsterSnap
+                {
+                    id = mon.id,
+                    campId = mon.campId,
+                    zone = mon.zone,
+                    archetype = mon.archetype,
+                    isBuff = mon.isBuff,
+                    isRiverWanderer = mon.isRiverWanderer,
+                    provoked = mon.provoked,
+                    returning = mon.returning,
+                    slamWindup = mon.slamWindupTimer > 0f,
+                    slamProgress = mon.slamWindupTimer > 0f ? 1f - Mathf.Clamp01(mon.slamWindupTimer / Mathf.Max(0.1f, mon.slamWindupDuration)) : 0f,
+                    x = mon.motor.Position.x,
+                    y = mon.motor.Position.y,
+                    headingDeg = mon.motor.HeadingDegrees,
+                    hp = mon.hp,
+                    maxHp = mon.maxHp,
+                    visibleToBlue = !tuning.isStandardMode || IsPointVisibleToTeam(LaneTeam.Blue, mon.motor.Position, inBush, mBush, false),
+                    visibleToRed = !tuning.isStandardMode || IsPointVisibleToTeam(LaneTeam.Red, mon.motor.Position, inBush, mBush, false),
+                });
+            }
+
+            for (int i = 0; i < wards.Count; i++)
+            {
+                WardState w = wards[i];
+                if (w.hp <= 0) continue;
+                snap.wards.Add(new WardSnap
+                {
+                    id = w.id,
+                    team = w.team,
+                    ownerHeroId = w.ownerHeroId,
+                    isSentry = w.isSentry,
+                    x = w.pos.x,
+                    y = w.pos.y,
+                    hp = w.hp,
+                    maxHp = w.maxHp,
+                    timeLeft = w.timeLeft,
+                    maxDuration = w.maxDuration,
+                    visibleToBlue = IsWardVisibleToTeam(w, LaneTeam.Blue),
+                    visibleToRed = IsWardVisibleToTeam(w, LaneTeam.Red),
+                });
+            }
+
+            for (int i = 0; i < riverShrines.Count; i++)
+            {
+                RiverShrineState s = riverShrines[i];
+                snap.riverShrines.Add(new RiverShrineSnap
+                {
+                    id = s.id,
+                    team = s.team,
+                    half = s.half,
+                    x = s.pos.x,
+                    y = s.pos.y,
+                    timeLeft = s.timeLeft,
+                    radius = s.radius,
+                });
+            }
+
+            snap.nextWandererHalf = nextWandererHalf ?? string.Empty;
+            snap.nextWandererTime = nextWandererTimeAbs;
 
             return snap;
         }

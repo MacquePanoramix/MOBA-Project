@@ -40,6 +40,10 @@ namespace Moba.LaneSlice
         SetSpeedPreset = 17,
         Recall = 18,
         UndoShop = 19,
+        PlaceObserverWard = 20,
+        PlaceSentryWard = 21,
+        AttackMonster = 22,
+        AttackWard = 23,
     }
 
     public enum LaneStructureKind : byte
@@ -125,6 +129,10 @@ namespace Moba.LaneSlice
         BananaCrescent = 31,
         RecallComplete = 32,
         FountainLaser = 33,
+        WardPlaced = 34,
+        WardDestroyed = 35,
+        MonsterSlain = 36,
+        RiverWandererNotice = 37,
     }
 
     public enum HeroResourceKind : byte
@@ -198,6 +206,8 @@ namespace Moba.LaneSlice
         Hero = 1,
         Minion = 2,
         Tower = 3,
+        Monster = 4,
+        Ward = 5,
     }
 
     public enum ScalingCurve : byte
@@ -736,6 +746,54 @@ namespace Moba.LaneSlice
         public float unitSeparationRadiusHero = 0.50f;
         public float unitSeparationRadiusMinion = 0.38f;
         public float unitSeparationRadiusCatapult = 0.50f;
+
+        // Stage F: Dedicated Starter Slot, Starters (306-308), Jungle Camps/Buffs, River Wanderer, FoW & Shared Wards
+        public int lanternMaxCharges = 4;
+        public float lanternChargeSeconds = 23.0f;
+        public float lanternTriggerGold = 14.0f;
+        public float lanternTriggerRadius = 11.5f;
+        public float lanternGuidingFlameGps = 0.39f;
+        public float lanternSoftCsWindow = 120.0f;
+        public float lanternSoftCsGrace = 3.5f;
+
+        public float woodlandMasteryFlatDmg = 18.0f;
+        public float woodlandMasteryIcd = 0.65f;
+        public float naturesRemedyOmnivamp = 0.12f;
+        public float naturesRemedyAoeScale = 0.65f;
+        public float hatchetMomentumStep = 0.05f;
+        public int hatchetMomentumMax = 4;
+        public float hatchetDecayDelay = 75.0f;
+        public float hatchetDecayInterval = 45.0f;
+        public float hatchetLaneCsGrace = 5.0f;
+        public float trailblazerDuration = 18.0f;
+        public float trailblazerSpeedBonus = 0.15f;
+
+        public float campOrdinaryRespawn = 150.0f;
+        public float campBuffRespawn = 300.0f;
+        public float campLeashRadius = 8.5f;
+        public float buffDurationSeconds = 120.0f;
+        public float vitalityBuffFlatRegen = 8.0f;
+        public float vitalityBuffPctMaxHpRegen = 0.012f;
+        public float wandererBuffSpeedBonus = 0.10f;
+        public float riverWandererFirstSpawn = 240.0f;
+        public float riverWandererRespawn = 180.0f;
+        public float riverWandererNoticeLead = 30.0f;
+        public float riverShrineDuration = 90.0f;
+        public float riverShrineVisionRadius = 11.5f;
+
+        public float heroVisionRadius = 12.5f;
+        public float minionVisionRadius = 8.0f;
+        public float structureVisionRadius = 12.0f;
+        public float observerWardDuration = 180.0f;
+        public float observerWardVisionRadius = 11.0f;
+        public float sentryWardDuration = 120.0f;
+        public float sentryWardDetectRadius = 9.5f;
+        public int wardMaxCharges = 2;
+        public int wardMaxActivePerHero = 2;
+        public float wardChargeNormalSeconds = 180.0f;
+        public float wardChargeLanternSeconds = 120.0f;
+        public float wardPlacementRange = 6.5f;
+        public int wardHitsToKill = 3;
     }
 
     [Serializable]
@@ -933,6 +991,20 @@ namespace Moba.LaneSlice
         public bool inFountain;
         public bool canUndoShop;
         public int undoStackCount;
+
+        // Stage F Starter Slot, Buffs, Vision & Shared Wards
+        public int starterItemId;
+        public int lanternCharges;
+        public float lanternChargeTimer;
+        public int hatchetMomentumStacks;
+        public float trailblazerTimer;
+        public float vitalityBuffTimer;
+        public float wandererBuffTimer;
+        public int wardCharges;
+        public float wardChargeTimer;
+        public int activeWardCount;
+        public bool visibleToBlue = true;
+        public bool visibleToRed = true;
     }
 
     [Serializable]
@@ -977,6 +1049,69 @@ namespace Moba.LaneSlice
         public float slowTimer;
         public float stunTimer;
         public int laserStacks;
+        public bool visibleToBlue = true;
+        public bool visibleToRed = true;
+    }
+
+    public enum MonsterArchetype : byte
+    {
+        SmallPack = 0,
+        HeavySolo = 1,
+        MixedTrio = 2,
+        VitalityBuff = 3,
+        WandererBuff = 4,
+        RiverWanderer = 5,
+    }
+
+    [Serializable]
+    public sealed class MonsterSnap
+    {
+        public int id;
+        public string campId;
+        public string zone;
+        public MonsterArchetype archetype;
+        public bool isBuff;
+        public bool isRiverWanderer;
+        public bool provoked;
+        public bool returning;
+        public bool slamWindup;
+        public float slamProgress;
+        public float x;
+        public float y;
+        public float headingDeg;
+        public float hp;
+        public float maxHp;
+        public bool visibleToBlue = true;
+        public bool visibleToRed = true;
+    }
+
+    [Serializable]
+    public sealed class WardSnap
+    {
+        public int id;
+        public LaneTeam team;
+        public int ownerHeroId;
+        public bool isSentry;
+        public float x;
+        public float y;
+        public int hp;
+        public int maxHp;
+        public float timeLeft;
+        public float maxDuration;
+        public bool visibleToBlue = true;
+        public bool visibleToRed = true;
+    }
+
+    [Serializable]
+    public sealed class RiverShrineSnap
+    {
+        public int id;
+        public LaneTeam team;
+        public string half;
+        public float x;
+        public float y;
+        public float timeLeft;
+        public float radius;
     }
 
     [Serializable]
@@ -1079,6 +1214,11 @@ namespace Moba.LaneSlice
         public List<VisualEventSnap> events = new List<VisualEventSnap>();
         public List<LaserBeamSnap> beams = new List<LaserBeamSnap>();
         public List<int> destroyedTreeIds = new List<int>();
+        public List<MonsterSnap> monsters = new List<MonsterSnap>();
+        public List<WardSnap> wards = new List<WardSnap>();
+        public List<RiverShrineSnap> riverShrines = new List<RiverShrineSnap>();
+        public string nextWandererHalf = string.Empty;
+        public float nextWandererTime;
         public float referenceMoveSpeed = 3.8875f;
         public bool isStandardMode;
         public bool baseGatesOpen = true;

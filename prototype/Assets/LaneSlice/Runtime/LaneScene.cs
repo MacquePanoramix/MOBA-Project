@@ -652,6 +652,24 @@ namespace Moba.LaneSlice
                 else if (WasCommandPressed(ControlCommand.CastW)) IssueCast(LaneOrderKind.CastW, cursorGround);
                 else if (WasCommandPressed(ControlCommand.CastE)) IssueCast(LaneOrderKind.CastE, cursorGround);
                 else if (WasCommandPressed(ControlCommand.CastR)) IssueCast(LaneOrderKind.CastR, cursorGround);
+                else if (WasCommandPressed(ControlCommand.PlaceObserverWard))
+                {
+                    IssueLocalOrder(new LaneOrder
+                    {
+                        team = localTeam,
+                        kind = LaneOrderKind.PlaceObserverWard,
+                        point = cursorGround,
+                    });
+                }
+                else if (WasCommandPressed(ControlCommand.PlaceSentryWard))
+                {
+                    IssueLocalOrder(new LaneOrder
+                    {
+                        team = localTeam,
+                        kind = LaneOrderKind.PlaceSentryWard,
+                        point = cursorGround,
+                    });
+                }
                 else if (WasCommandPressed(ControlCommand.AttackMove))
                 {
                     IssueLocalOrder(new LaneOrder
@@ -939,7 +957,8 @@ namespace Moba.LaneSlice
             for (int i = 0; i < snap.heroes.Count; i++)
             {
                 HeroSnap h = snap.heroes[i];
-                if (h.team == selfTeam || h.phase == LanePhase.Dead || h.invisible) continue;
+                bool vis = selfTeam == LaneTeam.Blue ? h.visibleToBlue : h.visibleToRed;
+                if (h.team == selfTeam || h.phase == LanePhase.Dead || !vis) continue;
                 float d = Vector2.Distance(cursor, new Vector2(h.x, h.y));
                 if (d < best)
                 {
@@ -961,12 +980,37 @@ namespace Moba.LaneSlice
             for (int i = 0; i < snap.minions.Count; i++)
             {
                 MinionSnap m = snap.minions[i];
-                if (m.team == selfTeam) continue;
+                bool vis = selfTeam == LaneTeam.Blue ? m.visibleToBlue : m.visibleToRed;
+                if (m.team == selfTeam || !vis) continue;
                 float d = Vector2.Distance(cursor, new Vector2(m.x, m.y));
                 if (d < best)
                 {
                     best = d;
                     found = m.id;
+                }
+            }
+            for (int i = 0; i < snap.monsters.Count; i++)
+            {
+                MonsterSnap mon = snap.monsters[i];
+                bool vis = selfTeam == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed;
+                if (mon.hp <= 0f || !vis) continue;
+                float d = Vector2.Distance(cursor, new Vector2(mon.x, mon.y));
+                if (d < best)
+                {
+                    best = d;
+                    found = mon.id;
+                }
+            }
+            for (int i = 0; i < snap.wards.Count; i++)
+            {
+                WardSnap w = snap.wards[i];
+                bool vis = selfTeam == LaneTeam.Blue ? w.visibleToBlue : w.visibleToRed;
+                if (w.team == selfTeam || w.hp <= 0 || !vis) continue;
+                float d = Vector2.Distance(cursor, new Vector2(w.x, w.y));
+                if (d < best)
+                {
+                    best = d;
+                    found = w.id;
                 }
             }
             for (int i = 0; i < snap.towers.Count; i++)
@@ -1005,6 +1049,22 @@ namespace Moba.LaneSlice
                 if (snap.minions[i].id == targetId && snap.minions[i].team != selfTeam)
                 {
                     kind = LaneOrderKind.AttackMinion;
+                    return true;
+                }
+            }
+            for (int i = 0; i < snap.monsters.Count; i++)
+            {
+                if (snap.monsters[i].id == targetId)
+                {
+                    kind = LaneOrderKind.AttackMonster;
+                    return true;
+                }
+            }
+            for (int i = 0; i < snap.wards.Count; i++)
+            {
+                if (snap.wards[i].id == targetId && snap.wards[i].team != selfTeam)
+                {
+                    kind = LaneOrderKind.AttackWard;
                     return true;
                 }
             }

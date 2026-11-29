@@ -274,6 +274,18 @@ namespace Moba.LaneSlice
                 case LaneItemIds.VitalityVest:
                     DrawVest(buf, new Color(0.46f, 0.34f, 0.22f), new Color(0.36f, 0.82f, 0.44f));
                     break;
+                case LaneItemIds.CompanionsLantern:
+                    DrawJar(buf, new Color(0.34f, 0.28f, 0.20f), new Color(1.00f, 0.84f, 0.36f));
+                    DrawSparkle(buf, 32f, 34f, 9f, new Color(1.0f, 0.94f, 0.56f));
+                    break;
+                case LaneItemIds.ForestersHatchet:
+                    DrawAxe(buf, new Color(0.56f, 0.72f, 0.60f), new Color(0.48f, 0.34f, 0.18f), doubleHead: false, crimsonTint: false);
+                    DrawLineGlow(buf, new Vector2(18, 42), new Vector2(44, 18), new Color(0.38f, 0.90f, 0.46f), 1.6f);
+                    break;
+                case LaneItemIds.PathfindersCompass:
+                    DrawRunedSigil(buf);
+                    DrawSparkle(buf, 32f, 32f, 12f, new Color(0.42f, 0.96f, 0.82f));
+                    break;
                 case LaneItemIds.SapphireShard:
                     DrawGemCrystal(buf, new Color(0.20f, 0.52f, 0.98f), new Color(0.68f, 0.90f, 1.0f), jagged: false);
                     break;

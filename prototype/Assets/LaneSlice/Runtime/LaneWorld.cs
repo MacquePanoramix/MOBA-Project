@@ -33,6 +33,9 @@ namespace Moba.LaneSlice
         private readonly Dictionary<int, EntityVisual> illusionVisuals = new Dictionary<int, EntityVisual>();
         private readonly Dictionary<int, GameObject> projVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, GameObject> orbVisuals = new Dictionary<int, GameObject>();
+        private readonly Dictionary<int, GameObject> monsterVisuals = new Dictionary<int, GameObject>();
+        private readonly Dictionary<int, GameObject> wardVisuals = new Dictionary<int, GameObject>();
+        private readonly Dictionary<int, GameObject> shrineVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, TowerVisual> towerVisuals = new Dictionary<int, TowerVisual>();
         private readonly Dictionary<int, TreeVisual> treeVisuals = new Dictionary<int, TreeVisual>();
         private readonly HashSet<int> lastDestroyedTrees = new HashSet<int>();
@@ -349,10 +352,16 @@ namespace Moba.LaneSlice
             foreach (var kv in illusionVisuals) if (kv.Value.go) Object.Destroy(kv.Value.go);
             foreach (var kv in projVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in orbVisuals) if (kv.Value) Object.Destroy(kv.Value);
+            foreach (var kv in monsterVisuals) if (kv.Value) Object.Destroy(kv.Value);
+            foreach (var kv in wardVisuals) if (kv.Value) Object.Destroy(kv.Value);
+            foreach (var kv in shrineVisuals) if (kv.Value) Object.Destroy(kv.Value);
             minionVisuals.Clear();
             illusionVisuals.Clear();
             projVisuals.Clear();
             orbVisuals.Clear();
+            monsterVisuals.Clear();
+            wardVisuals.Clear();
+            shrineVisuals.Clear();
 
             for (int i = bursts.Count - 1; i >= 0; i--) RecycleBurst(bursts[i]);
             bursts.Clear();
@@ -406,6 +415,9 @@ namespace Moba.LaneSlice
             foreach (var kv in illusionVisuals) if (kv.Value.go) Object.Destroy(kv.Value.go);
             foreach (var kv in projVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in orbVisuals) if (kv.Value) Object.Destroy(kv.Value);
+            foreach (var kv in monsterVisuals) if (kv.Value) Object.Destroy(kv.Value);
+            foreach (var kv in wardVisuals) if (kv.Value) Object.Destroy(kv.Value);
+            foreach (var kv in shrineVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var b in bursts) RecycleBurst(b);
             foreach (var tb in transientBeams) RecycleBeam(tb);
             for (int i = 0; i < zoneVisuals.Count; i++) if (zoneVisuals[i]) Object.Destroy(zoneVisuals[i]);
@@ -417,6 +429,9 @@ namespace Moba.LaneSlice
             illusionVisuals.Clear();
             projVisuals.Clear();
             orbVisuals.Clear();
+            monsterVisuals.Clear();
+            wardVisuals.Clear();
+            shrineVisuals.Clear();
             bursts.Clear();
             transientBeams.Clear();
             zoneVisuals.Clear();
@@ -477,7 +492,9 @@ namespace Moba.LaneSlice
                     heroVisuals[h.id] = vis;
                 }
 
-                bool hiddenEnemy = h.invisible && h.team != localTeam;
+                bool visibleToLocal = !snap.isStandardMode || h.team == localTeam ||
+                    (localTeam == LaneTeam.Blue ? h.visibleToBlue : h.visibleToRed);
+                bool hiddenEnemy = (h.invisible && h.team != localTeam) || !visibleToLocal;
                 vis.go.SetActive(h.phase != LanePhase.Dead && !hiddenEnemy);
                 vis.targetPos = ToWorld(h.x, h.y);
                 vis.targetYaw = h.headingDeg;
@@ -572,7 +589,9 @@ namespace Moba.LaneSlice
                     };
                     minionVisuals[m.id] = vis;
                 }
-                vis.go.SetActive(true);
+                bool minVis = !snap.isStandardMode || m.team == localTeam ||
+                    (localTeam == LaneTeam.Blue ? m.visibleToBlue : m.visibleToRed);
+                vis.go.SetActive(minVis);
                 vis.targetPos = ToWorld(m.x, m.y);
                 vis.targetYaw = m.headingDeg;
                 vis.simSpeed = m.speed;
@@ -602,6 +621,77 @@ namespace Moba.LaneSlice
                 }
             }
             CleanupStaleVisuals(minionVisuals, activeMinions);
+
+            // Jungle Monsters & River Wanderers
+            var activeMonsters = new HashSet<int>();
+            if (snap.monsters != null)
+            {
+                for (int i = 0; i < snap.monsters.Count; i++)
+                {
+                    MonsterSnap mon = snap.monsters[i];
+                    if (mon.hp <= 0f) continue;
+                    activeMonsters.Add(mon.id);
+                    if (!monsterVisuals.TryGetValue(mon.id, out GameObject mGo))
+                    {
+                        Color mc = mon.isRiverWanderer
+                            ? new Color(0.28f, 0.88f, 0.96f, 1f)
+                            : (mon.isBuff ? new Color(0.95f, 0.62f, 0.22f, 1f) : new Color(0.55f, 0.72f, 0.42f, 1f));
+                        float ms = mon.isBuff || mon.archetype == MonsterArchetype.HeavySolo ? 1.55f
+                            : (mon.isRiverWanderer ? 1.15f : 0.92f);
+                        mGo = CreateUnlitMesh($"Monster_{mon.id}", orbMesh, mc);
+                        mGo.transform.localScale = new Vector3(ms, ms * 1.1f, ms);
+                        monsterVisuals[mon.id] = mGo;
+                    }
+                    bool monVis = !snap.isStandardMode || (localTeam == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed);
+                    mGo.SetActive(monVis);
+                    mGo.transform.position = Vector3.Lerp(mGo.transform.position, ToWorld(mon.x, mon.y, 0.45f), 0.45f);
+                    mGo.transform.rotation = Quaternion.Euler(0f, mon.headingDeg, 0f);
+                }
+            }
+            CleanupStaleGameObjects(monsterVisuals, activeMonsters);
+
+            // Observer & Sentry Wards
+            var activeWards = new HashSet<int>();
+            if (snap.wards != null)
+            {
+                for (int i = 0; i < snap.wards.Count; i++)
+                {
+                    WardSnap w = snap.wards[i];
+                    if (w.hp <= 0) continue;
+                    bool vis = !snap.isStandardMode || w.team == localTeam || (localTeam == LaneTeam.Blue ? w.visibleToBlue : w.visibleToRed);
+                    activeWards.Add(w.id);
+                    if (!wardVisuals.TryGetValue(w.id, out GameObject wGo))
+                    {
+                        Color wc = w.isSentry ? new Color(0.42f, 0.58f, 1f, 1f) : new Color(1f, 0.88f, 0.30f, 1f);
+                        wGo = CreateUnlitMesh($"Ward_{w.id}", orbMesh, wc);
+                        wGo.transform.localScale = new Vector3(0.55f, 0.95f, 0.55f);
+                        wardVisuals[w.id] = wGo;
+                    }
+                    wGo.SetActive(vis);
+                    wGo.transform.position = ToWorld(w.x, w.y, 0.36f);
+                }
+            }
+            CleanupStaleGameObjects(wardVisuals, activeWards);
+
+            // River Vision Shrines
+            var activeShrines = new HashSet<int>();
+            if (snap.riverShrines != null)
+            {
+                for (int i = 0; i < snap.riverShrines.Count; i++)
+                {
+                    RiverShrineSnap s = snap.riverShrines[i];
+                    activeShrines.Add(s.id);
+                    if (!shrineVisuals.TryGetValue(s.id, out GameObject sGo))
+                    {
+                        Color sc = s.team == LaneTeam.Blue ? new Color(0.28f, 0.78f, 1f, 0.42f) : new Color(1f, 0.42f, 0.32f, 0.42f);
+                        sGo = CreateUnlitMesh($"Shrine_{s.id}", ringMesh, sc);
+                        sGo.transform.localScale = new Vector3(s.radius * 0.5f, 1f, s.radius * 0.5f);
+                        shrineVisuals[s.id] = sGo;
+                    }
+                    sGo.transform.position = ToWorld(s.x, s.y, 0.08f);
+                }
+            }
+            CleanupStaleGameObjects(shrineVisuals, activeShrines);
 
             // Projectiles
             var activeProjs = new HashSet<int>();
@@ -1493,6 +1583,17 @@ namespace Moba.LaneSlice
             }
         }
 
+        private static void CleanupStaleGameObjects(Dictionary<int, GameObject> dict, HashSet<int> alive)
+        {
+            var stale = new List<int>();
+            foreach (var kv in dict) if (!alive.Contains(kv.Key)) stale.Add(kv.Key);
+            for (int i = 0; i < stale.Count; i++)
+            {
+                if (dict[stale[i]]) Object.Destroy(dict[stale[i]]);
+                dict.Remove(stale[i]);
+            }
+        }
+
         private bool TryFindEntityPos(LaneSnapshot snap, int id, out Vector3 pos)
         {
             for (int i = 0; i < snap.heroes.Count; i++)
@@ -1508,6 +1609,22 @@ namespace Moba.LaneSlice
                 if (snap.minions[i].id == id)
                 {
                     pos = ToWorld(snap.minions[i].x, snap.minions[i].y);
+                    return true;
+                }
+            }
+            for (int i = 0; i < snap.monsters.Count; i++)
+            {
+                if (snap.monsters[i].id == id)
+                {
+                    pos = ToWorld(snap.monsters[i].x, snap.monsters[i].y);
+                    return true;
+                }
+            }
+            for (int i = 0; i < snap.wards.Count; i++)
+            {
+                if (snap.wards[i].id == id)
+                {
+                    pos = ToWorld(snap.wards[i].x, snap.wards[i].y);
                     return true;
                 }
             }
@@ -1634,6 +1751,22 @@ namespace Moba.LaneSlice
                 case LaneEventKind.FountainLaser:
                     c = new Color(1f, 0.20f, 0.18f, 0.96f);
                     startS = 0.45f; endS = 1.9f; duration = 0.35f;
+                    break;
+                case LaneEventKind.WardPlaced:
+                    c = new Color(0.95f, 0.88f, 0.35f, 0.90f);
+                    startS = 0.4f; endS = 1.6f; duration = 0.40f;
+                    break;
+                case LaneEventKind.WardDestroyed:
+                    c = new Color(1f, 0.52f, 0.25f, 0.90f);
+                    startS = 0.6f; endS = 1.4f; duration = 0.38f;
+                    break;
+                case LaneEventKind.MonsterSlain:
+                    c = new Color(0.55f, 0.95f, 0.45f, 0.92f);
+                    startS = 0.5f; endS = 1.7f; rise = 1.0f; duration = 0.45f;
+                    break;
+                case LaneEventKind.RiverWandererNotice:
+                    c = new Color(0.32f, 0.92f, 1f, 0.92f);
+                    startS = 0.8f; endS = 2.6f; duration = 0.70f;
                     break;
                 default:
                     c = new Color(0.90f, 0.95f, 1f, 0.72f);

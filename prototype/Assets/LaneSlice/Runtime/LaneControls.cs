@@ -40,6 +40,8 @@ namespace Moba.LaneSlice
         CastE = 16,
         CastR = 17,
         Recall = 18,
+        PlaceObserverWard = 19,
+        PlaceSentryWard = 20,
 
         // RTS Multi-Unit Selection & Control Groups
         RtsSelectHero = 30,
@@ -136,6 +138,10 @@ namespace Moba.LaneSlice
                 "Ultimate R", "Cast R (or Ctrl+R to level up at Lvl 4+)", KeyCode.R),
             new ControlCommandMeta(ControlCommand.Recall, ControlContext.ConventionalMoba,
                 "Recall to Base", "Channel 10s to teleport back to your Fountain (Standard mode)", KeyCode.T),
+            new ControlCommandMeta(ControlCommand.PlaceObserverWard, ControlContext.ConventionalMoba,
+                "Place Observer Ward", "Place free area-vision Observer Ward at cursor (uses shared charge)", KeyCode.Alpha5),
+            new ControlCommandMeta(ControlCommand.PlaceSentryWard, ControlContext.ConventionalMoba,
+                "Place Sentry Ward", "Place stationary True Sight Sentry Ward at cursor (uses shared charge)", KeyCode.Alpha6),
 
             // RTS Multi-Unit
             new ControlCommandMeta(ControlCommand.RtsSelectHero, ControlContext.RtsMultiUnit,
@@ -593,6 +599,8 @@ namespace Moba.LaneSlice
                     ControlCommand.CastE,
                     ControlCommand.CastR,
                     ControlCommand.Recall,
+                    ControlCommand.PlaceObserverWard,
+                    ControlCommand.PlaceSentryWard,
                 },
                 optional: new[]
                 {

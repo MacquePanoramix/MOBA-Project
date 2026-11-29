@@ -9,6 +9,7 @@ namespace Moba.LaneSlice
     {
         private struct ShopUndoEntry
         {
+            public int starterItemId;
             public int[] items;
             public float goldExact;
         }
@@ -328,6 +329,7 @@ namespace Moba.LaneSlice
             Array.Copy(h.items, snapItems, h.items.Length);
             h.shopUndoStack.Push(new ShopUndoEntry
             {
+                starterItemId = h.starterItemId,
                 items = snapItems,
                 goldExact = h.goldExact,
             });
@@ -355,7 +357,14 @@ namespace Moba.LaneSlice
                 return false;
             }
 
-            ShopUndoEntry prev = h.shopUndoStack.Pop();
+            ShopUndoEntry prev = h.shopUndoStack.Peek();
+            if (tuning.isStandardMode && baseGatesOpen && prev.starterItemId != h.starterItemId)
+            {
+                reason = "Starter item became permanent when base gates opened (-30s).";
+                return false;
+            }
+            h.shopUndoStack.Pop();
+            h.starterItemId = prev.starterItemId;
             Array.Copy(prev.items, h.items, Mathf.Min(h.items.Length, prev.items.Length));
             h.goldExact = prev.goldExact;
             RecalcHeroStats(h, preserveHpRatio: true);

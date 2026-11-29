@@ -369,6 +369,30 @@ namespace Moba.LaneSlice
             return true;
         }
 
+        public bool IsVisionBlocked(Vector2 pos)
+        {
+            if (pos.x < xMin + 0.5f || pos.x > xMax - 0.5f || pos.y < yMin + 0.5f || pos.y > yMax - 0.5f)
+                return true;
+            int cx = Mathf.Clamp(Mathf.FloorToInt((pos.x - xMin) / cellSize), 0, w - 1);
+            int cy = Mathf.Clamp(Mathf.FloorToInt((pos.y - yMin) / cellSize), 0, h - 1);
+            int idx = cy * w + cx;
+            return staticBlocked[idx] || treeCellCounts[idx] > 0;
+        }
+
+        public bool HasVisionLineOfSight(Vector2 a, Vector2 b)
+        {
+            Vector2 d = b - a;
+            float dist = d.magnitude;
+            if (dist <= 0.15f) return true;
+            int samples = Mathf.CeilToInt(dist / (cellSize * 0.50f));
+            for (int i = 1; i < samples; i++)
+            {
+                float t = (float)i / samples;
+                if (IsVisionBlocked(a + d * t)) return false;
+            }
+            return true;
+        }
+
         public bool IsWallSegmentCrossable(Vector2 from, Vector2 to, float maxWallThickness, out float wallThicknessU)
         {
             int samples = 64;

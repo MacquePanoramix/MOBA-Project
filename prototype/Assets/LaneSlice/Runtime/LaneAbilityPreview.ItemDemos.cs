@@ -528,6 +528,14 @@ namespace Moba.LaneSlice
                 float cap = 65f + 2.00f * self.strength;
                 LiveTelemetryLine = $"STR {self.strength:0} (Shield Cap {cap:0}) • Active Shield {self.shieldHp:0} HP • CD {self.colossusCd:0.0}s";
             }
+            else if (pName.StartsWith("Companionship") || pName.StartsWith("Guiding"))
+            {
+                LiveTelemetryLine = $"Starter: Lantern • Gold {self.gold}g • Charges {self.lanternCharges}/4 • Ward Charges {self.wardCharges}/2";
+            }
+            else if (pName.StartsWith("Woodland Mastery") || pName.StartsWith("Nature's Remedy") || pName.StartsWith("Bountiful Harvest") || pName.StartsWith("Trailblazer"))
+            {
+                LiveTelemetryLine = $"Starter: Jungle • Harvest x{self.hatchetMomentumStacks} • Trail {self.trailblazerTimer:0.0}s • MS {self.speed:0.00}";
+            }
             else
             {
                 LiveTelemetryLine = $"HP {self.hp:0}/{self.maxHp:0} • AD {self.attackDamage:0} • Arm {self.armor:0} / MR {self.magicResist:0} • MS {self.speed:0.00}";

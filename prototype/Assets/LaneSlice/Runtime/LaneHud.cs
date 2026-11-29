@@ -214,8 +214,17 @@ namespace Moba.LaneSlice
             HeroSnap enemy = null;
             for (int i = 0; i < snap.heroes.Count; i++)
             {
-                if (snap.heroes[i].team == localTeam) self = snap.heroes[i];
-                else enemy = snap.heroes[i];
+                HeroSnap h = snap.heroes[i];
+                if (scene.LocalActorHeroId > 0 && h.id == scene.LocalActorHeroId) self = h;
+                else if (self == null && scene.LocalActorHeroId > 0 && h.team == localTeam) self = h;
+                else if (h.team != localTeam) enemy = h;
+            }
+            if (self == null && !scene.IsSpectator)
+            {
+                for (int i = 0; i < snap.heroes.Count; i++)
+                {
+                    if (snap.heroes[i].team == localTeam) { self = snap.heroes[i]; break; }
+                }
             }
 
             if (Event.current.type == EventType.Repaint)
@@ -338,29 +347,32 @@ namespace Moba.LaneSlice
             GUILayout.EndHorizontal();
 
             GUILayout.Space(8);
-            GUILayout.BeginHorizontal("box");
+            GUILayout.BeginVertical("box");
+            GUILayout.BeginHorizontal();
             GUILayout.Label("<b>2. Battlefield / Mode:</b>", GUILayout.Width(148f));
-            bool isQuick = scene.SelectedMatchMode == MatchModeId.QuickTesting_WoodlandLane;
-            GUI.backgroundColor = isQuick ? new Color(0.35f, 0.78f, 0.52f) : Color.white;
-            if (GUILayout.Button("Quick Testing: Woodland Lane", GUILayout.Width(215f), GUILayout.Height(24f)))
+            foreach (var mp in new[]
             {
-                scene.SetMatchMode(MatchModeId.QuickTesting_WoodlandLane);
-            }
-            bool isSylvan = scene.SelectedMatchMode == MatchModeId.SylvanMeridian_6v6;
-            GUI.backgroundColor = isSylvan ? new Color(0.35f, 0.78f, 0.52f) : Color.white;
-            if (GUILayout.Button("Explore: Sylvan Meridian V2 (250x140)", GUILayout.Width(245f), GUILayout.Height(24f)))
+                (MatchModeId.QuickTesting_WoodlandLane, "Quick Testing", 118f),
+                (MatchModeId.Standard_OneLane, "Standard 1-Lane", 132f),
+                (MatchModeId.Standard_TwoLane, "Standard 2-Lane", 132f),
+                (MatchModeId.SylvanMeridian_6v6, "Sylvan V2 (6v6)", 128f),
+            })
             {
-                scene.SetMatchMode(MatchModeId.SylvanMeridian_6v6);
+                GUI.backgroundColor = scene.SelectedMatchMode == mp.Item1 ? new Color(0.35f, 0.78f, 0.52f) : Color.white;
+                if (GUILayout.Button(mp.Item2, GUILayout.Width(mp.Item3), GUILayout.Height(24f)))
+                {
+                    scene.SetMatchMode(mp.Item1);
+                }
             }
             GUI.backgroundColor = Color.white;
-            if (isSylvan)
+            if (scene.SelectedMatchMode != MatchModeId.QuickTesting_WoodlandLane)
             {
                 GUILayout.Space(8);
                 GUILayout.Label("Speed:", GUILayout.Width(44f));
                 foreach (float sp in new[] { 2.20f, 2.40f, 2.67f, 2.90f, 3.75f })
                 {
                     GUI.backgroundColor = Mathf.Abs(scene.ExploreReferenceSpeed - sp) < 0.02f ? new Color(0.95f, 0.80f, 0.40f) : Color.white;
-                    if (GUILayout.Button($"{sp:0.00}", GUILayout.Width(44f), GUILayout.Height(24f)))
+                    if (GUILayout.Button($"{sp:0.00}", GUILayout.Width(42f), GUILayout.Height(24f)))
                     {
                         scene.SetExploreReferenceSpeed(sp);
                     }
@@ -368,6 +380,38 @@ namespace Moba.LaneSlice
                 GUI.backgroundColor = Color.white;
             }
             GUILayout.EndHorizontal();
+
+            GUILayout.Space(4);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("<b>Team Format:</b>", GUILayout.Width(96f));
+            foreach (var rp in new[]
+            {
+                (LaneScene.RosterPresetKind.OneVsOne, "1v1", 54f),
+                (LaneScene.RosterPresetKind.TwoVsTwo, "2v2", 54f),
+                (LaneScene.RosterPresetKind.BotVsBotSpectate, "BvB Spectate", 104f),
+            })
+            {
+                GUI.backgroundColor = scene.SelectedRosterPreset == rp.Item1 ? new Color(0.35f, 0.78f, 0.52f) : Color.white;
+                if (GUILayout.Button(rp.Item2, GUILayout.Width(rp.Item3), GUILayout.Height(22f)))
+                {
+                    scene.ApplyRosterPreset(rp.Item1);
+                }
+            }
+            GUI.backgroundColor = Color.white;
+            var roster = scene.LobbyRoster;
+            for (int si = 0; si < roster.Count; si++)
+            {
+                MatchRosterSlot sl = roster[si];
+                string tTag = sl.team == LaneTeam.Blue ? "<color=#6bb8ff>B</color>" : "<color=#ff7870>R</color>";
+                string cTag = sl.control == RosterControlKind.Human ? "H" : "Bot";
+                if (GUILayout.Button($"{tTag}:{LaneNames.ShortName(sl.heroId)} ({cTag})", GUILayout.Height(22f)))
+                {
+                    if (Event.current.button == 1) scene.ToggleRosterSlotControl(si);
+                    else scene.CycleRosterSlotHero(si);
+                }
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.EndVertical();
 
             GUILayout.Space(12);
             GUILayout.BeginHorizontal();

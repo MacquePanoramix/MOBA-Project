@@ -204,6 +204,15 @@ namespace Moba.LaneSlice
     {
         private static SylvanMapData cachedSylvanV2;
 
+        public static SylvanMapData LoadMapForMode(MatchModeId mode)
+        {
+            if (mode == MatchModeId.Standard_OneLane || mode == MatchModeId.Standard_TwoLane)
+            {
+                return LaneStandardMaps.GetOrBuild(mode);
+            }
+            return LoadSylvanMeridianV2();
+        }
+
         public static SylvanMapData LoadSylvanMeridianV2()
         {
             if (cachedSylvanV2 != null) return cachedSylvanV2;

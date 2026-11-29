@@ -1129,8 +1129,8 @@ namespace Moba.LaneSlice
 
                 if (kind == LaneTargetKind.Hero)
                 {
-                    HeroState enemy = GetEnemyHero(h.team);
-                    if (enemy.id == targetId && enemy.phase != LanePhase.Dead)
+                    HeroState enemy = FindHeroById(targetId);
+                    if (enemy != null && enemy.team != h.team && enemy.phase != LanePhase.Dead)
                     {
                         enemy.swordDebuffStacks = Mathf.Min(tuning.swordsmanWMaxStacks, enemy.swordDebuffStacks + 1);
                         enemy.swordDebuffTimer = debuffDur;
@@ -1209,8 +1209,8 @@ namespace Moba.LaneSlice
         {
             if (kind == LaneTargetKind.Hero)
             {
-                HeroState enemy = GetEnemyHero(attacker.team);
-                if (enemy.id == targetId)
+                HeroState enemy = FindHeroById(targetId);
+                if (enemy != null && enemy.team != attacker.team)
                 {
                     DealDamageToHero(enemy, dmg, isMagic, false, attacker.id, attacker.team,
                         flags: isBasicAttack ? (DamageFlags.BasicOrMinion | DamageFlags.OnHit) : DamageFlags.None);
@@ -1753,9 +1753,10 @@ namespace Moba.LaneSlice
             Vector2 fwd = h.aimDir.normalized;
             Vector2 origin = h.motor.Position;
 
-            HeroState enemy = GetEnemyHero(h.team);
-            if (enemy.phase != LanePhase.Dead)
+            for (int hi = 0; hi < heroes.Count; hi++)
             {
+                HeroState enemy = heroes[hi];
+                if (enemy.team == h.team || enemy.phase == LanePhase.Dead) continue;
                 int zone = ClassifyOgreQZone(enemy.motor.Position, origin, fwd, centralRange, centralHalfW, outerRange, totalHalfW);
                 if (zone == 1)
                 {
@@ -1815,12 +1816,15 @@ namespace Moba.LaneSlice
             Vector2 fwd = h.aimDir.normalized;
             Vector2 origin = h.motor.Position;
 
-            HeroState enemy = GetEnemyHero(h.team);
-            if (enemy.phase != LanePhase.Dead && IsInCone(enemy.motor.Position, origin, fwd, wRange + 0.40f, tuning.ogreWArcCos))
+            for (int hi = 0; hi < heroes.Count; hi++)
             {
-                DealDamageToHero(enemy, dmg, false, false, h.id, h.team);
-                Vector2 pushDir = DirectionTo(origin, enemy.motor.Position, fwd);
-                ApplyDisplacementToHero(enemy, pushDir, knockback, h.id);
+                HeroState enemy = heroes[hi];
+                if (enemy.team != h.team && enemy.phase != LanePhase.Dead && IsInCone(enemy.motor.Position, origin, fwd, wRange + 0.40f, tuning.ogreWArcCos))
+                {
+                    DealDamageToHero(enemy, dmg, false, false, h.id, h.team);
+                    Vector2 pushDir = DirectionTo(origin, enemy.motor.Position, fwd);
+                    ApplyDisplacementToHero(enemy, pushDir, knockback, h.id);
+                }
             }
             for (int i = 0; i < illusions.Count; i++)
             {
@@ -1859,11 +1863,14 @@ namespace Moba.LaneSlice
             float stun = tuning.ogreEStunFormula.Evaluate(rankE, h.strength);
             Vector2 origin = h.motor.Position;
 
-            HeroState enemy = GetEnemyHero(h.team);
-            if (enemy.phase != LanePhase.Dead && Vector2.Distance(enemy.motor.Position, origin) <= eRadius + 0.38f)
+            for (int hi = 0; hi < heroes.Count; hi++)
             {
-                DealDamageToHero(enemy, dmg, false, false, h.id, h.team);
-                ApplyStunToHero(enemy, stun, h.id);
+                HeroState enemy = heroes[hi];
+                if (enemy.team != h.team && enemy.phase != LanePhase.Dead && Vector2.Distance(enemy.motor.Position, origin) <= eRadius + 0.38f)
+                {
+                    DealDamageToHero(enemy, dmg, false, false, h.id, h.team);
+                    ApplyStunToHero(enemy, stun, h.id);
+                }
             }
             for (int i = 0; i < illusions.Count; i++)
             {
@@ -1901,15 +1908,18 @@ namespace Moba.LaneSlice
             LaneTargetKind markedKind = LaneTargetKind.None;
             int markedId = 0;
 
-            HeroState enemy = GetEnemyHero(h.team);
-            if (enemy.phase != LanePhase.Dead && IsInCone(enemy.motor.Position, origin, fwd, tuning.swordsmanQRange + 0.45f, tuning.swordsmanQArcCos))
+            for (int hi = 0; hi < heroes.Count; hi++)
             {
-                DealDamageToHero(enemy, dmg, false, false, h.id, h.team);
-                ApplySlowToHero(enemy, slow, tuning.swordsmanQSlowDuration);
-                if (enemy.phase != LanePhase.Dead && !enemy.invisible)
+                HeroState enemy = heroes[hi];
+                if (enemy.team != h.team && enemy.phase != LanePhase.Dead && IsInCone(enemy.motor.Position, origin, fwd, tuning.swordsmanQRange + 0.45f, tuning.swordsmanQArcCos))
                 {
-                    markedKind = LaneTargetKind.Hero;
-                    markedId = enemy.id;
+                    DealDamageToHero(enemy, dmg, false, false, h.id, h.team);
+                    ApplySlowToHero(enemy, slow, tuning.swordsmanQSlowDuration);
+                    if (enemy.phase != LanePhase.Dead && !enemy.invisible)
+                    {
+                        markedKind = LaneTargetKind.Hero;
+                        markedId = enemy.id;
+                    }
                 }
             }
             for (int i = 0; i < illusions.Count; i++)
@@ -2028,8 +2038,8 @@ namespace Moba.LaneSlice
 
             if (kind == LaneTargetKind.Hero)
             {
-                HeroState enemy = GetEnemyHero(h.team);
-                if (enemy.id == targetId && enemy.phase != LanePhase.Dead)
+                HeroState enemy = FindHeroById(targetId);
+                if (enemy != null && enemy.team != h.team && enemy.phase != LanePhase.Dead)
                 {
                     hitPos = enemy.motor.Position;
                     DealDamageToHero(enemy, dmg, false, false, h.id, h.team);

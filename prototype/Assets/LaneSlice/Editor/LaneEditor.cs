@@ -68,6 +68,7 @@ namespace Moba.LaneSlice
             LaneWaveAndStructureChecks.Run();
             LaneJungleVisionObjectiveChecks.Run();
             LaneMajorObjectiveChecks.Run();
+            LaneMultiPeerNetChecks.Run();
             Debug.Log("[LaneEditor] All WoodlandLane & Sylvan V2 automated checks PASSED.");
         }
 

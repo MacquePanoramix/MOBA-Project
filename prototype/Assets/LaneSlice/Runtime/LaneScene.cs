@@ -28,13 +28,29 @@ namespace Moba.LaneSlice
             Guest = 3,
         }
 
+        public enum RosterPresetKind
+        {
+            OneVsOne = 0,
+            TwoVsTwo = 1,
+            BotVsBotSpectate = 2,
+            Custom = 3,
+        }
+
         private SessionMode mode = SessionMode.Lobby;
         private MatchModeId selectedMatchMode = MatchModeId.QuickTesting_WoodlandLane;
+        private RosterPresetKind rosterPreset = RosterPresetKind.OneVsOne;
+        private readonly List<MatchRosterSlot> lobbyRoster = new List<MatchRosterSlot>();
+        private readonly Dictionary<int, int> peerToActorHeroId = new Dictionary<int, int>();
+        private readonly List<LaneBot> activeBots = new List<LaneBot>();
         private float exploreReferenceSpeed = 2.40f;
         private LaneTuning activeTuning;
         private LaneHeroId localPick = LaneHeroId.Ogre;
         private LaneHeroId botOrRemotePick = LaneHeroId.Miravel;
         private LaneTeam localTeam = LaneTeam.Blue;
+        private int localActorHeroId = 1;
+        private int cliWaitPeers = 1;
+        private float cliAutoExitSeconds;
+        private float cliSessionElapsed;
 
         private LaneMatch match;
         private LaneBot bot;
@@ -68,6 +84,10 @@ namespace Moba.LaneSlice
         public LaneHeroId LocalPick => localPick;
         public LaneHeroId RemoteOrBotPick => botOrRemotePick;
         public MatchModeId SelectedMatchMode => selectedMatchMode;
+        public RosterPresetKind SelectedRosterPreset => rosterPreset;
+        public IReadOnlyList<MatchRosterSlot> LobbyRoster => lobbyRoster;
+        public int LocalActorHeroId => localActorHeroId;
+        public bool IsSpectator => mode != SessionMode.Lobby && localActorHeroId == 0;
         public float ExploreReferenceSpeed => exploreReferenceSpeed;
         public LaneTuning ActiveTuning => activeTuning ?? tuning;
         public float ActiveMapHalfLength => match != null && match.Map != null ? match.Map.HalfLength : ActiveTuning.laneHalfLength;
@@ -76,7 +96,7 @@ namespace Moba.LaneSlice
         {
             get
             {
-                HeroSnap s = latestSnap != null ? FindHero(latestSnap, localTeam) : null;
+                HeroSnap s = latestSnap != null ? FindLocalHero(latestSnap) : null;
                 return s != null ? s.heroId : localPick;
             }
         }
@@ -130,26 +150,54 @@ namespace Moba.LaneSlice
                 abilityPreview = new LaneAbilityPreview(tuning, enableRenderVisuals: true);
             }
 
+            ApplyRosterPreset(RosterPresetKind.OneVsOne);
             ParseCliArgs();
         }
 
         private void ParseCliArgs()
         {
             string[] args = Environment.GetCommandLineArgs();
+            string tcpHostBind = null;
+            string tcpJoinEp = null;
             for (int i = 0; i < args.Length; i++)
             {
-                if (string.Equals(args[i], "-laneHost", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                if (string.Equals(args[i], "-laneMode", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
-                    TcpLaneLink.ParseEndpoint(args[i + 1], 47777, out string host, out int port);
-                    StartHostTcp(host, port);
-                    return;
+                    string m = args[i + 1].Trim().ToLowerInvariant();
+                    if (m == "1lane" || m == "1l") selectedMatchMode = MatchModeId.Standard_OneLane;
+                    else if (m == "2lane" || m == "2l") selectedMatchMode = MatchModeId.Standard_TwoLane;
+                    else if (m == "6v6" || m == "sylvan") selectedMatchMode = MatchModeId.SylvanMeridian_6v6;
+                    else selectedMatchMode = MatchModeId.QuickTesting_WoodlandLane;
                 }
-                if (string.Equals(args[i], "-laneJoin", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                else if (string.Equals(args[i], "-lanePeers", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length &&
+                         int.TryParse(args[i + 1], out int pc))
                 {
-                    JoinTcp(args[i + 1]);
-                    return;
+                    cliWaitPeers = Mathf.Clamp(pc, 1, 11);
+                    if (cliWaitPeers >= 2) ApplyRosterPreset(RosterPresetKind.TwoVsTwo);
                 }
-                if (string.Equals(args[i], "-perfBench", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                else if (string.Equals(args[i], "-laneHero", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    string hk = args[i + 1].Trim().ToLowerInvariant();
+                    if (hk == "miravel" || hk == "luis") localPick = LaneHeroId.Miravel;
+                    else if (hk == "swordsman" || hk == "sword") localPick = LaneHeroId.Swordsman;
+                    else if (hk == "laser" || hk == "lasershooter") localPick = LaneHeroId.LaserShooter;
+                    else localPick = LaneHeroId.Ogre;
+                    if (lobbyRoster.Count > 0) lobbyRoster[0].heroId = localPick;
+                }
+                else if (string.Equals(args[i], "-laneAutoExit", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length &&
+                         float.TryParse(args[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out float exitS))
+                {
+                    cliAutoExitSeconds = Mathf.Max(0.5f, exitS);
+                }
+                else if (string.Equals(args[i], "-laneHost", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    tcpHostBind = args[i + 1];
+                }
+                else if (string.Equals(args[i], "-laneJoin", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    tcpJoinEp = args[i + 1];
+                }
+                else if (string.Equals(args[i], "-perfBench", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
                     perfBenchOutPath = args[i + 1];
                 }
@@ -157,6 +205,18 @@ namespace Moba.LaneSlice
                 {
                     uiShotsOutDir = args[i + 1];
                 }
+            }
+
+            if (!string.IsNullOrEmpty(tcpHostBind))
+            {
+                TcpLaneLink.ParseEndpoint(tcpHostBind, 47777, out string host, out int port);
+                StartHostTcp(host, port);
+                return;
+            }
+            if (!string.IsNullOrEmpty(tcpJoinEp))
+            {
+                JoinTcp(tcpJoinEp);
+                return;
             }
 
             if (!string.IsNullOrEmpty(perfBenchOutPath) && !headlessMode)
@@ -186,6 +246,45 @@ namespace Moba.LaneSlice
         public void SetMatchMode(MatchModeId modeId)
         {
             selectedMatchMode = modeId;
+        }
+
+        public void ApplyRosterPreset(RosterPresetKind preset)
+        {
+            rosterPreset = preset;
+            lobbyRoster.Clear();
+            if (preset == RosterPresetKind.OneVsOne)
+            {
+                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 0, heroActorId = 1, peerId = 0, team = LaneTeam.Blue, heroId = localPick, control = RosterControlKind.Human, displayName = "Player 1" });
+                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 1, heroActorId = 2, peerId = -1, team = LaneTeam.Red, heroId = botOrRemotePick, control = RosterControlKind.Bot, displayName = "Rival" });
+            }
+            else if (preset == RosterPresetKind.TwoVsTwo)
+            {
+                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 0, heroActorId = 1, peerId = 0, team = LaneTeam.Blue, heroId = localPick, control = RosterControlKind.Human, displayName = "Blue 1" });
+                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 1, heroActorId = 2, peerId = -1, team = LaneTeam.Blue, heroId = LaneHeroId.Miravel, control = RosterControlKind.Bot, displayName = "Blue 2" });
+                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 2, heroActorId = 3, peerId = -1, team = LaneTeam.Red, heroId = botOrRemotePick, control = RosterControlKind.Bot, displayName = "Red 1" });
+                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 3, heroActorId = 4, peerId = -1, team = LaneTeam.Red, heroId = LaneHeroId.LaserShooter, control = RosterControlKind.Bot, displayName = "Red 2" });
+            }
+            else if (preset == RosterPresetKind.BotVsBotSpectate)
+            {
+                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 0, heroActorId = 1, peerId = -1, team = LaneTeam.Blue, heroId = localPick, control = RosterControlKind.Bot, displayName = "Blue Bot 1" });
+                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 1, heroActorId = 2, peerId = -1, team = LaneTeam.Blue, heroId = LaneHeroId.Miravel, control = RosterControlKind.Bot, displayName = "Blue Bot 2" });
+                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 2, heroActorId = 3, peerId = -1, team = LaneTeam.Red, heroId = botOrRemotePick, control = RosterControlKind.Bot, displayName = "Red Bot 1" });
+                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 3, heroActorId = 4, peerId = -1, team = LaneTeam.Red, heroId = LaneHeroId.Swordsman, control = RosterControlKind.Bot, displayName = "Red Bot 2" });
+            }
+        }
+
+        public void CycleRosterSlotHero(int slotIdx)
+        {
+            if (slotIdx < 0 || slotIdx >= lobbyRoster.Count) return;
+            lobbyRoster[slotIdx].heroId = (LaneHeroId)(((int)lobbyRoster[slotIdx].heroId + 1) % 4);
+            if (slotIdx == 0 && lobbyRoster[0].control == RosterControlKind.Human) localPick = lobbyRoster[0].heroId;
+        }
+
+        public void ToggleRosterSlotControl(int slotIdx)
+        {
+            if (slotIdx < 0 || slotIdx >= lobbyRoster.Count) return;
+            lobbyRoster[slotIdx].control = lobbyRoster[slotIdx].control == RosterControlKind.Human ? RosterControlKind.Bot : RosterControlKind.Human;
+            rosterPreset = RosterPresetKind.Custom;
         }
 
         public void SetExploreReferenceSpeed(float refSpeed)
@@ -236,7 +335,6 @@ namespace Moba.LaneSlice
         {
             CleanupLink();
             mode = SessionMode.Practice;
-            localTeam = LaneTeam.Blue;
             latestSnap = null;
             simAccum = 0f;
 
@@ -248,24 +346,58 @@ namespace Moba.LaneSlice
                 activeTuning.matchMode = MatchModeId.QuickTesting_WoodlandLane;
             }
 
-            match = new LaneMatch(localPick, botOrRemotePick, activeTuning);
-            bot = new LaneBot(LaneTeam.Red);
+            if (lobbyRoster.Count == 0) ApplyRosterPreset(RosterPresetKind.OneVsOne);
+            if (rosterPreset == RosterPresetKind.OneVsOne && lobbyRoster.Count == 2)
+            {
+                lobbyRoster[0].heroId = localPick;
+                lobbyRoster[1].heroId = botOrRemotePick;
+                match = new LaneMatch(localPick, botOrRemotePick, activeTuning);
+            }
+            else
+            {
+                match = new LaneMatch(lobbyRoster, activeTuning);
+            }
+
+            // Determine local player actor (0 = Spectator if all slots are bots!)
+            localActorHeroId = 0;
+            localTeam = LaneTeam.Blue;
+            activeBots.Clear();
+            bot = null;
+            for (int i = 0; i < lobbyRoster.Count; i++)
+            {
+                MatchRosterSlot sl = lobbyRoster[i];
+                if (sl.control == RosterControlKind.Human && localActorHeroId == 0)
+                {
+                    localActorHeroId = sl.heroActorId;
+                    localTeam = sl.team;
+                }
+                else if (sl.control == RosterControlKind.Bot)
+                {
+                    var b = new LaneBot(sl.team, sl.heroActorId);
+                    activeBots.Add(b);
+                    if (bot == null) bot = b;
+                }
+            }
+
             rtsSelection.Reset();
             draggingSelectionBox = false;
             hud.SettingsOpen = false;
             hud.ItemCompendiumOpen = false;
             hud.DebugBarOpen = selectedMatchMode == MatchModeId.SylvanMeridian_6v6;
+            if (localActorHeroId == 0) world.CameraLocked = false;
             world.RebuildMap(match.Map);
 
             LaneSnapshot snap = match.Snapshot();
             ApplyLocalSnapshot(snap);
-            world.CenterCameraOnHero(FindHero(snap, localTeam));
+            if (localActorHeroId > 0) world.CenterCameraOnHero(FindLocalHero(snap));
+            else if (snap.heroes.Count > 0) world.CenterCameraOnHero(snap.heroes[0]);
         }
 
         public void StartHostRelay()
         {
             CleanupLink();
-            link = RelayLaneLink.HostRelay();
+            int remoteSlots = Mathf.Max(1, lobbyRoster.Count > 0 ? lobbyRoster.Count - 1 : 3);
+            link = RelayLaneLink.HostRelay(remoteSlots);
             HookLink(isHost: true);
         }
 
@@ -296,6 +428,9 @@ namespace Moba.LaneSlice
             mode = SessionMode.Lobby;
             match = null;
             bot = null;
+            activeBots.Clear();
+            peerToActorHeroId.Clear();
+            cliSessionElapsed = 0f;
             latestSnap = null;
             hud.ShopOpen = false;
             hud.HeroSheetOpen = false;
@@ -412,33 +547,106 @@ namespace Moba.LaneSlice
         {
             hostStartSent = false;
             localTeam = isHost ? LaneTeam.Blue : LaneTeam.Red;
+            localActorHeroId = isHost ? 1 : 2;
+            peerToActorHeroId.Clear();
 
             link.RemotePickChanged += hero =>
             {
                 botOrRemotePick = hero;
+                if (lobbyRoster.Count > 1 && peerToActorHeroId.Count <= 1) lobbyRoster[1].heroId = hero;
+            };
+
+            link.PeerConnected += peerId =>
+            {
+                if (!isHost) return;
+                // Map incoming peer to first unassigned non-host Human or non-host slot
+                int assignedActor = 0;
+                for (int i = 1; i < lobbyRoster.Count; i++)
+                {
+                    int aid = lobbyRoster[i].heroActorId;
+                    bool taken = false;
+                    foreach (var kv in peerToActorHeroId) if (kv.Value == aid) { taken = true; break; }
+                    if (!taken)
+                    {
+                        lobbyRoster[i].peerId = peerId;
+                        lobbyRoster[i].control = RosterControlKind.Human;
+                        assignedActor = aid;
+                        break;
+                    }
+                }
+                if (assignedActor == 0)
+                {
+                    int nextId = lobbyRoster.Count + 1;
+                    LaneTeam t = (lobbyRoster.Count % 2 == 1) ? LaneTeam.Red : LaneTeam.Blue;
+                    lobbyRoster.Add(new MatchRosterSlot { slotIndex = lobbyRoster.Count, heroActorId = nextId, peerId = peerId, team = t, heroId = LaneHeroId.Miravel, control = RosterControlKind.Human, displayName = $"Peer {peerId}" });
+                    assignedActor = nextId;
+                }
+                peerToActorHeroId[peerId] = assignedActor;
+                link.SendRosterSync(new MatchStartConfig { mode = selectedMatchMode, tuning = ActiveTuning, slots = new List<MatchRosterSlot>(lobbyRoster) });
+            };
+
+            link.PeerDisconnected += (peerId, _) =>
+            {
+                if (peerToActorHeroId.TryGetValue(peerId, out int aid))
+                {
+                    peerToActorHeroId.Remove(peerId);
+                    for (int i = 0; i < lobbyRoster.Count; i++)
+                    {
+                        if (lobbyRoster[i].heroActorId == aid)
+                        {
+                            lobbyRoster[i].peerId = -1;
+                            lobbyRoster[i].control = RosterControlKind.Bot;
+                        }
+                    }
+                }
+            };
+
+            link.PeerPickReceived += (peerId, _, hero) =>
+            {
+                if (!isHost) return;
+                if (peerToActorHeroId.TryGetValue(peerId, out int aid))
+                {
+                    for (int i = 0; i < lobbyRoster.Count; i++)
+                    {
+                        if (lobbyRoster[i].heroActorId == aid) lobbyRoster[i].heroId = hero;
+                    }
+                }
             };
 
             link.StartReceived += (hostHero, guestHero, syncedTuning) =>
             {
                 if (isHost) return;
-                tuning = syncedTuning ?? tuning;
-                mode = SessionMode.Guest;
-                localTeam = LaneTeam.Red;
-                latestSnap = null;
-                rtsSelection.Reset();
-                draggingSelectionBox = false;
-                hud.SettingsOpen = false;
-                hud.ItemCompendiumOpen = false;
-                world.ResetVisuals();
-                cliStatus = $"Guest match started ({LaneNames.ShortName(guestHero)} vs {LaneNames.ShortName(hostHero)})";
-                Debug.Log($"Lane match received (Guest, {LaneNames.ShortName(guestHero)} vs {LaneNames.ShortName(hostHero)}).");
+                EnterGuestMatch(syncedTuning, hostHero, guestHero, null);
+            };
+
+            link.MultiStartReceived += cfg =>
+            {
+                if (isHost || cfg == null) return;
+                localActorHeroId = cfg.assignedActorHeroId > 0 ? cfg.assignedActorHeroId : 2;
+                EnterGuestMatch(cfg.tuning, localPick, botOrRemotePick, cfg.slots);
             };
 
             link.OrderReceived += order =>
             {
-                if (mode == SessionMode.Host && match != null)
+                if (mode == SessionMode.Host && match != null && link.ConnectedPeerCount <= 1)
                 {
-                    order.team = LaneTeam.Red; // Host authoritative enforcement
+                    order.team = LaneTeam.Red;
+                    if (peerToActorHeroId.TryGetValue(1, out int mappedId)) order.actorHeroId = mappedId;
+                    match.EnqueueOrApplyOrder(order);
+                }
+            };
+
+            link.PeerOrderReceived += (peerId, order) =>
+            {
+                if (mode != SessionMode.Host || match == null) return;
+                // Authoritative sender-identity clamping: peer can control ONLY its assigned actor
+                if (peerToActorHeroId.TryGetValue(peerId, out int actorId))
+                {
+                    order.actorHeroId = actorId;
+                    for (int i = 0; i < lobbyRoster.Count; i++)
+                    {
+                        if (lobbyRoster[i].heroActorId == actorId) { order.team = lobbyRoster[i].team; break; }
+                    }
                     match.EnqueueOrApplyOrder(order);
                 }
             };
@@ -449,7 +657,7 @@ namespace Moba.LaneSlice
                 {
                     bool first = latestSnap == null;
                     ApplyLocalSnapshot(snap);
-                    if (first) world.CenterCameraOnHero(FindHero(snap, localTeam));
+                    if (first) world.CenterCameraOnHero(FindLocalHero(snap));
                 }
             };
 
@@ -463,27 +671,97 @@ namespace Moba.LaneSlice
             };
         }
 
-        private void BeginHostMatchNow()
+        private void EnterGuestMatch(LaneTuning syncedTuning, LaneHeroId hostHero, LaneHeroId guestHero, List<MatchRosterSlot> slots)
         {
-            mode = SessionMode.Host;
-            localTeam = LaneTeam.Blue;
-            simAccum = 0f;
+            activeTuning = syncedTuning ?? tuning;
+            tuning = activeTuning;
+            selectedMatchMode = activeTuning.matchMode;
+            mode = SessionMode.Guest;
+            localTeam = LaneTeam.Red;
+            if (slots != null)
+            {
+                for (int i = 0; i < slots.Count; i++)
+                {
+                    if (slots[i].heroActorId == localActorHeroId)
+                    {
+                        localTeam = slots[i].team;
+                        break;
+                    }
+                }
+            }
             latestSnap = null;
-            match = new LaneMatch(localPick, botOrRemotePick, tuning);
-            bot = null;
             rtsSelection.Reset();
             draggingSelectionBox = false;
             hud.SettingsOpen = false;
             hud.ItemCompendiumOpen = false;
-            world.ResetVisuals();
+            var map = new LaneMap(activeTuning);
+            world.RebuildMap(map);
+            cliStatus = $"Guest match started ({LaneNames.ShortName(guestHero)} vs {LaneNames.ShortName(hostHero)})";
+            Debug.Log($"Lane match received (Guest, actor={localActorHeroId}).");
+        }
 
-            link.SendStart(localPick, botOrRemotePick, tuning);
+        private void BeginHostMatchNow()
+        {
+            mode = SessionMode.Host;
+            simAccum = 0f;
+            latestSnap = null;
+            activeTuning = selectedMatchMode == MatchModeId.QuickTesting_WoodlandLane
+                ? tuning
+                : LaneRulesetPresets.Create(selectedMatchMode, exploreReferenceSpeed);
+            if (selectedMatchMode == MatchModeId.QuickTesting_WoodlandLane) activeTuning.matchMode = MatchModeId.QuickTesting_WoodlandLane;
+
+            if (lobbyRoster.Count == 0) ApplyRosterPreset(RosterPresetKind.OneVsOne);
+            if (lobbyRoster.Count == 2 && lobbyRoster[1].peerId > 0)
+            {
+                lobbyRoster[0].heroId = localPick;
+                lobbyRoster[1].heroId = botOrRemotePick;
+                match = new LaneMatch(localPick, botOrRemotePick, activeTuning);
+            }
+            else
+            {
+                match = new LaneMatch(lobbyRoster, activeTuning);
+            }
+
+            localActorHeroId = lobbyRoster[0].heroActorId;
+            localTeam = lobbyRoster[0].team;
+            activeBots.Clear();
+            bot = null;
+            for (int i = 0; i < lobbyRoster.Count; i++)
+            {
+                MatchRosterSlot s = lobbyRoster[i];
+                if (s.control == RosterControlKind.Bot && s.peerId < 0)
+                {
+                    activeBots.Add(new LaneBot(s.team, s.heroActorId));
+                }
+            }
+
+            rtsSelection.Reset();
+            draggingSelectionBox = false;
+            hud.SettingsOpen = false;
+            hud.ItemCompendiumOpen = false;
+            world.RebuildMap(match.Map);
+
+            if (link.ConnectedPeerCount <= 1 && peerToActorHeroId.Count <= 1)
+            {
+                link.SendStart(localPick, botOrRemotePick, activeTuning);
+            }
+            foreach (var kv in peerToActorHeroId)
+            {
+                link.SendStartMulti(new MatchStartConfig
+                {
+                    mode = selectedMatchMode,
+                    tuning = activeTuning,
+                    slots = new List<MatchRosterSlot>(lobbyRoster),
+                    assignedActorHeroId = kv.Value,
+                }, kv.Key);
+            }
+
             LaneSnapshot snap = match.Snapshot();
             ApplyLocalSnapshot(snap);
             link.SendSnapshot(snap);
-            world.CenterCameraOnHero(FindHero(snap, localTeam));
+            world.CenterCameraOnHero(FindLocalHero(snap));
 
-            Debug.Log($"Lane match started (Host, {LaneNames.ShortName(localPick)} vs {LaneNames.ShortName(botOrRemotePick)}).");
+            Debug.Log($"Lane match started (Host, peers={link.ConnectedPeerCount}, mode={selectedMatchMode}).");
         }
 
         private void CleanupLink()
@@ -514,8 +792,8 @@ namespace Moba.LaneSlice
                 }
                 else if (link != null && mode == SessionMode.Lobby && link.IsConnected && link.IsHost && !hostStartSent)
                 {
-                    // Auto-start when headless CLI -laneHost waits for peer, or host button triggers interactively
-                    if (headlessMode)
+                    // Auto-start when headless CLI -laneHost has all expected peers connected
+                    if (headlessMode && link.ConnectedPeerCount >= cliWaitPeers)
                     {
                         hostStartSent = true;
                         BeginHostMatchNow();
@@ -523,17 +801,27 @@ namespace Moba.LaneSlice
                 }
             }
 
+            if (cliAutoExitSeconds > 0f && mode != SessionMode.Lobby)
+            {
+                cliSessionElapsed += Time.deltaTime;
+                if (cliSessionElapsed >= cliAutoExitSeconds)
+                {
+                    Application.Quit(0);
+                    return;
+                }
+            }
+
             if (mode == SessionMode.Practice || mode == SessionMode.Host)
             {
                 float dt = Mathf.Min(0.1f, Time.deltaTime);
                 simAccum += dt;
-                float step = 1f / Mathf.Max(15f, tuning.tickHz);
+                float step = 1f / Mathf.Max(15f, ActiveTuning.tickHz);
                 int guard = 0;
                 while (simAccum >= step && guard < 4)
                 {
                     simAccum -= step;
                     guard++;
-                    if (mode == SessionMode.Practice) bot?.Tick(match, step);
+                    for (int bi = 0; bi < activeBots.Count; bi++) activeBots[bi].Tick(match, step);
                     match.Tick(step);
                     LaneSnapshot snap = match.Snapshot();
                     ApplyLocalSnapshot(snap);
@@ -904,7 +1192,9 @@ namespace Moba.LaneSlice
 
         public void IssueLocalOrder(LaneOrder order)
         {
+            if (IsSpectator) return;
             order.team = localTeam;
+            if (order.actorHeroId <= 0 && localActorHeroId > 0) order.actorHeroId = localActorHeroId;
             if (mode == SessionMode.Practice || mode == SessionMode.Host)
             {
                 match?.EnqueueOrApplyOrder(order);
@@ -1078,6 +1368,19 @@ namespace Moba.LaneSlice
             }
             kind = LaneOrderKind.Move;
             return false;
+        }
+
+        private HeroSnap FindLocalHero(LaneSnapshot snap)
+        {
+            if (snap == null) return null;
+            if (localActorHeroId > 0)
+            {
+                for (int i = 0; i < snap.heroes.Count; i++)
+                {
+                    if (snap.heroes[i].id == localActorHeroId) return snap.heroes[i];
+                }
+            }
+            return FindHero(snap, localTeam);
         }
 
         private static HeroSnap FindHero(LaneSnapshot snap, LaneTeam team)

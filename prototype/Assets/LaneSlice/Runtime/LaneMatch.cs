@@ -437,6 +437,68 @@ namespace Moba.LaneSlice
             InitializeJungleAndRiver();
         }
 
+        public LaneMatch(IReadOnlyList<MatchRosterSlot> roster, LaneTuning customTuning = null, LaneMap sharedMap = null)
+        {
+            tuning = customTuning ?? new LaneTuning();
+            map = sharedMap ?? new LaneMap(tuning);
+
+            if (roster == null || roster.Count == 0)
+            {
+                heroes.Add(CreateHero(1, LaneTeam.Blue, LaneHeroId.Ogre, map.SpawnPos(LaneTeam.Blue), 90f));
+                heroes.Add(CreateHero(2, LaneTeam.Red, LaneHeroId.Miravel, map.SpawnPos(LaneTeam.Red), 270f));
+            }
+            else
+            {
+                int blueIdx = 0, redIdx = 0, nextAutoId = 1;
+                for (int i = 0; i < roster.Count; i++)
+                {
+                    MatchRosterSlot s = roster[i];
+                    int actorId = s.heroActorId > 0 ? s.heroActorId : nextAutoId;
+                    nextAutoId = Mathf.Max(nextAutoId + 1, actorId + 1);
+                    int laneOffsetIdx = s.team == LaneTeam.Blue ? blueIdx++ : redIdx++;
+                    float yOff = (laneOffsetIdx == 0 ? 0f : (laneOffsetIdx % 2 == 1 ? 1f : -1f) * ((laneOffsetIdx + 1) / 2) * 1.45f);
+                    Vector2 baseSpawn = map.SpawnPos(s.team);
+                    Vector2 safe = map.NearestWalkable(baseSpawn + new Vector2(0f, yOff), true, true);
+                    heroes.Add(CreateHero(actorId, s.team, s.heroId, safe, s.team == LaneTeam.Blue ? 90f : 270f));
+                }
+            }
+
+            if (map.SylvanData != null && map.SylvanData.towers != null && map.SylvanData.towers.Length > 0)
+            {
+                BuildStructuresFromSylvanData(map.SylvanData);
+            }
+            else
+            {
+                towers.Add(new TowerState
+                {
+                    id = 10,
+                    team = LaneTeam.Blue,
+                    structureKind = LaneStructureKind.OuterTower,
+                    laneId = "Mid",
+                    tier = 1,
+                    pos = map.TowerPos(LaneTeam.Blue),
+                    hp = tuning.towerMaxHp,
+                    maxHp = tuning.towerMaxHp,
+                    alive = true,
+                });
+                towers.Add(new TowerState
+                {
+                    id = 11,
+                    team = LaneTeam.Red,
+                    structureKind = LaneStructureKind.OuterTower,
+                    laneId = "Mid",
+                    tier = 1,
+                    pos = map.TowerPos(LaneTeam.Red),
+                    hp = tuning.towerMaxHp,
+                    maxHp = tuning.towerMaxHp,
+                    alive = true,
+                });
+            }
+
+            InitializeOpeningPhase();
+            InitializeJungleAndRiver();
+        }
+
         public int AddExtraHeroForTest(LaneTeam team, LaneHeroId heroId, Vector2 pos)
         {
             int newId = 1;
@@ -2111,13 +2173,16 @@ namespace Moba.LaneSlice
             Vector2 fwd = DirectionTo(atkPos, primaryPos, attacker.aimDir);
             float outerR = tuning.bananaCrescentRadiusFormula.Evaluate(1, attacker.intelligence);
 
-            HeroState enemyHero = GetEnemyHero(attacker.team);
-            if ((primaryKind != LaneTargetKind.Hero || enemyHero.id != primaryId) &&
-                enemyHero.phase != LanePhase.Dead &&
-                IsPointInBananaCrescent(enemyHero.motor.Position, atkPos, primaryPos, attacker.intelligence, tuning))
+            for (int hi = 0; hi < heroes.Count; hi++)
             {
-                DealDamageToHero(enemyHero, cleaveDmg, isMagic: false, isTrueDamage: false, attacker.id, attacker.team,
-                    triggerMiravelWard: false, flags: DamageFlags.None);
+                HeroState enemyHero = heroes[hi];
+                if (enemyHero.team == attacker.team || enemyHero.phase == LanePhase.Dead) continue;
+                if ((primaryKind != LaneTargetKind.Hero || enemyHero.id != primaryId) &&
+                    IsPointInBananaCrescent(enemyHero.motor.Position, atkPos, primaryPos, attacker.intelligence, tuning))
+                {
+                    DealDamageToHero(enemyHero, cleaveDmg, isMagic: false, isTrueDamage: false, attacker.id, attacker.team,
+                        triggerMiravelWard: false, flags: DamageFlags.None);
+                }
             }
 
             for (int i = 0; i < illusions.Count; i++)

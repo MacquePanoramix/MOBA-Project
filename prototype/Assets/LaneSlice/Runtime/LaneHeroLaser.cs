@@ -100,8 +100,8 @@ namespace Moba.LaneSlice
         {
             if (kind == LaneTargetKind.Hero)
             {
-                HeroState enemy = GetEnemyHero(shooter.team);
-                if (enemy.id == targetId && enemy.phase != LanePhase.Dead)
+                HeroState enemy = FindHeroById(targetId);
+                if (enemy != null && enemy.team != shooter.team && enemy.phase != LanePhase.Dead)
                 {
                     float dmg = baseDamage * LaserStackMultiplier(shooter, enemy.laserStacks);
                     DealDamageToHero(enemy, dmg, isMagic: false, isTrueDamage: false, shooter.id, shooter.team,
@@ -258,15 +258,18 @@ namespace Moba.LaneSlice
             Vector2 fwd = h.aimDir;
             float baseDmg = tuning.laserQDamageFormula.Evaluate(h.rankQ, h.attackDamage);
 
-            HeroState enemy = GetEnemyHero(h.team);
-            if (IsHostileHeroTargetable(enemy) && !h.laserQHitIds.Contains(enemy.id) &&
-                IsInBeam(enemy.motor.Position, origin, fwd, h.laserQCurRange, tuning.laserQHalfWidth + 0.45f))
+            for (int hi = 0; hi < heroes.Count; hi++)
             {
-                h.laserQHitIds.Add(enemy.id);
-                float dmg = baseDmg * LaserStackMultiplier(h, enemy.laserStacks);
-                DealDamageToHero(enemy, dmg, isMagic: false, isTrueDamage: false, h.id, h.team);
-                ApplyLaserStackHero(enemy);
-                if (enemy.phase == LanePhase.Dead) AwardLaserQKillBonus(h, enemy.motor.Position);
+                HeroState enemy = heroes[hi];
+                if (enemy.team != h.team && IsHostileHeroTargetable(enemy) && !h.laserQHitIds.Contains(enemy.id) &&
+                    IsInBeam(enemy.motor.Position, origin, fwd, h.laserQCurRange, tuning.laserQHalfWidth + 0.45f))
+                {
+                    h.laserQHitIds.Add(enemy.id);
+                    float dmg = baseDmg * LaserStackMultiplier(h, enemy.laserStacks);
+                    DealDamageToHero(enemy, dmg, isMagic: false, isTrueDamage: false, h.id, h.team);
+                    ApplyLaserStackHero(enemy);
+                    if (enemy.phase == LanePhase.Dead) AwardLaserQKillBonus(h, enemy.motor.Position);
+                }
             }
 
             for (int i = 0; i < illusions.Count; i++)
@@ -334,11 +337,14 @@ namespace Moba.LaneSlice
             Vector2 selfPos = h.motor.Position;
             float rSq = tuning.laserWCastRange * tuning.laserWCastRange;
 
-            HeroState enemy = GetEnemyHero(h.team);
-            if (enemy.phase != LanePhase.Dead && enemy.laserStacks > 0 &&
-                (enemy.motor.Position - selfPos).sqrMagnitude <= rSq)
+            for (int hi = 0; hi < heroes.Count; hi++)
             {
-                scratchShockSources.Add((LaneTargetKind.Hero, enemy.id, enemy.motor.Position, enemy.laserStacks));
+                HeroState enemy = heroes[hi];
+                if (enemy.team != h.team && enemy.phase != LanePhase.Dead && enemy.laserStacks > 0 &&
+                    (enemy.motor.Position - selfPos).sqrMagnitude <= rSq)
+                {
+                    scratchShockSources.Add((LaneTargetKind.Hero, enemy.id, enemy.motor.Position, enemy.laserStacks));
+                }
             }
             for (int i = 0; i < minions.Count; i++)
             {
@@ -376,12 +382,16 @@ namespace Moba.LaneSlice
                 float shockDmg = baseShockDmg * (1f + 0.12f * Mathf.Max(0, srcStacks - 1));
                 PushEvent(LaneEventKind.LaserShock, h.team, srcPos, Vector2.up, shockRadius, srcStacks, string.Empty);
 
-                if (enemy.phase != LanePhase.Dead &&
-                    Vector2.Distance(enemy.motor.Position, srcPos) <= shockRadius + 0.45f)
+                for (int hi = 0; hi < heroes.Count; hi++)
                 {
-                    float dmg = shockDmg * LaserStackMultiplier(h, enemy.laserStacks);
-                    DealDamageToHero(enemy, dmg, isMagic: true, isTrueDamage: false, h.id, h.team);
-                    hitCounts[enemy.id] = hitCounts.TryGetValue(enemy.id, out int c) ? c + 1 : 1;
+                    HeroState enemy = heroes[hi];
+                    if (enemy.team != h.team && enemy.phase != LanePhase.Dead &&
+                        Vector2.Distance(enemy.motor.Position, srcPos) <= shockRadius + 0.45f)
+                    {
+                        float dmg = shockDmg * LaserStackMultiplier(h, enemy.laserStacks);
+                        DealDamageToHero(enemy, dmg, isMagic: true, isTrueDamage: false, h.id, h.team);
+                        hitCounts[enemy.id] = hitCounts.TryGetValue(enemy.id, out int c) ? c + 1 : 1;
+                    }
                 }
 
                 for (int i = 0; i < minions.Count; i++)
@@ -402,10 +412,15 @@ namespace Moba.LaneSlice
 
             if (tuning.laserWConsumesStacks)
             {
-                if (enemy.phase != LanePhase.Dead && (enemy.motor.Position - selfPos).sqrMagnitude <= rSq)
+                for (int hi = 0; hi < heroes.Count; hi++)
                 {
-                    enemy.laserStacks = 0;
-                    enemy.laserStackTimer = 0f;
+                    HeroState enemy = heroes[hi];
+                    if (enemy.team != h.team && enemy.phase != LanePhase.Dead &&
+                        (enemy.motor.Position - selfPos).sqrMagnitude <= rSq)
+                    {
+                        enemy.laserStacks = 0;
+                        enemy.laserStackTimer = 0f;
+                    }
                 }
                 for (int i = 0; i < minions.Count; i++)
                 {
@@ -421,9 +436,10 @@ namespace Moba.LaneSlice
             foreach (var kv in hitCounts)
             {
                 int n = kv.Value;
-                if (kv.Key == enemy.id && enemy.phase != LanePhase.Dead)
+                HeroState hitEnemy = FindHeroById(kv.Key);
+                if (hitEnemy != null && hitEnemy.team != h.team && hitEnemy.phase != LanePhase.Dead)
                 {
-                    ApplyLaserWSlow(enemy, n, h.rankW);
+                    ApplyLaserWSlow(hitEnemy, n, h.rankW);
                 }
                 else
                 {
@@ -520,11 +536,14 @@ namespace Moba.LaneSlice
             Vector2 fwd = h.aimDir;
             PushLaserBeam(h.team, origin + fwd * 0.45f, origin + fwd * tuning.laserRRange, tuning.laserRHalfWidth * 2f, isUlt: true);
 
-            HeroState enemy = GetEnemyHero(h.team);
-            if (IsHostileHeroTargetable(enemy) &&
-                IsInBeam(enemy.motor.Position, origin, fwd, tuning.laserRRange, tuning.laserRHalfWidth + 0.45f))
+            for (int hi = 0; hi < heroes.Count; hi++)
             {
-                scratchBeamTargets.Add((LaneTargetKind.Hero, enemy.id, enemy.motor.Position));
+                HeroState enemy = heroes[hi];
+                if (enemy.team != h.team && IsHostileHeroTargetable(enemy) &&
+                    IsInBeam(enemy.motor.Position, origin, fwd, tuning.laserRRange, tuning.laserRHalfWidth + 0.45f))
+                {
+                    scratchBeamTargets.Add((LaneTargetKind.Hero, enemy.id, enemy.motor.Position));
+                }
             }
             for (int i = 0; i < minions.Count; i++)
             {

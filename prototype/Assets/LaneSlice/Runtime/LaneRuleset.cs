@@ -154,6 +154,30 @@ namespace Moba.LaneSlice
                 t.blueTowerPos = new Vector2(-21.5f, 0f);
                 t.redTowerPos = new Vector2(21.5f, 0f);
             }
+            else if (mode == MatchModeId.Standard_OneLane)
+            {
+                t.laneHalfLength = 104f;
+                t.laneHalfWidth = 38f;
+                t.fountainRadius = 4.8f;
+                t.blueFountainPos = new Vector2(-90f, 0f);
+                t.redFountainPos = new Vector2(90f, 0f);
+                t.blueSpawnPos = new Vector2(-88f, 0f);
+                t.redSpawnPos = new Vector2(88f, 0f);
+                t.blueTowerPos = new Vector2(-20f, 0f);
+                t.redTowerPos = new Vector2(20f, 0f);
+            }
+            else if (mode == MatchModeId.Standard_TwoLane)
+            {
+                t.laneHalfLength = 116f;
+                t.laneHalfWidth = 58f;
+                t.fountainRadius = 5.0f;
+                t.blueFountainPos = new Vector2(-102f, 0f);
+                t.redFountainPos = new Vector2(102f, 0f);
+                t.blueSpawnPos = new Vector2(-100f, 0f);
+                t.redSpawnPos = new Vector2(100f, 0f);
+                t.blueTowerPos = new Vector2(-28f, 31f);
+                t.redTowerPos = new Vector2(28f, 31f);
+            }
 
             ApplyReferenceMoveSpeed(t, referenceMoveSpeed);
             ApplyStandardProgressionCurves(t);

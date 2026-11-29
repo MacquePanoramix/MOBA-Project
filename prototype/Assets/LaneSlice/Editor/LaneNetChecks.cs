@@ -190,7 +190,7 @@ namespace Moba.LaneSlice
                 var settings = new NetworkSettings(Allocator.Persistent);
                 try
                 {
-                    settings.WithFragmentationStageParameters(payloadCapacity: LaneWireCodec.MaxFrameBytes);
+                    settings.WithFragmentationStageParameters(payloadCapacity: LaneWireCodec.UtpFragmentCapacity);
                     settings.WithReliableStageParameters(windowSize: 64);
 
                     server = NetworkDriver.Create(settings);
@@ -223,7 +223,7 @@ namespace Moba.LaneSlice
                 {
                     big.minions.Add(new MinionSnap { id = 6000 + extra, team = LaneTeam.Red, x = extra * 0.1f, y = -0.5f, hp = 180f, maxHp = 240f });
                 }
-                byte[] pkt = LaneWireCodec.EncodeSnapshot(big);
+                byte[] pkt = LaneWireCodec.EncodeSnapshot(big, compress: false);
                 if (pkt.Length < 18000) throw new InvalidOperationException($"Expected >18KB UTP payload, got {pkt.Length}.");
 
                 bool sent = false;

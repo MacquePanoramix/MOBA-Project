@@ -36,9 +36,9 @@ namespace Moba.LaneSlice
         public LaneMap(LaneTuning tuning)
         {
             this.tuning = tuning;
-            if (tuning.matchMode == MatchModeId.SylvanMeridian_6v6)
+            if (tuning.isStandardMode || tuning.matchMode == MatchModeId.SylvanMeridian_6v6)
             {
-                sylvanData = LaneMapDefinition.LoadSylvanMeridianV2();
+                sylvanData = LaneMapDefinition.LoadMapForMode(tuning.matchMode);
                 navGrid = new LaneNavGrid(sylvanData, 1.0f);
                 var dyn = navGrid.Trees;
                 staticTrees = new Vector2[dyn.Count];

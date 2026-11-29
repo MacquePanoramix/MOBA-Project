@@ -1284,4 +1284,31 @@ namespace Moba.LaneSlice
         public bool baseGatesOpen = true;
         public bool jungleUnlocked = true;
     }
+
+    public enum RosterControlKind : byte
+    {
+        Human = 0,
+        Bot = 1,
+    }
+
+    [Serializable]
+    public sealed class MatchRosterSlot
+    {
+        public int slotIndex;
+        public int heroActorId;
+        public int peerId = -1; // 0 = Host local, >=1 = Remote peer, -1 = AI Bot
+        public LaneTeam team;
+        public LaneHeroId heroId;
+        public RosterControlKind control;
+        public string displayName;
+    }
+
+    [Serializable]
+    public sealed class MatchStartConfig
+    {
+        public MatchModeId mode;
+        public LaneTuning tuning;
+        public List<MatchRosterSlot> slots = new List<MatchRosterSlot>();
+        public int assignedActorHeroId;
+    }
 }

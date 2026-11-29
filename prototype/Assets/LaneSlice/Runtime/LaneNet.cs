@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -22,26 +23,37 @@ namespace Moba.LaneSlice
     {
         bool IsHost { get; }
         bool IsConnected { get; }
+        int ConnectedPeerCount { get; }
         string StatusText { get; }
         string JoinCode { get; }
         int PingMs { get; }
 
+        event Action<int> PeerConnected;
+        event Action<int, string> PeerDisconnected;
         event Action<LaneHeroId> RemotePickChanged;
+        event Action<int, LaneTeam, LaneHeroId> PeerPickReceived;
+        event Action<MatchStartConfig> RosterSyncReceived;
+        event Action<MatchStartConfig> MultiStartReceived;
         event Action<LaneHeroId, LaneHeroId, LaneTuning> StartReceived;
         event Action<LaneOrder> OrderReceived;
+        event Action<int, LaneOrder> PeerOrderReceived;
         event Action<LaneSnapshot> SnapshotReceived;
         event Action<string> Disconnected;
 
         void Tick();
         void SendPick(LaneHeroId hero);
+        void SendPeerPick(LaneTeam team, LaneHeroId hero);
+        void SendRosterSync(MatchStartConfig cfg);
         void SendStart(LaneHeroId hostHero, LaneHeroId guestHero, LaneTuning tuning);
+        void SendStartMulti(MatchStartConfig cfg, int targetPeerId = -1);
         void SendOrder(LaneOrder order);
         void SendSnapshot(LaneSnapshot snap);
     }
 
     public static class LaneWireCodec
     {
-        public const int MaxFrameBytes = 65536;
+        public const int MaxFrameBytes = 512 * 1024;
+        public const int UtpFragmentCapacity = 65536;
         public const string HelloBanner = "MOBA-LANE/1";
 
         public enum MsgType : byte
@@ -52,11 +64,22 @@ namespace Moba.LaneSlice
             Snapshot = 4,
             Ping = 5,
             Pong = 6,
+            SnapshotGzip = 7,
+            RosterSync = 8,
+            PeerPick = 9,
+            StartMulti = 10,
         }
 
         [Serializable]
         private struct PickPayload
         {
+            public int hero;
+        }
+
+        [Serializable]
+        private struct PeerPickPayload
+        {
+            public int team;
             public int hero;
         }
 
@@ -77,6 +100,12 @@ namespace Moba.LaneSlice
         public static byte[] EncodePick(LaneHeroId hero) =>
             Encode(MsgType.Pick, JsonUtility.ToJson(new PickPayload { hero = (int)hero }));
 
+        public static byte[] EncodePeerPick(LaneTeam team, LaneHeroId hero) =>
+            Encode(MsgType.PeerPick, JsonUtility.ToJson(new PeerPickPayload { team = (int)team, hero = (int)hero }));
+
+        public static byte[] EncodeRosterSync(MatchStartConfig cfg) =>
+            Encode(MsgType.RosterSync, JsonUtility.ToJson(cfg ?? new MatchStartConfig()));
+
         public static byte[] EncodeStart(LaneHeroId hostHero, LaneHeroId guestHero, LaneTuning tuning) =>
             Encode(MsgType.Start, JsonUtility.ToJson(new StartPayload
             {
@@ -85,11 +114,37 @@ namespace Moba.LaneSlice
                 tuning = tuning,
             }));
 
+        public static byte[] EncodeStartMulti(MatchStartConfig cfg) =>
+            Encode(MsgType.StartMulti, JsonUtility.ToJson(cfg ?? new MatchStartConfig()));
+
         public static byte[] EncodeOrder(LaneOrder order) =>
             Encode(MsgType.Order, JsonUtility.ToJson(order));
 
-        public static byte[] EncodeSnapshot(LaneSnapshot snap) =>
-            Encode(MsgType.Snapshot, JsonUtility.ToJson(snap));
+        public static byte[] EncodeSnapshot(LaneSnapshot snap, bool compress = true)
+        {
+            string json = JsonUtility.ToJson(snap);
+            if (!compress || json.Length < 512)
+            {
+                return Encode(MsgType.Snapshot, json);
+            }
+            byte[] utf8 = Encoding.UTF8.GetBytes(json);
+            if (utf8.Length > MaxFrameBytes)
+            {
+                throw new InvalidOperationException($"Raw snapshot exceeded {MaxFrameBytes} bytes ({utf8.Length}).");
+            }
+            using (var ms = new MemoryStream())
+            {
+                using (var gz = new GZipStream(ms, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true))
+                {
+                    gz.Write(utf8, 0, utf8.Length);
+                }
+                byte[] comp = ms.ToArray();
+                var packet = new byte[comp.Length + 1];
+                packet[0] = (byte)MsgType.SnapshotGzip;
+                Buffer.BlockCopy(comp, 0, packet, 1, comp.Length);
+                return packet;
+            }
+        }
 
         public static byte[] EncodePing(long ticks) =>
             Encode(MsgType.Ping, JsonUtility.ToJson(new PingPayload { ticks = ticks }));
@@ -110,6 +165,28 @@ namespace Moba.LaneSlice
             return packet;
         }
 
+        private static string DecodeGzipUtf8(byte[] packet)
+        {
+            using (var src = new MemoryStream(packet, 1, packet.Length - 1))
+            using (var gz = new GZipStream(src, CompressionMode.Decompress))
+            using (var dst = new MemoryStream())
+            {
+                byte[] tmp = new byte[4096];
+                int total = 0;
+                int read;
+                while ((read = gz.Read(tmp, 0, tmp.Length)) > 0)
+                {
+                    total += read;
+                    if (total > MaxFrameBytes)
+                    {
+                        throw new InvalidDataException($"Decompressed GZip frame exceeded {MaxFrameBytes} bytes.");
+                    }
+                    dst.Write(tmp, 0, read);
+                }
+                return Encoding.UTF8.GetString(dst.GetBuffer(), 0, (int)dst.Length);
+            }
+        }
+
         public static void Dispatch(
             byte[] packet,
             Action<byte[]> sendReply,
@@ -119,9 +196,26 @@ namespace Moba.LaneSlice
             Action<LaneSnapshot> onSnapshot,
             Action<int> onPingMeasured)
         {
+            DispatchMulti(packet, sendReply, onPick, null, null, onStart, null, onOrder, onSnapshot, onPingMeasured);
+        }
+
+        public static void DispatchMulti(
+            byte[] packet,
+            Action<byte[]> sendReply,
+            Action<LaneHeroId> onPick,
+            Action<LaneTeam, LaneHeroId> onPeerPick,
+            Action<MatchStartConfig> onRosterSync,
+            Action<LaneHeroId, LaneHeroId, LaneTuning> onStart,
+            Action<MatchStartConfig> onStartMulti,
+            Action<LaneOrder> onOrder,
+            Action<LaneSnapshot> onSnapshot,
+            Action<int> onPingMeasured)
+        {
             if (packet == null || packet.Length < 2) return;
             var type = (MsgType)packet[0];
-            string json = Encoding.UTF8.GetString(packet, 1, packet.Length - 1);
+            string json = type == MsgType.SnapshotGzip
+                ? DecodeGzipUtf8(packet)
+                : Encoding.UTF8.GetString(packet, 1, packet.Length - 1);
 
             switch (type)
             {
@@ -129,14 +223,25 @@ namespace Moba.LaneSlice
                     PickPayload p = JsonUtility.FromJson<PickPayload>(json);
                     onPick?.Invoke((LaneHeroId)p.hero);
                     break;
+                case MsgType.PeerPick:
+                    PeerPickPayload pp = JsonUtility.FromJson<PeerPickPayload>(json);
+                    onPeerPick?.Invoke((LaneTeam)pp.team, (LaneHeroId)pp.hero);
+                    break;
+                case MsgType.RosterSync:
+                    onRosterSync?.Invoke(JsonUtility.FromJson<MatchStartConfig>(json));
+                    break;
                 case MsgType.Start:
                     StartPayload s = JsonUtility.FromJson<StartPayload>(json);
                     onStart?.Invoke((LaneHeroId)s.hostHero, (LaneHeroId)s.guestHero, s.tuning ?? new LaneTuning());
+                    break;
+                case MsgType.StartMulti:
+                    onStartMulti?.Invoke(JsonUtility.FromJson<MatchStartConfig>(json));
                     break;
                 case MsgType.Order:
                     onOrder?.Invoke(JsonUtility.FromJson<LaneOrder>(json));
                     break;
                 case MsgType.Snapshot:
+                case MsgType.SnapshotGzip:
                     onSnapshot?.Invoke(JsonUtility.FromJson<LaneSnapshot>(json));
                     break;
                 case MsgType.Ping:
@@ -158,12 +263,32 @@ namespace Moba.LaneSlice
     /// </summary>
     public sealed class TcpLaneLink : ILaneLink
     {
+        private sealed class PeerConn
+        {
+            public int peerId;
+            public TcpClient client;
+            public NetworkStream stream;
+            public readonly object writeGate = new object();
+            public volatile bool alive = true;
+            public Thread readerThread;
+        }
+
+        private readonly struct IncomingMsg
+        {
+            public readonly int peerId;
+            public readonly byte[] payload;
+            public IncomingMsg(int peerId, byte[] payload) { this.peerId = peerId; this.payload = payload; }
+        }
+
         private readonly object gate = new object();
-        private readonly Queue<byte[]> incoming = new Queue<byte[]>();
+        private readonly Queue<IncomingMsg> incoming = new Queue<IncomingMsg>();
+        private readonly Queue<int> pendingConnects = new Queue<int>();
+        private readonly Queue<(int peerId, string reason)> pendingDisconnects = new Queue<(int, string)>();
+        private readonly Dictionary<int, PeerConn> peers = new Dictionary<int, PeerConn>();
         private TcpListener listener;
-        private TcpClient client;
-        private NetworkStream stream;
-        private Thread worker;
+        private Thread acceptWorker;
+        private int nextPeerId = 1;
+        private int maxRemotePeers = 11;
         private volatile bool running = true;
         private volatile bool connected;
         private string statusText;
@@ -172,7 +297,8 @@ namespace Moba.LaneSlice
         private string disconnectReason;
 
         public bool IsHost { get; }
-        public bool IsConnected => connected;
+        public bool IsConnected => IsHost ? ConnectedPeerCount > 0 : connected;
+        public int ConnectedPeerCount { get { lock (gate) return IsHost ? peers.Count : (connected ? 1 : 0); } }
         public string JoinCode => string.Empty;
         public int PingMs => pingMs;
 
@@ -182,9 +308,15 @@ namespace Moba.LaneSlice
             private set { lock (gate) statusText = value; }
         }
 
+        public event Action<int> PeerConnected;
+        public event Action<int, string> PeerDisconnected;
         public event Action<LaneHeroId> RemotePickChanged;
+        public event Action<int, LaneTeam, LaneHeroId> PeerPickReceived;
+        public event Action<MatchStartConfig> RosterSyncReceived;
+        public event Action<MatchStartConfig> MultiStartReceived;
         public event Action<LaneHeroId, LaneHeroId, LaneTuning> StartReceived;
         public event Action<LaneOrder> OrderReceived;
+        public event Action<int, LaneOrder> PeerOrderReceived;
         public event Action<LaneSnapshot> SnapshotReceived;
         public event Action<string> Disconnected;
 
@@ -194,7 +326,7 @@ namespace Moba.LaneSlice
             statusText = initialStatus;
         }
 
-        public static TcpLaneLink Host(string bindHost, int port)
+        public static TcpLaneLink Host(string bindHost, int port, int maxRemotePeers = 11)
         {
             IPAddress ip = IPAddress.Any;
             if (!string.IsNullOrWhiteSpace(bindHost) && bindHost.Trim() != "0.0.0.0")
@@ -202,11 +334,14 @@ namespace Moba.LaneSlice
                 IPAddress.TryParse(bindHost.Trim(), out ip);
             }
 
-            var link = new TcpLaneLink(true, $"Listening on {ip}:{port}...");
+            var link = new TcpLaneLink(true, $"Listening on {ip}:{port}...")
+            {
+                maxRemotePeers = Mathf.Clamp(maxRemotePeers, 1, 11),
+            };
             link.listener = new TcpListener(ip, port);
             link.listener.Start();
-            link.worker = new Thread(link.RunHostLoop) { IsBackground = true, Name = "TcpLaneHost" };
-            link.worker.Start();
+            link.acceptWorker = new Thread(link.RunHostAcceptLoop) { IsBackground = true, Name = "TcpLaneHost" };
+            link.acceptWorker.Start();
             return link;
         }
 
@@ -214,8 +349,8 @@ namespace Moba.LaneSlice
         {
             ParseEndpoint(addressOrHost, defaultPort, out string host, out int port);
             var link = new TcpLaneLink(false, $"Connecting to {host}:{port}...");
-            link.worker = new Thread(() => link.RunClientLoop(host, port)) { IsBackground = true, Name = "TcpLaneClient" };
-            link.worker.Start();
+            link.acceptWorker = new Thread(() => link.RunClientLoop(host, port)) { IsBackground = true, Name = "TcpLaneClient" };
+            link.acceptWorker.Start();
             return link;
         }
 
@@ -239,24 +374,45 @@ namespace Moba.LaneSlice
             if (!string.IsNullOrWhiteSpace(s)) host = s.Trim();
         }
 
-        private void RunHostLoop()
+        private void RunHostAcceptLoop()
         {
             try
             {
-                TcpClient accepted = listener.AcceptTcpClient();
-                if (!running)
+                while (running)
                 {
-                    accepted.Close();
-                    return;
+                    TcpClient accepted = listener.AcceptTcpClient();
+                    if (!running)
+                    {
+                        accepted.Close();
+                        return;
+                    }
+                    int count;
+                    lock (gate) count = peers.Count;
+                    if (count >= maxRemotePeers)
+                    {
+                        try { accepted.Close(); } catch { }
+                        continue;
+                    }
+
+                    ConfigureSocket(accepted);
+                    NetworkStream ns = accepted.GetStream();
+                    SendRawHello(ns);
+                    ReadRawHello(ns);
+
+                    int pid;
+                    var pc = new PeerConn { client = accepted, stream = ns, alive = true };
+                    lock (gate)
+                    {
+                        pid = nextPeerId++;
+                        pc.peerId = pid;
+                        peers[pid] = pc;
+                        connected = true;
+                        pendingConnects.Enqueue(pid);
+                    }
+                    StatusText = $"TCP peers connected: {peers.Count}";
+                    pc.readerThread = new Thread(() => RunPeerReadLoop(pc)) { IsBackground = true, Name = $"TcpPeerRead_{pid}" };
+                    pc.readerThread.Start();
                 }
-                ConfigureSocket(accepted);
-                client = accepted;
-                stream = accepted.GetStream();
-                SendRawHello();
-                ReadRawHello();
-                connected = true;
-                StatusText = "TCP peer connected.";
-                ReadLoop();
             }
             catch (Exception ex)
             {
@@ -266,14 +422,11 @@ namespace Moba.LaneSlice
                     StatusText = disconnectReason;
                 }
             }
-            finally
-            {
-                connected = false;
-            }
         }
 
         private void RunClientLoop(string host, int port)
         {
+            PeerConn pc = null;
             try
             {
                 IPAddress ip;
@@ -301,13 +454,17 @@ namespace Moba.LaneSlice
                     return;
                 }
                 ConfigureSocket(cli);
-                client = cli;
-                stream = cli.GetStream();
-                SendRawHello();
-                ReadRawHello();
-                connected = true;
+                NetworkStream ns = cli.GetStream();
+                SendRawHello(ns);
+                ReadRawHello(ns);
+                pc = new PeerConn { peerId = 0, client = cli, stream = ns, alive = true };
+                lock (gate)
+                {
+                    peers[0] = pc;
+                    connected = true;
+                }
                 StatusText = $"Connected to {host}:{port}";
-                ReadLoop();
+                RunPeerReadLoop(pc);
             }
             catch (Exception ex)
             {
@@ -320,6 +477,44 @@ namespace Moba.LaneSlice
             finally
             {
                 connected = false;
+                if (pc != null)
+                {
+                    lock (gate) peers.Remove(0);
+                }
+            }
+        }
+
+        private void RunPeerReadLoop(PeerConn pc)
+        {
+            var lenBuf = new byte[4];
+            try
+            {
+                while (running && pc.alive && pc.stream != null)
+                {
+                    ReadExact(pc.stream, lenBuf, 4);
+                    int len = BitConverter.ToInt32(lenBuf, 0);
+                    if (len <= 0 || len > LaneWireCodec.MaxFrameBytes)
+                    {
+                        throw new InvalidDataException($"Invalid frame length {len}");
+                    }
+                    var payload = new byte[len];
+                    ReadExact(pc.stream, payload, len);
+                    lock (incoming) incoming.Enqueue(new IncomingMsg(pc.peerId, payload));
+                }
+            }
+            catch (Exception ex)
+            {
+                pc.alive = false;
+                string rsn = ex.Message;
+                lock (gate)
+                {
+                    peers.Remove(pc.peerId);
+                    if (peers.Count == 0) connected = false;
+                    pendingDisconnects.Enqueue((pc.peerId, rsn));
+                    if (!IsHost && running) disconnectReason = $"Disconnected: {rsn}";
+                }
+                try { pc.stream?.Close(); } catch { }
+                try { pc.client?.Close(); } catch { }
             }
         }
 
@@ -329,42 +524,22 @@ namespace Moba.LaneSlice
             cli.SendTimeout = 5000;
         }
 
-        private void SendRawHello()
+        private static void SendRawHello(NetworkStream ns)
         {
             byte[] banner = Encoding.ASCII.GetBytes(LaneWireCodec.HelloBanner);
-            lock (gate)
-            {
-                stream.Write(banner, 0, banner.Length);
-                stream.Flush();
-            }
+            ns.Write(banner, 0, banner.Length);
+            ns.Flush();
         }
 
-        private void ReadRawHello()
+        private static void ReadRawHello(NetworkStream ns)
         {
             byte[] expected = Encoding.ASCII.GetBytes(LaneWireCodec.HelloBanner);
             byte[] buf = new byte[expected.Length];
-            ReadExact(stream, buf, expected.Length);
+            ReadExact(ns, buf, expected.Length);
             string got = Encoding.ASCII.GetString(buf);
             if (got != LaneWireCodec.HelloBanner)
             {
                 throw new InvalidDataException($"Bad TCP banner '{got}'");
-            }
-        }
-
-        private void ReadLoop()
-        {
-            var lenBuf = new byte[4];
-            while (running && stream != null)
-            {
-                ReadExact(stream, lenBuf, 4);
-                int len = BitConverter.ToInt32(lenBuf, 0);
-                if (len <= 0 || len > LaneWireCodec.MaxFrameBytes)
-                {
-                    throw new InvalidDataException($"Invalid frame length {len}");
-                }
-                var payload = new byte[len];
-                ReadExact(stream, payload, len);
-                lock (incoming) incoming.Enqueue(payload);
             }
         }
 
@@ -379,27 +554,78 @@ namespace Moba.LaneSlice
             }
         }
 
-        private void SendPacket(byte[] packet)
+        private void SendPacketToPeer(PeerConn pc, byte[] packet)
         {
-            if (!connected || stream == null) return;
+            if (pc == null || !pc.alive || pc.stream == null) return;
             try
             {
                 byte[] lenBuf = BitConverter.GetBytes(packet.Length);
-                lock (gate)
+                lock (pc.writeGate)
                 {
-                    stream.Write(lenBuf, 0, 4);
-                    stream.Write(packet, 0, packet.Length);
+                    pc.stream.Write(lenBuf, 0, 4);
+                    pc.stream.Write(packet, 0, packet.Length);
                 }
             }
             catch (Exception ex)
             {
-                disconnectReason = $"TCP send error: {ex.Message}";
-                connected = false;
+                pc.alive = false;
+                lock (gate)
+                {
+                    peers.Remove(pc.peerId);
+                    if (peers.Count == 0) connected = false;
+                    pendingDisconnects.Enqueue((pc.peerId, ex.Message));
+                }
+            }
+        }
+
+        private void SendPacket(byte[] packet, int targetPeerId = -1)
+        {
+            List<PeerConn> snapshotPeers;
+            lock (gate)
+            {
+                if (peers.Count == 0) return;
+                if (targetPeerId >= 0)
+                {
+                    peers.TryGetValue(targetPeerId, out PeerConn single);
+                    snapshotPeers = single != null ? new List<PeerConn>(1) { single } : null;
+                }
+                else
+                {
+                    snapshotPeers = new List<PeerConn>(peers.Values);
+                }
+            }
+            if (snapshotPeers == null) return;
+            for (int i = 0; i < snapshotPeers.Count; i++)
+            {
+                SendPacketToPeer(snapshotPeers[i], packet);
             }
         }
 
         public void Tick()
         {
+            while (true)
+            {
+                int connId = -1;
+                lock (gate)
+                {
+                    if (pendingConnects.Count > 0) connId = pendingConnects.Dequeue();
+                }
+                if (connId < 0) break;
+                PeerConnected?.Invoke(connId);
+            }
+
+            while (true)
+            {
+                (int pid, string rsn) dc = default;
+                bool has = false;
+                lock (gate)
+                {
+                    if (pendingDisconnects.Count > 0) { dc = pendingDisconnects.Dequeue(); has = true; }
+                }
+                if (!has) break;
+                PeerDisconnected?.Invoke(dc.pid, dc.rsn);
+            }
+
             if (!string.IsNullOrEmpty(disconnectReason))
             {
                 string reason = disconnectReason;
@@ -407,7 +633,7 @@ namespace Moba.LaneSlice
                 Disconnected?.Invoke(reason);
             }
 
-            if (connected)
+            if (IsConnected)
             {
                 pingAccum += Time.unscaledDeltaTime;
                 if (pingAccum >= 1.0f)
@@ -419,26 +645,37 @@ namespace Moba.LaneSlice
 
             while (true)
             {
-                byte[] pkt;
+                IncomingMsg msg;
                 lock (incoming)
                 {
                     if (incoming.Count == 0) break;
-                    pkt = incoming.Dequeue();
+                    msg = incoming.Dequeue();
                 }
 
-                LaneWireCodec.Dispatch(
-                    pkt,
-                    SendPacket,
+                int srcPeerId = msg.peerId;
+                LaneWireCodec.DispatchMulti(
+                    msg.payload,
+                    reply => SendPacket(reply, srcPeerId),
                     p => RemotePickChanged?.Invoke(p),
+                    (team, h) => PeerPickReceived?.Invoke(srcPeerId, team, h),
+                    cfg => RosterSyncReceived?.Invoke(cfg),
                     (h, g, t) => StartReceived?.Invoke(h, g, t),
-                    o => OrderReceived?.Invoke(o),
+                    cfg => MultiStartReceived?.Invoke(cfg),
+                    o =>
+                    {
+                        OrderReceived?.Invoke(o);
+                        PeerOrderReceived?.Invoke(srcPeerId, o);
+                    },
                     s => SnapshotReceived?.Invoke(s),
                     rtt => pingMs = rtt);
             }
         }
 
         public void SendPick(LaneHeroId hero) => SendPacket(LaneWireCodec.EncodePick(hero));
+        public void SendPeerPick(LaneTeam team, LaneHeroId hero) => SendPacket(LaneWireCodec.EncodePeerPick(team, hero));
+        public void SendRosterSync(MatchStartConfig cfg) => SendPacket(LaneWireCodec.EncodeRosterSync(cfg));
         public void SendStart(LaneHeroId hostHero, LaneHeroId guestHero, LaneTuning tuning) => SendPacket(LaneWireCodec.EncodeStart(hostHero, guestHero, tuning));
+        public void SendStartMulti(MatchStartConfig cfg, int targetPeerId = -1) => SendPacket(LaneWireCodec.EncodeStartMulti(cfg), targetPeerId);
         public void SendOrder(LaneOrder order) => SendPacket(LaneWireCodec.EncodeOrder(order));
         public void SendSnapshot(LaneSnapshot snap) => SendPacket(LaneWireCodec.EncodeSnapshot(snap));
 
@@ -447,24 +684,40 @@ namespace Moba.LaneSlice
             running = false;
             connected = false;
             try { listener?.Stop(); } catch { }
-            try { stream?.Close(); } catch { }
-            try { client?.Close(); } catch { }
+            lock (gate)
+            {
+                foreach (var kv in peers)
+                {
+                    kv.Value.alive = false;
+                    try { kv.Value.stream?.Close(); } catch { }
+                    try { kv.Value.client?.Close(); } catch { }
+                }
+                peers.Clear();
+            }
         }
     }
 
     /// <summary>
     /// NAT-traversal online multiplayer transport over Unity Relay + Unity Transport (DTLS/UTP).
-    /// Requires Unity Cloud Project ID linked in Project Settings -> Services to create/join Room Codes.
+    /// Supports 1v1..6v6 allocations (up to 11 remote clients) with GZip snapshots.
     /// </summary>
     public sealed class RelayLaneLink : ILaneLink
     {
+        private sealed class RelayPeer
+        {
+            public int peerId;
+            public NetworkConnection conn;
+            public readonly Queue<byte[]> control = new Queue<byte[]>();
+            public byte[] pendingSnapshot;
+        }
+
         private readonly object gate = new object();
-        private readonly Queue<byte[]> outboundControl = new Queue<byte[]>();
-        private byte[] pendingSnapshot;
+        private readonly Dictionary<int, RelayPeer> peers = new Dictionary<int, RelayPeer>();
+        private int nextPeerId = 1;
+        private int maxRemotePeers = 3;
 
         private NetworkDriver driver;
         private NetworkPipeline pipeline;
-        private NetworkConnection connection;
         private bool driverCreated;
         private bool isConnected;
         private bool disposed;
@@ -475,7 +728,8 @@ namespace Moba.LaneSlice
         private string disconnectError;
 
         public bool IsHost { get; }
-        public bool IsConnected => isConnected;
+        public bool IsConnected => IsHost ? ConnectedPeerCount > 0 : isConnected;
+        public int ConnectedPeerCount { get { lock (gate) return IsHost ? peers.Count : (isConnected ? 1 : 0); } }
         public string StatusText
         {
             get { lock (gate) return statusText; }
@@ -488,9 +742,15 @@ namespace Moba.LaneSlice
         }
         public int PingMs => pingMs;
 
+        public event Action<int> PeerConnected;
+        public event Action<int, string> PeerDisconnected;
         public event Action<LaneHeroId> RemotePickChanged;
+        public event Action<int, LaneTeam, LaneHeroId> PeerPickReceived;
+        public event Action<MatchStartConfig> RosterSyncReceived;
+        public event Action<MatchStartConfig> MultiStartReceived;
         public event Action<LaneHeroId, LaneHeroId, LaneTuning> StartReceived;
         public event Action<LaneOrder> OrderReceived;
+        public event Action<int, LaneOrder> PeerOrderReceived;
         public event Action<LaneSnapshot> SnapshotReceived;
         public event Action<string> Disconnected;
 
@@ -499,9 +759,9 @@ namespace Moba.LaneSlice
             IsHost = isHost;
         }
 
-        public static RelayLaneLink HostRelay()
+        public static RelayLaneLink HostRelay(int maxRemotePeers = 3)
         {
-            var link = new RelayLaneLink(true);
+            var link = new RelayLaneLink(true) { maxRemotePeers = Mathf.Clamp(maxRemotePeers, 1, 11) };
             _ = link.InitHostAsync();
             return link;
         }
@@ -544,8 +804,8 @@ namespace Moba.LaneSlice
                 StatusText = "Connecting to Unity Services...";
                 if (!await EnsureUnityServicesSignedInAsync() || disposed) return;
 
-                StatusText = "Creating Relay Room...";
-                Allocation alloc = await RelayService.Instance.CreateAllocationAsync(1);
+                StatusText = $"Creating Relay Room ({maxRemotePeers + 1} slots)...";
+                Allocation alloc = await RelayService.Instance.CreateAllocationAsync(maxRemotePeers);
                 if (disposed) return;
 
                 string code = await RelayService.Instance.GetJoinCodeAsync(alloc.AllocationId);
@@ -560,7 +820,7 @@ namespace Moba.LaneSlice
                     alloc.Key);
 
                 SetupDriver(ref serverData, listen: true);
-                StatusText = $"Relay Room ready! Code: {code} (waiting for friend...)";
+                StatusText = $"Relay Room ready! Code: {code} (waiting for players...)";
             }
             catch (Exception ex)
             {
@@ -647,7 +907,7 @@ namespace Moba.LaneSlice
             try
             {
                 settings.WithRelayParameters(ref serverData);
-                settings.WithFragmentationStageParameters(payloadCapacity: LaneWireCodec.MaxFrameBytes);
+                settings.WithFragmentationStageParameters(payloadCapacity: LaneWireCodec.UtpFragmentCapacity);
                 settings.WithReliableStageParameters(windowSize: 64);
 
                 driver = NetworkDriver.Create(settings);
@@ -675,25 +935,32 @@ namespace Moba.LaneSlice
             }
             else
             {
-                // Let NetworkDriver.EnsureBindFromEndpoint bind the matching IPv4/IPv6 wildcard for serverData.Endpoint
-                connection = driver.Connect();
+                peers[0] = new RelayPeer { peerId = 0, conn = driver.Connect() };
             }
 
             driverCreated = true;
         }
 
-        private void SendPacket(byte[] packet)
+        private void SendPacket(byte[] packet, int targetPeerId = -1)
         {
-            if (disposed || !driverCreated || !isConnected || !connection.IsCreated) return;
+            if (disposed || !driverCreated) return;
+            bool isSnap = packet.Length > 0 &&
+                          (packet[0] == (byte)LaneWireCodec.MsgType.Snapshot ||
+                           packet[0] == (byte)LaneWireCodec.MsgType.SnapshotGzip);
             lock (gate)
             {
-                if (packet.Length > 0 && packet[0] == (byte)LaneWireCodec.MsgType.Snapshot)
+                foreach (var kv in peers)
                 {
-                    pendingSnapshot = packet;
-                }
-                else if (outboundControl.Count < 128)
-                {
-                    outboundControl.Enqueue(packet);
+                    if (targetPeerId >= 0 && kv.Key != targetPeerId) continue;
+                    if (!kv.Value.conn.IsCreated) continue;
+                    if (isSnap)
+                    {
+                        kv.Value.pendingSnapshot = packet;
+                    }
+                    else if (kv.Value.control.Count < 128)
+                    {
+                        kv.Value.control.Enqueue(packet);
+                    }
                 }
             }
         }
@@ -702,34 +969,39 @@ namespace Moba.LaneSlice
         {
             lock (gate)
             {
-                while (outboundControl.Count > 0 && isConnected && connection.IsCreated)
+                foreach (var kv in peers)
                 {
-                    byte[] pkt = outboundControl.Peek();
-                    int res = driver.BeginSend(pipeline, connection, out DataStreamWriter writer, pkt.Length);
-                    if (res != 0) break;
-                    outboundControl.Dequeue();
-                    if (!writer.WriteBytes(pkt))
+                    RelayPeer p = kv.Value;
+                    if (!p.conn.IsCreated) continue;
+                    while (p.control.Count > 0)
                     {
-                        driver.AbortSend(writer);
-                        break;
-                    }
-                    driver.EndSend(writer);
-                }
-
-                if (pendingSnapshot != null && isConnected && connection.IsCreated)
-                {
-                    byte[] snapPkt = pendingSnapshot;
-                    int res = driver.BeginSend(pipeline, connection, out DataStreamWriter writer, snapPkt.Length);
-                    if (res == 0)
-                    {
-                        pendingSnapshot = null;
-                        if (writer.WriteBytes(snapPkt))
-                        {
-                            driver.EndSend(writer);
-                        }
-                        else
+                        byte[] pkt = p.control.Peek();
+                        int res = driver.BeginSend(pipeline, p.conn, out DataStreamWriter writer, pkt.Length);
+                        if (res != 0) break;
+                        p.control.Dequeue();
+                        if (!writer.WriteBytes(pkt))
                         {
                             driver.AbortSend(writer);
+                            break;
+                        }
+                        driver.EndSend(writer);
+                    }
+
+                    if (p.pendingSnapshot != null)
+                    {
+                        byte[] snapPkt = p.pendingSnapshot;
+                        int res = driver.BeginSend(pipeline, p.conn, out DataStreamWriter writer, snapPkt.Length);
+                        if (res == 0)
+                        {
+                            p.pendingSnapshot = null;
+                            if (writer.WriteBytes(snapPkt))
+                            {
+                                driver.EndSend(writer);
+                            }
+                            else
+                            {
+                                driver.AbortSend(writer);
+                            }
                         }
                     }
                 }
@@ -765,46 +1037,73 @@ namespace Moba.LaneSlice
                 NetworkConnection accepted;
                 while ((accepted = driver.Accept()) != default)
                 {
-                    connection = accepted;
+                    int pid = nextPeerId++;
+                    lock (gate) peers[pid] = new RelayPeer { peerId = pid, conn = accepted };
                     isConnected = true;
-                    StatusText = $"Connected via Relay ({JoinCode})";
+                    StatusText = $"Relay ({JoinCode}) — {peers.Count} peer(s)";
+                    PeerConnected?.Invoke(pid);
                 }
             }
 
-            if (!connection.IsCreated) return;
-
-            NetworkEvent.Type ev;
-            while ((ev = driver.PopEventForConnection(connection, out DataStreamReader reader)) != NetworkEvent.Type.Empty)
+            List<int> peerKeys;
+            lock (gate) peerKeys = new List<int>(peers.Keys);
+            for (int k = 0; k < peerKeys.Count; k++)
             {
-                if (ev == NetworkEvent.Type.Connect)
+                int pid = peerKeys[k];
+                RelayPeer rp;
+                lock (gate)
                 {
-                    isConnected = true;
-                    StatusText = $"Connected via Relay ({JoinCode})";
+                    if (!peers.TryGetValue(pid, out rp)) continue;
                 }
-                else if (ev == NetworkEvent.Type.Data)
+                if (!rp.conn.IsCreated) continue;
+
+                NetworkEvent.Type ev;
+                while ((ev = driver.PopEventForConnection(rp.conn, out DataStreamReader reader)) != NetworkEvent.Type.Empty)
                 {
-                    var bytes = new byte[reader.Length];
-                    reader.ReadBytes(bytes);
-                    LaneWireCodec.Dispatch(
-                        bytes,
-                        SendPacket,
-                        p => RemotePickChanged?.Invoke(p),
-                        (h, g, t) => StartReceived?.Invoke(h, g, t),
-                        o => OrderReceived?.Invoke(o),
-                        s => SnapshotReceived?.Invoke(s),
-                        rtt => pingMs = rtt);
-                }
-                else if (ev == NetworkEvent.Type.Disconnect)
-                {
-                    connection = default;
-                    isConnected = false;
-                    disconnectError = "Remote player disconnected from Relay.";
-                    StatusText = disconnectError;
-                    break;
+                    if (ev == NetworkEvent.Type.Connect)
+                    {
+                        isConnected = true;
+                        StatusText = $"Connected via Relay ({JoinCode})";
+                    }
+                    else if (ev == NetworkEvent.Type.Data)
+                    {
+                        var bytes = new byte[reader.Length];
+                        reader.ReadBytes(bytes);
+                        LaneWireCodec.DispatchMulti(
+                            bytes,
+                            reply => SendPacket(reply, pid),
+                            p => RemotePickChanged?.Invoke(p),
+                            (team, h) => PeerPickReceived?.Invoke(pid, team, h),
+                            cfg => RosterSyncReceived?.Invoke(cfg),
+                            (h, g, t) => StartReceived?.Invoke(h, g, t),
+                            cfg => MultiStartReceived?.Invoke(cfg),
+                            o =>
+                            {
+                                OrderReceived?.Invoke(o);
+                                PeerOrderReceived?.Invoke(pid, o);
+                            },
+                            s => SnapshotReceived?.Invoke(s),
+                            rtt => pingMs = rtt);
+                    }
+                    else if (ev == NetworkEvent.Type.Disconnect)
+                    {
+                        lock (gate)
+                        {
+                            peers.Remove(pid);
+                            if (peers.Count == 0) isConnected = false;
+                        }
+                        PeerDisconnected?.Invoke(pid, "Peer disconnected from Relay.");
+                        if (!IsHost || peers.Count == 0)
+                        {
+                            disconnectError = "Remote player disconnected from Relay.";
+                            StatusText = disconnectError;
+                        }
+                        break;
+                    }
                 }
             }
 
-            if (isConnected)
+            if (IsConnected)
             {
                 pingAccum += Time.unscaledDeltaTime;
                 if (pingAccum >= 1.0f)
@@ -817,7 +1116,10 @@ namespace Moba.LaneSlice
         }
 
         public void SendPick(LaneHeroId hero) => SendPacket(LaneWireCodec.EncodePick(hero));
+        public void SendPeerPick(LaneTeam team, LaneHeroId hero) => SendPacket(LaneWireCodec.EncodePeerPick(team, hero));
+        public void SendRosterSync(MatchStartConfig cfg) => SendPacket(LaneWireCodec.EncodeRosterSync(cfg));
         public void SendStart(LaneHeroId hostHero, LaneHeroId guestHero, LaneTuning tuning) => SendPacket(LaneWireCodec.EncodeStart(hostHero, guestHero, tuning));
+        public void SendStartMulti(MatchStartConfig cfg, int targetPeerId = -1) => SendPacket(LaneWireCodec.EncodeStartMulti(cfg), targetPeerId);
         public void SendOrder(LaneOrder order) => SendPacket(LaneWireCodec.EncodeOrder(order));
         public void SendSnapshot(LaneSnapshot snap) => SendPacket(LaneWireCodec.EncodeSnapshot(snap));
 
@@ -825,6 +1127,7 @@ namespace Moba.LaneSlice
         {
             disposed = true;
             isConnected = false;
+            lock (gate) peers.Clear();
             if (driverCreated)
             {
                 driverCreated = false;

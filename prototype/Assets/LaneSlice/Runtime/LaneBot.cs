@@ -16,6 +16,7 @@ namespace Moba.LaneSlice
         private static readonly int[] LaserBuild = { LaneItemIds.ManaDewVial, LaneItemIds.BananaBlade, LaneItemIds.AstralReservoir, LaneItemIds.ExecutionersAxe };
 
         private readonly LaneTeam team;
+        private readonly int actorHeroId;
         private float decideAccum;
         private float comboStepAccum;
         private bool retreatingToFountain;
@@ -24,9 +25,15 @@ namespace Moba.LaneSlice
         private bool hasLastAttackMove;
         private Vector2 lastAttackMoveSent;
 
-        public LaneBot(LaneTeam team)
+        public int ActorHeroId => actorHeroId;
+        public LaneTeam Team => team;
+
+        public LaneBot(LaneTeam team) : this(team, 0) { }
+
+        public LaneBot(LaneTeam team, int actorHeroId)
         {
             this.team = team;
+            this.actorHeroId = actorHeroId;
         }
 
         public void Tick(LaneMatch match, float dt)
@@ -34,8 +41,8 @@ namespace Moba.LaneSlice
             if (match == null || match.IsGameOver) return;
 
             LaneSnapshot snap = match.Snapshot();
-            HeroSnap self = FindHero(snap, team);
-            HeroSnap enemy = FindHero(snap, team == LaneTeam.Blue ? LaneTeam.Red : LaneTeam.Blue);
+            HeroSnap self = ResolveSelfHero(snap);
+            HeroSnap enemy = FindNearestEnemyHero(snap, self);
             if (self == null || enemy == null) return;
 
             // Level abilities promptly (respects Level 6 / Level 22 6/6/6/4 gates automatically)
@@ -69,7 +76,7 @@ namespace Moba.LaneSlice
                     LaneOrderKind pick = (self.rComboCount % 2 == 0) ? LaneOrderKind.CastQ : LaneOrderKind.CastW;
                     hasLastMove = false;
                     hasLastAttackMove = false;
-                    match.EnqueueOrApplyOrder(new LaneOrder { team = team, kind = pick, point = aim });
+                    match.EnqueueOrApplyOrder(new LaneOrder { team = team, actorHeroId = self.id, kind = pick, point = aim });
                 }
                 return;
             }
@@ -169,13 +176,14 @@ namespace Moba.LaneSlice
             lastMoveSent = destination;
             hasLastMove = true;
             hasLastAttackMove = false;
-            match.EnqueueOrApplyOrder(new LaneOrder { team = team, kind = LaneOrderKind.Move, point = destination });
+            match.EnqueueOrApplyOrder(new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.Move, point = destination });
         }
 
         private void SendNonMoveOrder(LaneMatch match, LaneOrder order)
         {
             hasLastMove = false;
             hasLastAttackMove = false;
+            if (order.actorHeroId <= 0 && actorHeroId > 0) order.actorHeroId = actorHeroId;
             match.EnqueueOrApplyOrder(order);
         }
 
@@ -207,7 +215,7 @@ namespace Moba.LaneSlice
             hasLastMove = false;
             hasLastAttackMove = true;
             lastAttackMoveSent = destination;
-            match.EnqueueOrApplyOrder(new LaneOrder { team = team, kind = LaneOrderKind.AttackMove, point = destination });
+            match.EnqueueOrApplyOrder(new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.AttackMove, point = destination });
         }
 
         private void TickOgre(LaneMatch match, LaneSnapshot snap, HeroSnap self, HeroSnap enemy, TowerSnap enemyTower, Vector2 ownFountain,
@@ -555,7 +563,7 @@ namespace Moba.LaneSlice
                 int maxR = self.level >= match.Tuning.maxLevel ? 2 : 1;
                 if (self.rankR < maxR)
                 {
-                    match.EnqueueOrApplyOrder(new LaneOrder { team = team, kind = LaneOrderKind.LevelAbility, param = (int)LaneAbilitySlot.R });
+                    match.EnqueueOrApplyOrder(new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.LevelAbility, param = (int)LaneAbilitySlot.R });
                     return;
                 }
             }
@@ -602,7 +610,7 @@ namespace Moba.LaneSlice
             int nextPurchaseId = SelectNextBotPurchaseId(order, self.items, self.gold);
             if (nextPurchaseId > 0)
             {
-                match.EnqueueOrApplyOrder(new LaneOrder { team = team, kind = LaneOrderKind.BuyItem, param = nextPurchaseId });
+                match.EnqueueOrApplyOrder(new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.BuyItem, param = nextPurchaseId });
             }
         }
 
@@ -730,6 +738,41 @@ namespace Moba.LaneSlice
                 }
             }
             return found;
+        }
+
+        private HeroSnap ResolveSelfHero(LaneSnapshot snap)
+        {
+            if (snap == null) return null;
+            if (actorHeroId > 0)
+            {
+                for (int i = 0; i < snap.heroes.Count; i++)
+                {
+                    if (snap.heroes[i].id == actorHeroId) return snap.heroes[i];
+                }
+            }
+            return FindHero(snap, team);
+        }
+
+        private static HeroSnap FindNearestEnemyHero(LaneSnapshot snap, HeroSnap self)
+        {
+            if (snap == null || self == null) return null;
+            var selfPos = new Vector2(self.x, self.y);
+            HeroSnap best = null;
+            float bestScore = float.MaxValue;
+            for (int i = 0; i < snap.heroes.Count; i++)
+            {
+                HeroSnap h = snap.heroes[i];
+                if (h.team == self.team) continue;
+                bool vis = self.team == LaneTeam.Blue ? h.visibleToBlue : h.visibleToRed;
+                float d = Vector2.Distance(selfPos, new Vector2(h.x, h.y));
+                float score = d + (h.phase == LanePhase.Dead ? 500f : (!vis || h.invisible ? 150f : 0f));
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = h;
+                }
+            }
+            return best;
         }
 
         private static HeroSnap FindHero(LaneSnapshot snap, LaneTeam t)

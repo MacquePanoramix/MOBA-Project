@@ -57,9 +57,14 @@ OUT_DIR = ROOT / "docs" / "map_design" / "v2"
 RENDER_DIR = OUT_DIR / "renders"
 UNITY_MAP_PATH = ROOT / "prototype" / "Assets" / "LaneSlice" / "Resources" / "Maps" / "sylvan_meridian_v2.json"
 V1_GEOM_PATH = ROOT / "docs" / "map_design" / "battlefield_v1_geometry.json"
+RUNTIME_ROUTES_PATH = OUT_DIR / "runtime_minion_routes.json"
 
 COL_BG = "#11161b"
-COL_GROUND = "#d6cca9"
+COL_GROUND = "#aab388"
+COL_ROAD = "#e3d8b4"
+COL_ROAD_CURB = "#998f6d"
+COL_BASE_PLAZA = "#cfc7ab"
+COL_GATE_PILLAR = "#8e99a4"
 COL_WALL = "#1a1f26"
 COL_RIVER = "#3489c9"
 COL_BUSH = "#2ec955"
@@ -259,17 +264,17 @@ def build_world_spec():
     # 3A. Fortified Base Citadel Walls (Strong >= 6.6u masonry, clean Top/Mid/Bot gate openings)
     # Mid-to-Side Base Gate Bastions (stepped fortress walls aligning Top/Mid/Bot approaches cleanly)
     add_mirrored_mass("base_mid_bastion_N", "base_wall", [
-        (-97.5, 5.4), (-89.2, 5.8), (-88.5, 16.5), (-95.8, 17.6), (-98.5, 11.2)
+        (-97.5, 5.8), (-89.2, 5.8), (-88.8, 16.0), (-95.8, 16.2), (-98.0, 11.2)
     ])
     add_mirrored_mass("base_mid_bastion_S", "base_wall", [
-        (-97.5, -5.4), (-89.2, -5.8), (-88.5, -16.5), (-95.8, -17.6), (-98.5, -11.2)
+        (-97.5, -5.8), (-89.2, -5.8), (-88.8, -16.0), (-95.8, -16.2), (-98.0, -11.2)
     ])
-    # Preserve ~6.6u+ thick Base Top/Bot Embrasure (Sec. 12: DO NOT thin base walls for standard hop!)
+    # Clear ~13.0u diagonal Top/Bot Base Gates along outer perimeter + ~7.0u Safe Jungle base sally-port (all walls >= 6.6u)
     add_mirrored_mass("base_wing_N", "base_wall", [
-        (-93.2, 30.8), (-88.8, 33.4), (-95.2, 46.2), (-103.8, 44.5), (-103.5, 37.5), (-97.2, 32.2)
+        (-96.8, 23.0), (-89.8, 23.0), (-89.0, 30.2), (-91.0, 35.4), (-96.4, 31.2)
     ])
     add_mirrored_mass("base_wing_S", "base_wall", [
-        (-93.2, -30.8), (-88.8, -33.4), (-95.2, -46.2), (-103.8, -44.5), (-103.5, -37.5), (-97.2, -32.2)
+        (-96.8, -23.0), (-89.8, -23.0), (-89.0, -30.2), (-91.0, -35.4), (-96.4, -31.2)
     ])
 
     # 3B. Safe Jungle Varied Camp Architecture (DISTINCT silhouettes for S1N vs S1S, S2, S3!)
@@ -384,47 +389,47 @@ def build_world_spec():
     add_poly_wall("pit_O2_bank", "objective_pit", rot180(o1_bank_back))
     add_poly_wall("pit_O2_pillar", "objective_pit", rot180(o1_mouth_stone))
 
-    # 4. Lane Centerlines & 22 Aligned Defensive Towers
+    # 4. Lane Centerlines & 22 Aligned Defensive Towers (all Barracks & T1-T3 aligned cleanly to lane centerlines!)
     lanes = {
         "Mid": [
-            (-112.5, 0.0), (-93.0, 0.0), (-56.0, 0.0), (-21.5, 0.0),
-            (0.0, 0.0), (21.5, 0.0), (56.0, 0.0), (93.0, 0.0), (112.5, 0.0),
+            (-112.5, 0.0), (-99.5, 0.0), (-92.0, 0.0), (-56.0, 0.0), (-21.5, 0.0),
+            (0.0, 0.0), (21.5, 0.0), (56.0, 0.0), (92.0, 0.0), (99.5, 0.0), (112.5, 0.0),
         ],
         "Top": [
-            (-112.5, 0.0), (-91.5, 24.5), (-85.5, 48.0), (-73.5, 62.0),
+            (-112.5, 0.0), (-105.5, 22.0), (-101.0, 33.5), (-92.0, 43.0), (-84.0, 56.5), (-72.5, 61.5),
             (-55.0, 62.0), (-40.5, 51.0), (-34.5, 47.0), (0.0, 46.5),
-            (34.5, 47.0), (40.5, 51.0), (55.0, 62.0), (73.5, 62.0),
-            (85.5, 48.0), (91.5, 24.5), (112.5, 0.0),
+            (34.5, 47.0), (40.5, 51.0), (55.0, 62.0), (72.5, 61.5),
+            (84.0, 56.5), (92.0, 43.0), (101.0, 33.5), (105.5, 22.0), (112.5, 0.0),
         ],
         "Bot": [
-            (-112.5, 0.0), (-91.5, -24.5), (-85.5, -48.0), (-73.5, -62.0),
+            (-112.5, 0.0), (-105.5, -22.0), (-101.0, -33.5), (-92.0, -43.0), (-84.0, -56.5), (-72.5, -61.5),
             (-55.0, -62.5), (-40.5, -53.0), (-34.5, -49.0), (0.0, -49.5),
-            (34.5, -49.0), (40.5, -53.0), (55.0, -62.5), (73.5, -62.0),
-            (85.5, -48.0), (91.5, -24.5), (112.5, 0.0),
+            (34.5, -49.0), (40.5, -53.0), (55.0, -62.5), (72.5, -61.5),
+            (84.0, -56.5), (92.0, -43.0), (101.0, -33.5), (105.5, -22.0), (112.5, 0.0),
         ],
     }
 
     towers = [
         {"id": "B_Mid_T1", "team": "Blue", "lane": "Mid", "tier": "T1", "x": -21.5, "y": 0.0},
         {"id": "B_Mid_T2", "team": "Blue", "lane": "Mid", "tier": "T2", "x": -56.0, "y": 0.0},
-        {"id": "B_Mid_T3", "team": "Blue", "lane": "Mid", "tier": "T3", "x": -92.5, "y": 0.0},
+        {"id": "B_Mid_T3", "team": "Blue", "lane": "Mid", "tier": "T3", "x": -92.0, "y": 0.0},
         {"id": "B_Top_T1", "team": "Blue", "lane": "Top", "tier": "T1", "x": -34.5, "y": 47.0},
-        {"id": "B_Top_T2", "team": "Blue", "lane": "Top", "tier": "T2", "x": -73.5, "y": 62.0},
-        {"id": "B_Top_T3", "team": "Blue", "lane": "Top", "tier": "T3", "x": -91.5, "y": 24.5},
+        {"id": "B_Top_T2", "team": "Blue", "lane": "Top", "tier": "T2", "x": -72.5, "y": 61.5},
+        {"id": "B_Top_T3", "team": "Blue", "lane": "Top", "tier": "T3", "x": -92.0, "y": 43.0},
         {"id": "B_Bot_T1", "team": "Blue", "lane": "Bot", "tier": "T1", "x": -34.5, "y": -49.0},
-        {"id": "B_Bot_T2", "team": "Blue", "lane": "Bot", "tier": "T2", "x": -73.5, "y": -62.0},
-        {"id": "B_Bot_T3", "team": "Blue", "lane": "Bot", "tier": "T3", "x": -91.5, "y": -24.5},
+        {"id": "B_Bot_T2", "team": "Blue", "lane": "Bot", "tier": "T2", "x": -72.5, "y": -61.5},
+        {"id": "B_Bot_T3", "team": "Blue", "lane": "Bot", "tier": "T3", "x": -92.0, "y": -43.0},
         {"id": "B_Core_T4_N", "team": "Blue", "lane": "Base", "tier": "Core", "x": -106.5, "y": 4.8},
         {"id": "B_Core_T4_S", "team": "Blue", "lane": "Base", "tier": "Core", "x": -106.5, "y": -4.8},
         {"id": "R_Mid_T1", "team": "Red", "lane": "Mid", "tier": "T1", "x": 21.5, "y": 0.0},
         {"id": "R_Mid_T2", "team": "Red", "lane": "Mid", "tier": "T2", "x": 56.0, "y": 0.0},
-        {"id": "R_Mid_T3", "team": "Red", "lane": "Mid", "tier": "T3", "x": 92.5, "y": 0.0},
+        {"id": "R_Mid_T3", "team": "Red", "lane": "Mid", "tier": "T3", "x": 92.0, "y": 0.0},
         {"id": "R_Top_T1", "team": "Red", "lane": "Top", "tier": "T1", "x": 34.5, "y": 47.0},
-        {"id": "R_Top_T2", "team": "Red", "lane": "Top", "tier": "T2", "x": 73.5, "y": 62.0},
-        {"id": "R_Top_T3", "team": "Red", "lane": "Top", "tier": "T3", "x": 91.5, "y": 24.5},
+        {"id": "R_Top_T2", "team": "Red", "lane": "Top", "tier": "T2", "x": 72.5, "y": 61.5},
+        {"id": "R_Top_T3", "team": "Red", "lane": "Top", "tier": "T3", "x": 92.0, "y": 43.0},
         {"id": "R_Bot_T1", "team": "Red", "lane": "Bot", "tier": "T1", "x": 34.5, "y": -49.0},
-        {"id": "R_Bot_T2", "team": "Red", "lane": "Bot", "tier": "T2", "x": 73.5, "y": -62.0},
-        {"id": "R_Bot_T3", "team": "Red", "lane": "Bot", "tier": "T3", "x": 91.5, "y": -24.5},
+        {"id": "R_Bot_T2", "team": "Red", "lane": "Bot", "tier": "T2", "x": 72.5, "y": -61.5},
+        {"id": "R_Bot_T3", "team": "Red", "lane": "Bot", "tier": "T3", "x": 92.0, "y": -43.0},
         {"id": "R_Core_T4_N", "team": "Red", "lane": "Base", "tier": "Core", "x": 106.5, "y": 4.8},
         {"id": "R_Core_T4_S", "team": "Red", "lane": "Base", "tier": "Core", "x": 106.5, "y": -4.8},
     ]
@@ -432,15 +437,26 @@ def build_world_spec():
     bases = {
         "Blue": {
             "fountain": (-120.5, 0.0), "core": (-112.5, 0.0),
-            "barracks": [(-98.5, 21.0), (-99.0, 0.0), (-98.5, -21.0)],
+            "barracks": [(-101.0, 33.5), (-99.5, 0.0), (-101.0, -33.5)],
             "courtyardRadius": 17.5,
         },
         "Red": {
             "fountain": (120.5, 0.0), "core": (112.5, 0.0),
-            "barracks": [(98.5, 21.0), (99.0, 0.0), (98.5, -21.0)],
+            "barracks": [(101.0, 33.5), (99.5, 0.0), (101.0, -33.5)],
             "courtyardRadius": 17.5,
         },
     }
+
+    gate_pillars = []
+    for side, sgn in [("Blue", -1.0), ("Red", 1.0)]:
+        gate_pillars.extend([
+            {"id": f"{side[0]}_TopGate_Out", "team": side, "lane": "Top", "x": round(sgn * 97.5, 2), "y": 47.2, "r": 1.2},
+            {"id": f"{side[0]}_TopGate_In",  "team": side, "lane": "Top", "x": round(sgn * 90.8, 2), "y": 34.8, "r": 1.2},
+            {"id": f"{side[0]}_MidGate_N",   "team": side, "lane": "Mid", "x": round(sgn * 92.8, 2), "y": 5.8,  "r": 1.2},
+            {"id": f"{side[0]}_MidGate_S",   "team": side, "lane": "Mid", "x": round(sgn * 92.8, 2), "y": -5.8, "r": 1.2},
+            {"id": f"{side[0]}_BotGate_In",  "team": side, "lane": "Bot", "x": round(sgn * 90.8, 2), "y": -34.8,"r": 1.2},
+            {"id": f"{side[0]}_BotGate_Out", "team": side, "lane": "Bot", "x": round(sgn * 97.5, 2), "y": -47.2,"r": 1.2},
+        ])
 
     # 5. All 20 Jungle Camps (6 Safe + 4 Adv per team) & 4 Neutral Objectives
     camps = []
@@ -523,17 +539,17 @@ def build_world_spec():
 
         # (e) SAFE JUNGLE IRREGULAR GROVES & CONCEALMENT POCKETS (curving organically around corridors!)
         safe_groves_n = [
-            # Base Courtyard Nook clusters (irregular pairs & trios framing Base corners)
-            (104.2, 29.2, False), (105.8, 28.0, False), (107.6, 26.8, True), (106.5, 30.8, False),
-            (110.8, 22.8, False), (112.4, 21.4, False), (111.5, 19.6, False),
+            # Base Courtyard Nook clusters behind Barracks along outer citadel shoulder (clear of Top/Bot paved gates)
+            (114.6, 22.8, False), (116.2, 21.2, False), (113.0, 26.2, True), (111.5, 28.0, False),
+            (115.6, 18.6, False), (117.2, 16.8, False), (114.2, 19.8, False),
             # Safe Mid-Base Elbow thickets (multi-spot cuttable back-alley through S1 flank!)
             (86.5, 11.8, False), (88.0, 10.6, False), (88.2, 13.4, True), (85.8, 13.8, False),
             # Safe S1-to-S2 interior woodland cluster
             (66.2, 23.8, False), (67.6, 25.5, True), (65.4, 26.4, False), (68.2, 27.6, False),
             # Safe Ridge-to-Mid pocket thicket (emergent cuttable shortcut from Mid T2 corridor into S2!)
             (57.8, 15.6, False), (59.4, 17.0, True), (56.4, 17.8, False), (59.0, 19.2, False),
-            # S3 deep outer fringe
-            (86.4, 46.8, False), (88.2, 48.0, False), (86.8, 49.8, False), (88.8, 50.6, False),
+            # S3 ridge shoulder flank (clear of Top/Bot bend)
+            (83.8, 35.6, False), (85.4, 34.4, False), (83.2, 37.4, False), (85.0, 36.8, False),
         ]
         for tx, ty, cut in safe_groves_n:
             add_tree(sgn * tx, ty, role="safe_woodland", cuttable=cut)
@@ -641,6 +657,7 @@ def build_world_spec():
         "lanes": lanes,
         "towers": towers,
         "bases": bases,
+        "gatePillars": gate_pillars,
         "camps": camps,
         "objectives": objectives,
         "trees": trees,
@@ -1147,6 +1164,14 @@ def export_svg(spec, path):
     parts.append('<clipPath id="floorClip"><polygon points="' + pts_str(spec["floorBoundary"]) + '"/></clipPath>')
     parts.append(f'<polygon points="{pts_str(spec["floorBoundary"])}" fill="{COL_GROUND}" stroke="#12161b" stroke-width="0.4"/>')
     parts.append('<g clip-path="url(#floorClip)">')
+    for side, b in spec.get("bases", {}).items():
+        cx, cy = b["core"]
+        parts.append(f'<circle cx="{cx}" cy="{cy}" r="19.0" fill="{COL_BASE_PLAZA}" opacity="0.92" stroke="{COL_ROAD_CURB}" stroke-width="0.4"/>')
+    for lname, pts in spec.get("lanes", {}).items():
+        w_curb = 8.4 if lname == "Bot" else 7.6
+        w_road = 7.0 if lname == "Bot" else 6.2
+        parts.append(f'<polyline points="{pts_str(pts)}" fill="none" stroke="{COL_ROAD_CURB}" stroke-width="{w_curb}" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/>')
+        parts.append(f'<polyline points="{pts_str(pts)}" fill="none" stroke="{COL_ROAD}" stroke-width="{w_road}" stroke-linecap="round" stroke-linejoin="round"/>')
     parts.append(f'<polygon points="{pts_str(spec["river"])}" fill="{COL_RIVER}" opacity="0.86"/>')
     for b in spec["bushes"]:
         parts.append(f'<polygon points="{pts_str(b["pts"])}" fill="{COL_BUSH}" stroke="{COL_BUSH_EDGE}" stroke-width="0.24"/>')
@@ -1189,10 +1214,35 @@ def setup_fig(xlim=(WORLD_X_MIN, WORLD_X_MAX), ylim=(WORLD_Y_MIN, WORLD_Y_MAX), 
     return fig, ax
 
 
-def draw_base_silhouette(ax, spec, show_markers=True, wall_thick_mode=False, masks=None, zone_tint=False, elev_mode=False):
+def draw_lane_roads(ax, spec, floor_patch=None):
+    # Base Citadel paved courtyards + three unmistakable paved lane highways + stone gate pillars
+    for side, b in spec.get("bases", {}).items():
+        cx, cy = b["core"]
+        plaza = Circle((cx, cy), 19.0, facecolor=COL_BASE_PLAZA, edgecolor=COL_ROAD_CURB, linewidth=1.2, alpha=0.92, zorder=1.35)
+        ax.add_patch(plaza)
+        if floor_patch is not None:
+            plaza.set_clip_path(floor_patch)
+    for lname, pts in spec.get("lanes", {}).items():
+        if len(pts) < 2:
+            continue
+        arr = np.asarray(pts, dtype=np.float64)
+        w_curb = 9.8 if lname == "Bot" else 9.0
+        w_road = 8.0 if lname == "Bot" else 7.2
+        l1 = ax.plot(arr[:, 0], arr[:, 1], color=COL_ROAD_CURB, linewidth=w_curb * 2.15, solid_capstyle="round", solid_joinstyle="round", alpha=0.55, zorder=1.45)[0]
+        l2 = ax.plot(arr[:, 0], arr[:, 1], color=COL_ROAD, linewidth=w_road * 2.15, solid_capstyle="round", solid_joinstyle="round", alpha=0.95, zorder=1.5)[0]
+        if floor_patch is not None:
+            l1.set_clip_path(floor_patch)
+            l2.set_clip_path(floor_patch)
+    for gp in spec.get("gatePillars", []):
+        ax.add_patch(Circle((gp["x"], gp["y"]), gp.get("r", 1.15), facecolor=COL_GATE_PILLAR, edgecolor="#14181d", linewidth=1.0, zorder=4.4))
+
+
+def draw_base_silhouette(ax, spec, show_markers=True, wall_thick_mode=False, masks=None, zone_tint=False, elev_mode=False, paved_roads=True):
     ax.add_patch(Polygon(spec["island"], facecolor="#323842" if wall_thick_mode else COL_WALL, edgecolor="#2c333c", linewidth=2.0, zorder=0.8))
-    floor_patch = Polygon(spec["floorBoundary"], facecolor=COL_GROUND, edgecolor="#14181d", linewidth=1.2, zorder=1)
+    floor_patch = Polygon(spec["floorBoundary"], facecolor=COL_GROUND if paved_roads else "#d6cca9", edgecolor="#14181d", linewidth=1.2, zorder=1)
     ax.add_patch(floor_patch)
+    if paved_roads:
+        draw_lane_roads(ax, spec, floor_patch=floor_patch)
 
     if elev_mode and masks is not None:
         el = np.where(masks["floor"], masks["elevation"], np.nan)
@@ -1433,13 +1483,13 @@ def render_all_pngs(spec, masks, metrics):
         v1_spec = v1_data["spec"]
         fig, axes = plt.subplots(1, 2, figsize=(16.8, 7.6), dpi=130)
         fig.patch.set_facecolor(COL_BG)
-        for ax, sp, title in [
-            (axes[0], v1_spec, "Battlefield V1 (Pass 4) — Centered O1/O2 · C-Cups · Fence Trees"),
-            (axes[1], spec, "Battlefield V2 (v0.4.0) — Bank-Recessed O1/O2 · Varied Cliffs · Deeper Safe Bowl"),
+        for ax, sp, is_v1, title in [
+            (axes[0], v1_spec, True, "Battlefield V1 (Pass 4) — Centered O1/O2 · C-Cups · Fence Trees"),
+            (axes[1], spec, False, "Battlefield V2 (v0.4.0) — Distinct Base Gates · Paved Lane Roads · Bank-Recessed O1/O2"),
         ]:
             ax.set_facecolor(COL_BG)
             ax.set_xlim(-134, 134); ax.set_ylim(-84, 84); ax.set_aspect("equal"); ax.axis("off")
-            draw_base_silhouette(ax, sp, show_markers=True, masks=None)
+            draw_base_silhouette(ax, sp, show_markers=True, masks=None, paved_roads=not is_v1)
             ax.set_title(title, color="#f0ead6", fontsize=11.5, fontweight="bold", pad=8)
         plt.tight_layout(rect=[0, 0.04, 1, 0.93])
         fig.suptitle("08 · Battlefield V1 vs. Battlefield V2 Visual & Structural Comparison", color="#f0ead6", fontsize=14, fontweight="bold", y=0.97)
@@ -1448,6 +1498,41 @@ def render_all_pngs(spec, masks, metrics):
                  color="#b7c4cf", fontsize=9.8, ha="center")
         fig.savefig(RENDER_DIR / "08_v1_vs_v2_comparison.png", dpi=130, facecolor=COL_BG)
         plt.close(fig)
+
+    render_runtime_minion_routes_overlay(spec, masks)
+
+
+def render_runtime_minion_routes_overlay(spec, masks):
+    fig, ax = setup_fig()
+    draw_base_silhouette(ax, spec, show_markers=True, masks=masks, paved_roads=True)
+    live = RUNTIME_ROUTES_PATH.exists()
+    sub = "Actual Unity 30Hz Simulation Minion Trajectories from Barracks Spawn + All Towers & Barracks" if live else "Planned Lane Centerlines (Run Unity ExportRuntimeMinionRoutes to overlay live 30Hz trajectories)"
+    add_title_and_scale(fig, ax, "09 · Runtime Minion Routes, Base Gates & Defensive Structure Alignment", sub)
+
+    if live:
+        data = json.loads(RUNTIME_ROUTES_PATH.read_text(encoding="utf-8"))
+        routes = data.get("routes", [])
+        cols = {"Blue": "#4fd8ff", "Red": "#ff7380"}
+        styles = {"Top": "-", "Mid": "--", "Bot": "-."}
+        seen = set()
+        for r in routes:
+            pts = np.asarray([[p["x"], p["y"]] for p in r.get("pts", [])], dtype=np.float64)
+            if len(pts) < 2:
+                continue
+            lbl = f"{r['team']} {r['lane']} Minion Route"
+            ax.plot(pts[:, 0], pts[:, 1], color=cols.get(r["team"], "#ffe375"),
+                    linestyle=styles.get(r["lane"], "-"), linewidth=2.2, alpha=0.92,
+                    label=lbl if lbl not in seen else None, zorder=15)
+            seen.add(lbl)
+            ax.scatter([pts[0, 0]], [pts[0, 1]], color=cols.get(r["team"], "#fff"), s=36, marker="^", edgecolor="#111", zorder=16)
+    else:
+        for lname, pts in spec["lanes"].items():
+            arr = np.asarray(pts, dtype=np.float64)
+            ax.plot(arr[:, 0], arr[:, 1], color="#ffe375", linewidth=2.0, linestyle="--", label=f"{lname} Centerline", zorder=15)
+
+    ax.legend(loc="lower right", fontsize=8, facecolor="#14181d", edgecolor="#4f5c66", labelcolor="#f0ead6", framealpha=0.94, ncol=2)
+    fig.savefig(RENDER_DIR / "09_runtime_minion_routes.png", dpi=130, facecolor=COL_BG)
+    plt.close(fig)
 
 
 def build_html_viewer(spec, metrics, out_path):
@@ -1519,6 +1604,7 @@ const hud = document.getElementById('hud');
 const LAYERS = [
   ['elevation', 'Elevation Plateaus & Sunken River', true],
   ['zones', 'Safe vs Adv Jungle Shading', false],
+  ['roads', 'Paved Lane Highways & Base Gates', true],
   ['river', 'Navigable River & Pit Bays', true],
   ['lanes', 'Lane Centerlines', true],
   ['bushes', 'Purpose-Driven Bushes', true],
@@ -1555,11 +1641,11 @@ el('polygon', {{points: ptsStr(spec.island), fill: '#1a1f26', stroke: '#323c47',
 const defs = el('defs', {{}}, svg);
 const cp = el('clipPath', {{id: 'fClip'}}, defs);
 el('polygon', {{points: ptsStr(spec.floorBoundary)}}, cp);
-el('polygon', {{points: ptsStr(spec.floorBoundary), fill: '#d6cca9', stroke: '#101418', 'stroke-width': 0.5}}, root);
+el('polygon', {{points: ptsStr(spec.floorBoundary), fill: '#aab388', stroke: '#101418', 'stroke-width': 0.5}}, root);
 
 const g = {{}};
 for (const [k] of LAYERS) {{
-  g[k] = el('g', {{id: 'L_'+k, 'clip-path': ['walls','river','zones','elevation','bushes'].includes(k) ? 'url(#fClip)' : null}}, root);
+  g[k] = el('g', {{id: 'L_'+k, 'clip-path': ['walls','river','roads','zones','elevation','bushes'].includes(k) ? 'url(#fClip)' : null}}, root);
   if (!state[k]) g[k].style.display = 'none';
 }}
 
@@ -1573,6 +1659,16 @@ el('polygon', {{points: ptsStr(spec.river), fill: '#2872aa', opacity: 0.28}}, g.
   el('rect', {{x, y:-80, width:w, height:160, fill:c, opacity:0.16}}, g.zones));
 
 el('polygon', {{points: ptsStr(spec.river), fill: '#3489c9', opacity: 0.86}}, g.river);
+
+Object.values(spec.bases).forEach(b =>
+  el('circle', {{cx:b.core[0], cy:b.core[1], r:19.0, fill:'#cfc7ab', stroke:'#998f6d', 'stroke-width':0.4, opacity:0.92}}, g.roads));
+for (const [name, pts] of Object.entries(spec.lanes)) {{
+  const wc = name === 'Bot' ? 8.4 : 7.6, wr = name === 'Bot' ? 7.0 : 6.2;
+  el('polyline', {{points: ptsStr(pts), fill:'none', stroke:'#998f6d', 'stroke-width': wc, 'stroke-linecap':'round', 'stroke-linejoin':'round', opacity:0.55}}, g.roads);
+  el('polyline', {{points: ptsStr(pts), fill:'none', stroke:'#e3d8b4', 'stroke-width': wr, 'stroke-linecap':'round', 'stroke-linejoin':'round'}}, g.roads);
+}}
+(spec.gatePillars || []).forEach(gp =>
+  el('circle', {{cx:gp.x, cy:gp.y, r:gp.r || 1.15, fill:'#8e99a4', stroke:'#14181d', 'stroke-width':0.35}}, g.structures));
 
 for (const [name, pts] of Object.entries(spec.lanes)) {{
   el('polyline', {{points: ptsStr(pts), fill:'none', stroke:'#f3ecd2', 'stroke-width': 0.9, 'stroke-dasharray':'2.2,1.6', opacity:0.5}}, g.lanes);
@@ -1728,6 +1824,7 @@ def export_unity_map_json(spec, masks, metrics, out_path):
         "walls": [{"id": w["id"], "tag": w["tag"], "pts": v2_list(w["pts"])} for w in spec["walls"]],
         "lanes": [{"name": k, "pts": v2_list(pts)} for k, pts in spec["lanes"].items()],
         "towers": spec["towers"],
+        "gatePillars": spec.get("gatePillars", []),
         "bases": [
             {
                 "team": team,

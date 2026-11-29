@@ -111,10 +111,35 @@ namespace Moba.LaneSlice
             {
                 string laneName = map.SylvanData.lanes[li].name ?? "Mid";
                 Vector2[] wps = GetLaneWaypoints(laneName, team);
-                Vector2 spawnAnchor = (wps != null && wps.Length >= 2) ? Vector2.Lerp(wps[0], wps[1], 0.25f) : map.SpawnPos(team);
-                Vector2 fwdDir = (wps != null && wps.Length >= 2)
-                    ? DirectionTo(wps[0], wps[1], team == LaneTeam.Blue ? Vector2.right : Vector2.left)
-                    : (team == LaneTeam.Blue ? Vector2.right : Vector2.left);
+                int raxWpIdx = 0;
+                Vector2 spawnAnchor = map.SpawnPos(team);
+                Vector2 fwdDir = team == LaneTeam.Blue ? Vector2.right : Vector2.left;
+                if (wps != null && wps.Length >= 2)
+                {
+                    Vector2 raxPos = wps[0];
+                    for (int tIdx = 0; tIdx < towers.Count; tIdx++)
+                    {
+                        if (towers[tIdx].team == team && towers[tIdx].structureKind == LaneStructureKind.Barracks && towers[tIdx].laneId == laneName)
+                        {
+                            raxPos = towers[tIdx].pos;
+                            break;
+                        }
+                    }
+                    float bestD = float.MaxValue;
+                    for (int wIdx = 0; wIdx < wps.Length - 1; wIdx++)
+                    {
+                        float d = (wps[wIdx] - raxPos).sqrMagnitude;
+                        if (d < bestD)
+                        {
+                            bestD = d;
+                            raxWpIdx = wIdx;
+                        }
+                    }
+                    int nextWp = Mathf.Min(wps.Length - 1, raxWpIdx + 1);
+                    fwdDir = DirectionTo(wps[raxWpIdx], wps[nextWp], fwdDir);
+                    spawnAnchor = wps[raxWpIdx] + fwdDir * 2.1f;
+                }
+                int initialWpIdx = (wps != null && wps.Length >= 2) ? Mathf.Min(wps.Length - 1, raxWpIdx + 1) : 1;
                 Vector2 sideDir = new Vector2(-fwdDir.y, fwdDir.x);
                 float heading = AngleDegrees(fwdDir);
                 bool empowered = IsEnemyBarracksDownForLane(team, laneName);
@@ -132,7 +157,7 @@ namespace Moba.LaneSlice
                         ranged = false,
                         kind = MinionKind.Melee,
                         laneId = laneName,
-                        waypointIndex = 1,
+                        waypointIndex = initialWpIdx,
                         empowered = empowered,
                         motor = new MovementMotor(p, heading),
                         hp = mHp,
@@ -152,7 +177,7 @@ namespace Moba.LaneSlice
                         ranged = true,
                         kind = MinionKind.Ranged,
                         laneId = laneName,
-                        waypointIndex = 1,
+                        waypointIndex = initialWpIdx,
                         empowered = empowered,
                         motor = new MovementMotor(p, heading),
                         hp = rHp,
@@ -171,7 +196,7 @@ namespace Moba.LaneSlice
                         ranged = true,
                         kind = MinionKind.Catapult,
                         laneId = laneName,
-                        waypointIndex = 1,
+                        waypointIndex = initialWpIdx,
                         empowered = empowered,
                         motor = new MovementMotor(p, heading),
                         hp = cHp,
@@ -485,7 +510,16 @@ namespace Moba.LaneSlice
                     continue;
                 }
 
-                AcquireMinionTarget(m);
+                if (auditPassiveMinionMarch)
+                {
+                    m.targetKind = LaneTargetKind.None;
+                    m.targetId = 0;
+                    m.windingUp = false;
+                }
+                else
+                {
+                    AcquireMinionTarget(m);
+                }
                 float range = m.kind == MinionKind.Catapult
                     ? tuning.minionCatapultRange
                     : (m.ranged ? tuning.minionRangedRange : tuning.minionMeleeRange);

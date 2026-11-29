@@ -81,6 +81,17 @@ namespace Moba.LaneSlice
     }
 
     [Serializable]
+    public sealed class GatePillarSpecDto
+    {
+        public string id;
+        public string team;
+        public string lane;
+        public float x;
+        public float y;
+        public float r;
+    }
+
+    [Serializable]
     public sealed class BaseSpecDto
     {
         public string team;
@@ -158,6 +169,7 @@ namespace Moba.LaneSlice
         public WallPolyDto[] walls;
         public LanePolylineDto[] lanes;
         public TowerSpecDto[] towers;
+        public GatePillarSpecDto[] gatePillars;
         public BaseSpecDto[] bases;
         public CampSpecDto[] camps;
         public ObjectiveSpecDto[] objectives;

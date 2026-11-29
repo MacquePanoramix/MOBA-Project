@@ -203,15 +203,44 @@ namespace Moba.LaneSlice
             // 3. Static props mesh: Lane ribbons, extruded cliff walls, fountains, objective rims
             var propsGeo = new DuelGeometry();
 
+            if (data.bases != null)
+            {
+                Color plazaCol = new Color(0.68f, 0.65f, 0.56f);
+                for (int bi = 0; bi < data.bases.Length; bi++)
+                {
+                    BaseSpecDto b = data.bases[bi];
+                    Vector2 c = b.core.ToVec2();
+                    float cy = map.SampleElevation(c);
+                    propsGeo.Oval(new Vector3(c.x, cy + 0.028f, c.y), new Vector3(19.0f, 0f, 19.0f), 28, plazaCol);
+                }
+            }
+
             if (data.lanes != null)
             {
-                Color laneCol = new Color(0.32f, 0.34f, 0.28f);
+                Color curbCol = new Color(0.52f, 0.49f, 0.39f);
+                Color laneCol = new Color(0.76f, 0.71f, 0.56f);
                 for (int li = 0; li < data.lanes.Length; li++)
                 {
                     LanePolylineDto lp = data.lanes[li];
                     if (lp.pts == null || lp.pts.Length < 2) continue;
-                    float halfW = lp.name == "Mid" ? 3.2f : 3.5f;
-                    AddRibbon(propsGeo, lp.pts, halfW, map, laneCol, 0.035f);
+                    float halfW = lp.name == "Bot" ? 3.85f : 3.45f;
+                    AddRibbon(propsGeo, lp.pts, halfW + 0.65f, map, curbCol, 0.025f);
+                    AddRibbon(propsGeo, lp.pts, halfW, map, laneCol, 0.042f);
+                }
+            }
+
+            if (data.gatePillars != null)
+            {
+                Color pillarBase = new Color(0.46f, 0.49f, 0.54f);
+                Color pillarCap = new Color(0.70f, 0.68f, 0.60f);
+                for (int gi = 0; gi < data.gatePillars.Length; gi++)
+                {
+                    GatePillarSpecDto gp = data.gatePillars[gi];
+                    float gy = map.SampleElevation(new Vector2(gp.x, gp.y));
+                    float rad = gp.r > 0.1f ? gp.r : 1.15f;
+                    Vector3 basePos = new Vector3(gp.x, gy, gp.y);
+                    propsGeo.Column(basePos, 2.75f, new Vector2(rad, rad), new Vector2(rad * 0.84f, rad * 0.84f), 8, pillarBase);
+                    propsGeo.Column(basePos + new Vector3(0f, 2.75f, 0f), 0.38f, new Vector2(rad * 0.96f, rad * 0.96f), new Vector2(rad * 0.72f, rad * 0.72f), 8, pillarCap);
                 }
             }
 

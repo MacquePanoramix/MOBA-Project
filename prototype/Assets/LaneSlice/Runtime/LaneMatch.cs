@@ -383,6 +383,7 @@ namespace Moba.LaneSlice
         private int winnerTeam = -1;
         private string bannerText = string.Empty;
         private float bannerTimer;
+        public bool auditPassiveMinionMarch;
 
         public LaneTuning Tuning => tuning;
         public LaneMap Map => map;

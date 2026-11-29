@@ -224,6 +224,56 @@ namespace Moba.LaneSlice
             bc /= b0.polygon.Length;
             Assert(match.Map.IsInsideBush(bc, out int bushId) && bushId == b0.id,
                 $"Bush centroid {bc} must register inside bush #{b0.id}");
+
+            CheckTowerAndBarracksLaneAlignment(match.Map.SylvanData);
+        }
+
+        private static void CheckTowerAndBarracksLaneAlignment(SylvanMapData data)
+        {
+            Assert(data.gatePillars != null && data.gatePillars.Length == 12,
+                $"Expected 12 base gate pillars across 6 gates, got {data.gatePillars?.Length ?? 0}");
+
+            var lanePts = new Dictionary<string, Vector2[]>();
+            for (int i = 0; i < data.lanes.Length; i++)
+            {
+                lanePts[data.lanes[i].name] = LaneMapDefinition.ToVectorArray(data.lanes[i].pts);
+            }
+
+            // Every T1/T2/T3 tower (lane != Base) must align cleanly (<= 1.0u) with its lane polyline
+            for (int i = 0; i < data.towers.Length; i++)
+            {
+                TowerSpecDto tw = data.towers[i];
+                if (tw.lane == "Base") continue;
+                Assert(lanePts.TryGetValue(tw.lane, out Vector2[] pts), $"Unknown lane {tw.lane} for tower {tw.id}");
+                float d = MinDistToPolyline(new Vector2(tw.x, tw.y), pts);
+                Assert(d <= 1.0f, $"Tower {tw.id} at ({tw.x},{tw.y}) deviates {d:0.00}u from {tw.lane} centerline (max 1.0u)");
+            }
+
+            // Every Barracks (Top/Mid/Bot order per team) must lie cleanly (<= 1.0u) on its lane road
+            string[] laneNames = { "Top", "Mid", "Bot" };
+            for (int b = 0; b < data.bases.Length; b++)
+            {
+                BaseSpecDto bs = data.bases[b];
+                for (int r = 0; r < bs.barracks.Length && r < laneNames.Length; r++)
+                {
+                    float d = MinDistToPolyline(bs.barracks[r].ToVec2(), lanePts[laneNames[r]]);
+                    Assert(d <= 1.0f, $"{bs.team} {laneNames[r]} Barracks deviates {d:0.00}u from lane centerline (max 1.0u)");
+                }
+            }
+        }
+
+        private static float MinDistToPolyline(Vector2 p, Vector2[] pts)
+        {
+            float bestSq = float.MaxValue;
+            for (int i = 0; i < pts.Length - 1; i++)
+            {
+                Vector2 a = pts[i], b = pts[i + 1], ab = b - a;
+                float l2 = ab.sqrMagnitude;
+                float t = l2 > 1e-6f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / l2) : 0f;
+                float sq = (p - (a + t * ab)).sqrMagnitude;
+                if (sq < bestSq) bestSq = sq;
+            }
+            return Mathf.Sqrt(bestSq);
         }
 
         private static HeroSnap GetHero(LaneSnapshot snap, LaneTeam team)

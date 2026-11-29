@@ -82,6 +82,88 @@ namespace Moba.LaneSlice
             LanePerfBench.RunPreviewPerfBench();
         }
 
+        [Serializable]
+        private sealed class RuntimeRouteDto
+        {
+            public string team;
+            public string lane;
+            public List<Vec2Dto> pts = new List<Vec2Dto>();
+        }
+
+        [Serializable]
+        private sealed class RuntimeRouteFileDto
+        {
+            public List<RuntimeRouteDto> routes = new List<RuntimeRouteDto>();
+        }
+
+        [MenuItem("Moba/Woodland Lane/Export Runtime Minion Routes")]
+        public static void ExportRuntimeMinionRoutes()
+        {
+            var outFile = new RuntimeRouteFileDto();
+            string[] laneOrder = { "Top", "Mid", "Bot" };
+            const float dt = 1f / 30f;
+
+            for (int t = 0; t < 2; t++)
+            {
+                LaneTeam targetTeam = t == 0 ? LaneTeam.Blue : LaneTeam.Red;
+                LaneTuning tuning = LaneRulesetPresets.Create(MatchModeId.SylvanMeridian_6v6, 2.40f);
+                var match = new LaneMatch(LaneHeroId.Ogre, LaneHeroId.Miravel, tuning)
+                {
+                    auditPassiveMinionMarch = true,
+                };
+
+                // Advance across -60s pre-game countdown past 0:00 so Wave 1 spawns at Barracks
+                for (int i = 0; i < 1810; i++) match.Tick(dt);
+
+                var snap0 = match.Snapshot();
+                var trackedIds = new Dictionary<string, int>();
+                var trackedRoutes = new Dictionary<string, RuntimeRouteDto>();
+                for (int l = 0; l < laneOrder.Length; l++)
+                {
+                    string lane = laneOrder[l];
+                    var dto = new RuntimeRouteDto { team = targetTeam.ToString(), lane = lane };
+                    trackedRoutes[lane] = dto;
+                    outFile.routes.Add(dto);
+                    for (int m = 0; m < snap0.minions.Count; m++)
+                    {
+                        var ms = snap0.minions[m];
+                        if (ms.hp > 0f && ms.team == targetTeam && ms.kind == MinionKind.Melee && ms.laneId == lane)
+                        {
+                            trackedIds[lane] = ms.id;
+                            dto.pts.Add(new Vec2Dto { x = ms.x, y = ms.y });
+                            break;
+                        }
+                    }
+                }
+
+                // Sample every 0.5s (15 ticks) across 160s of full march from Barracks to enemy Core
+                for (int step = 0; step < 320; step++)
+                {
+                    for (int sub = 0; sub < 15; sub++) match.Tick(dt);
+                    var s = match.Snapshot();
+                    for (int l = 0; l < laneOrder.Length; l++)
+                    {
+                        string lane = laneOrder[l];
+                        if (!trackedIds.TryGetValue(lane, out int mid)) continue;
+                        for (int m = 0; m < s.minions.Count; m++)
+                        {
+                            if (s.minions[m].id == mid && s.minions[m].hp > 0f)
+                            {
+                                trackedRoutes[lane].pts.Add(new Vec2Dto { x = s.minions[m].x, y = s.minions[m].y });
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            string repoRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
+            string outPath = Path.Combine(repoRoot, "docs", "map_design", "v2", "runtime_minion_routes.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(outPath));
+            File.WriteAllText(outPath, JsonUtility.ToJson(outFile, true));
+            Debug.Log($"[LaneEditor] Exported {outFile.routes.Count} runtime minion routes to {outPath}.");
+        }
+
         [MenuItem("Moba/Woodland Lane/Build Windows Player")]
         public static void BuildWindows()
         {

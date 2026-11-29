@@ -56,7 +56,7 @@ namespace Moba.LaneSlice
                 {
                     Vector2 pushDir = dist > 0.001f ? delta / dist : -DirectionTo(h.motor.Position, ill.motor.Position, h.aimDir);
                     Vector2 desired = ill.motor.Position + pushDir * minDist;
-                    Vector2 safePos = map.NearestWalkable(desired, towers[0].alive, towers[1].alive);
+                    Vector2 safePos = map.NearestWalkable(desired, BlueMainAlive(), RedMainAlive());
                     h.motor.SetPositionPreserveSpeed(safePos);
                 }
             }
@@ -403,7 +403,7 @@ namespace Moba.LaneSlice
         {
             Vector2 dir = DirectionTo(h.motor.Position, cursorPoint, h.aimDir);
             Vector2 startPos = h.motor.Position;
-            Vector2 stepDest = map.PushOut(startPos, -dir * tuning.laserEStepBack, towers[0].alive, towers[1].alive);
+            Vector2 stepDest = map.PushOut(startPos, -dir * tuning.laserEStepBack, BlueMainAlive(), RedMainAlive());
             float stepDuration = tuning.laserEStepDurationFormula.Evaluate(h.rankE, h.agility);
 
             ClearAttackAndRoute(h);
@@ -429,7 +429,7 @@ namespace Moba.LaneSlice
             h.motor = new MovementMotor(h.laserEStepEndPos, AngleDegrees(h.aimDir));
             h.prevMotorPos = h.laserEStepEndPos;
 
-            Vector2 decoyPos = map.NearestWalkable(h.laserEStepStartPos, towers[0].alive, towers[1].alive);
+            Vector2 decoyPos = map.NearestWalkable(h.laserEStepStartPos, BlueMainAlive(), RedMainAlive());
             illusions.Add(new IllusionState
             {
                 id = AllocId(),

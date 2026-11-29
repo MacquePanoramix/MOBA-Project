@@ -35,6 +35,19 @@ namespace Moba.LaneSlice
         BuyItem = 12,
         SellItem = 13,
         BuyItemSmart = 14,
+        DestroyTree = 15,
+        RegrowTrees = 16,
+        SetSpeedPreset = 17,
+    }
+
+    public enum LaneStructureKind : byte
+    {
+        OuterTower = 0,
+        InnerTower = 1,
+        BaseTower = 2,
+        Barracks = 3,
+        CoreTower = 4,
+        Core = 5,
     }
 
     public enum LanePhase : byte
@@ -324,6 +337,26 @@ namespace Moba.LaneSlice
     public sealed class LaneTuning
     {
         public float tickHz = 30f;
+
+        // Match Ruleset & Standard v0.4.0 Dials (defaults preserve accelerated Quick Testing WoodlandLane)
+        public MatchModeId matchMode = MatchModeId.QuickTesting_WoodlandLane;
+        public bool isStandardMode = false;
+        public bool outerTowerEndsMatch = true;
+        public float referenceMoveSpeed = 3.8875f;
+        public int maxBasicRank = 3;
+        public int maxUltRank = 2;
+        public float motorAcceleration = 26f;
+        public float motorDeceleration = 32f;
+        public float elevationVisionBonus = 0.10f;
+        public float treeRegrowthSeconds = 300f;
+        public float fountainHealPctPerSec = 0.10f;
+        public float fountainManaPctPerSec = 0.15f;
+        public float fountainDepartureBonusRatio = 0.35f;
+        public float fountainDepartureDuration = 7.0f;
+        public float fountainDepartureCooldown = 20.0f;
+        public float recallChannelSeconds = 10f;
+        public float openingPrepSeconds = 60f;
+        public float gateOpenSeconds = 30f;
 
         // Lane geometry
         public float laneHalfLength = 24f;
@@ -670,6 +703,7 @@ namespace Moba.LaneSlice
     {
         public int tick;
         public LaneTeam team;
+        public int actorHeroId;
         public LaneOrderKind kind;
         public Vector2 point;
         public int targetId;
@@ -848,6 +882,9 @@ namespace Moba.LaneSlice
         public float costE;
         public float costR;
         public ResourceCostMode costModeR;
+        public float elevation;
+        public float fountainRushTimer;
+        public bool inBush;
     }
 
     [Serializable]
@@ -855,6 +892,11 @@ namespace Moba.LaneSlice
     {
         public int id;
         public LaneTeam team;
+        public LaneStructureKind structureKind;
+        public string laneId;
+        public int tier = 1;
+        public bool invulnerable;
+        public int rampStacks;
         public float x;
         public float y;
         public float hp;
@@ -982,5 +1024,7 @@ namespace Moba.LaneSlice
         public List<ZoneSnap> zones = new List<ZoneSnap>();
         public List<VisualEventSnap> events = new List<VisualEventSnap>();
         public List<LaserBeamSnap> beams = new List<LaserBeamSnap>();
+        public List<int> destroyedTreeIds = new List<int>();
+        public float referenceMoveSpeed = 3.8875f;
     }
 }

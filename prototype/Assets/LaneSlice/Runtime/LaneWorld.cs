@@ -34,6 +34,13 @@ namespace Moba.LaneSlice
         private readonly Dictionary<int, GameObject> projVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, GameObject> orbVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, TowerVisual> towerVisuals = new Dictionary<int, TowerVisual>();
+        private readonly Dictionary<int, TreeVisual> treeVisuals = new Dictionary<int, TreeVisual>();
+        private readonly HashSet<int> lastDestroyedTrees = new HashSet<int>();
+        private readonly HashSet<int> currentDestroyedScratch = new HashSet<int>();
+        private LaneMap activeMap;
+        private GameObject envRootObj;
+        private Mesh sylvanTreeAliveMesh;
+        private Mesh sylvanTreeStumpMesh;
         private readonly List<GameObject> zoneVisuals = new List<GameObject>();
         private readonly List<GameObject> selectionRings = new List<GameObject>();
         private readonly List<TransientBurst> bursts = new List<TransientBurst>();
@@ -115,6 +122,12 @@ namespace Moba.LaneSlice
             public Color normalBeamColor;
         }
 
+        private sealed class TreeVisual
+        {
+            public GameObject aliveObj;
+            public GameObject stumpObj;
+        }
+
         private sealed class TransientBurst
         {
             public GameObject go;
@@ -145,8 +158,14 @@ namespace Moba.LaneSlice
         }
 
         public Vector3 WorldOffset => worldOffset;
+        public float ActiveMapHalfLength => activeMap != null ? activeMap.HalfLength : 24f;
+        public float ActiveMapHalfWidth => activeMap != null ? activeMap.HalfWidth : 9f;
 
-        private Vector3 ToWorld(float x, float z, float y = 0f) => worldOffset + new Vector3(x, y, z);
+        private float ElevationAt(float x, float z) =>
+            (activeMap != null && activeMap.UsesGridNav) ? activeMap.SampleElevation(new Vector2(x, z)) : 0f;
+
+        private Vector3 ToWorld(float x, float z, float y = 0f) =>
+            worldOffset + new Vector3(x, y + ElevationAt(x, z), z);
 
         public LaneWorld(LaneMap map) : this(map, Vector3.zero, buildEnvironment: true, enableAudio: true)
         {
@@ -154,6 +173,7 @@ namespace Moba.LaneSlice
 
         public LaneWorld(LaneMap map, Vector3 worldOffset, bool buildEnvironment = true, bool enableAudio = true)
         {
+            this.activeMap = map;
             this.worldOffset = worldOffset;
             this.enableAudio = enableAudio;
             root = new GameObject(buildEnvironment ? "LaneWorldRoot" : "LanePreviewWorldRoot").transform;
@@ -216,6 +236,31 @@ namespace Moba.LaneSlice
             if (root != null && root.gameObject.activeSelf != active)
             {
                 root.gameObject.SetActive(active);
+            }
+        }
+
+        public void RebuildMap(LaneMap map)
+        {
+            activeMap = map;
+            ResetVisuals();
+            if (envRootObj != null)
+            {
+                Object.Destroy(envRootObj);
+                envRootObj = null;
+            }
+            treeVisuals.Clear();
+            lastDestroyedTrees.Clear();
+            foreach (var kv in towerVisuals)
+            {
+                if (kv.Value.aliveObj) Object.Destroy(kv.Value.aliveObj);
+                if (kv.Value.ruinObj) Object.Destroy(kv.Value.ruinObj);
+            }
+            towerVisuals.Clear();
+
+            if (map != null)
+            {
+                BuildEnvironment(map);
+                BuildTowers(map);
             }
         }
 
@@ -314,6 +359,19 @@ namespace Moba.LaneSlice
             camShakeTimer = 0f;
             if (hoverRing) hoverRing.SetActive(false);
             if (swordMarkRing) swordMarkRing.SetActive(false);
+
+            foreach (var kv in treeVisuals)
+            {
+                if (kv.Value.aliveObj) kv.Value.aliveObj.SetActive(true);
+                if (kv.Value.stumpObj) kv.Value.stumpObj.SetActive(false);
+            }
+            lastDestroyedTrees.Clear();
+            foreach (var kv in towerVisuals)
+            {
+                if (kv.Value.aliveObj) kv.Value.aliveObj.SetActive(true);
+                if (kv.Value.ruinObj) kv.Value.ruinObj.SetActive(false);
+                if (kv.Value.aggroBeam) kv.Value.aggroBeam.enabled = false;
+            }
         }
 
         public void ResetVisuals()
@@ -361,6 +419,19 @@ namespace Moba.LaneSlice
             camShakeTimer = 0f;
             if (hoverRing) hoverRing.SetActive(false);
             if (swordMarkRing) swordMarkRing.SetActive(false);
+
+            foreach (var kv in treeVisuals)
+            {
+                if (kv.Value.aliveObj) kv.Value.aliveObj.SetActive(true);
+                if (kv.Value.stumpObj) kv.Value.stumpObj.SetActive(false);
+            }
+            lastDestroyedTrees.Clear();
+            foreach (var kv in towerVisuals)
+            {
+                if (kv.Value.aliveObj) kv.Value.aliveObj.SetActive(true);
+                if (kv.Value.ruinObj) kv.Value.ruinObj.SetActive(false);
+                if (kv.Value.aggroBeam) kv.Value.aggroBeam.enabled = false;
+            }
         }
 
         public void ApplySnapshot(
@@ -559,11 +630,46 @@ namespace Moba.LaneSlice
                 }
             }
 
-            // Towers + aggro beam
+            // Dynamic trees (only touch GameObjects that flipped alive/stump state)
+            if (treeVisuals.Count > 0)
+            {
+                currentDestroyedScratch.Clear();
+                if (snap.destroyedTreeIds != null)
+                {
+                    for (int i = 0; i < snap.destroyedTreeIds.Count; i++)
+                    {
+                        currentDestroyedScratch.Add(snap.destroyedTreeIds[i]);
+                    }
+                }
+                foreach (int oldId in lastDestroyedTrees)
+                {
+                    if (!currentDestroyedScratch.Contains(oldId) && treeVisuals.TryGetValue(oldId, out TreeVisual tv))
+                    {
+                        if (tv.aliveObj) tv.aliveObj.SetActive(true);
+                        if (tv.stumpObj) tv.stumpObj.SetActive(false);
+                    }
+                }
+                foreach (int newId in currentDestroyedScratch)
+                {
+                    if (!lastDestroyedTrees.Contains(newId) && treeVisuals.TryGetValue(newId, out TreeVisual tv))
+                    {
+                        if (tv.aliveObj) tv.aliveObj.SetActive(false);
+                        if (tv.stumpObj) tv.stumpObj.SetActive(true);
+                    }
+                }
+                lastDestroyedTrees.Clear();
+                foreach (int id in currentDestroyedScratch) lastDestroyedTrees.Add(id);
+            }
+
+            // Towers & base structures + aggro beam
             for (int i = 0; i < snap.towers.Count; i++)
             {
                 TowerSnap t = snap.towers[i];
-                if (!towerVisuals.TryGetValue(t.id, out TowerVisual tv)) continue;
+                if (!towerVisuals.TryGetValue(t.id, out TowerVisual tv))
+                {
+                    BuildSingleStructure(t.id, t.team, t.structureKind, new Vector2(t.x, t.y));
+                    if (!towerVisuals.TryGetValue(t.id, out tv)) continue;
+                }
                 tv.aliveObj.SetActive(t.alive);
                 tv.ruinObj.SetActive(!t.alive);
                 if (tv.crystal) tv.crystal.Rotate(0f, 45f * Time.deltaTime, 0f);
@@ -588,7 +694,7 @@ namespace Moba.LaneSlice
                             tv.aggroBeam.endWidth = 0.04f;
                         }
                     }
-                    tv.aggroBeam.SetPosition(0, ToWorld(t.x, t.y, 3.25f));
+                    tv.aggroBeam.SetPosition(0, ToWorld(t.x, t.y, t.structureKind == LaneStructureKind.Core ? 4.4f : 3.25f));
                     tv.aggroBeam.SetPosition(1, tp + Vector3.up * 0.65f);
                 }
             }
@@ -635,7 +741,7 @@ namespace Moba.LaneSlice
 
             if (cameraLocked && localHero != null)
             {
-                camFocus = Vector3.Lerp(camFocus, new Vector3(localHero.x, 0f, localHero.y), 1f - Mathf.Exp(-10f * Time.deltaTime));
+                camFocus = Vector3.Lerp(camFocus, new Vector3(localHero.x, ElevationAt(localHero.x, localHero.y), localHero.y), 1f - Mathf.Exp(-10f * Time.deltaTime));
             }
         }
 
@@ -728,12 +834,12 @@ namespace Moba.LaneSlice
         public void CenterCameraOnHero(HeroSnap localHero)
         {
             if (localHero == null) return;
-            camFocus = new Vector3(localHero.x, 0f, localHero.y);
+            camFocus = new Vector3(localHero.x, ElevationAt(localHero.x, localHero.y), localHero.y);
         }
 
         public void CenterCameraAt(Vector2 worldPos)
         {
-            camFocus = new Vector3(worldPos.x, 0f, worldPos.y);
+            camFocus = new Vector3(worldPos.x, ElevationAt(worldPos.x, worldPos.y), worldPos.y);
         }
 
         public void UpdateSelectionRings(LaneSnapshot snap, IReadOnlyList<int> selectedUnitIds)
@@ -804,10 +910,14 @@ namespace Moba.LaneSlice
 
                 if (pan.sqrMagnitude > 0f)
                 {
-                    camFocus += pan.normalized * (18f * dt);
+                    float panSpeed = (activeMap != null && activeMap.UsesGridNav) ? 42f : 18f;
+                    camFocus += pan.normalized * (panSpeed * dt);
                 }
-                camFocus.x = Mathf.Clamp(camFocus.x, -26f, 26f);
-                camFocus.z = Mathf.Clamp(camFocus.z, -11f, 11f);
+                float maxX = activeMap != null && activeMap.UsesGridNav ? activeMap.HalfLength + 6f : 26f;
+                float maxZ = activeMap != null && activeMap.UsesGridNav ? activeMap.HalfWidth + 6f : 11f;
+                camFocus.x = Mathf.Clamp(camFocus.x, -maxX, maxX);
+                camFocus.z = Mathf.Clamp(camFocus.z, -maxZ, maxZ);
+                camFocus.y = ElevationAt(camFocus.x, camFocus.z);
             }
             else
             {

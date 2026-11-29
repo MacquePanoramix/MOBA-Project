@@ -25,7 +25,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < tuning.meleeCreepsPerWave; i++)
             {
                 float zOff = (i - 1) * 0.9f;
-                Vector2 p = map.NearestWalkable(basePos + new Vector2(forward * 1.4f, zOff), towers[0].alive, towers[1].alive);
+                Vector2 p = map.NearestWalkable(basePos + new Vector2(forward * 1.4f, zOff), BlueMainAlive(), RedMainAlive());
                 minions.Add(new MinionState
                 {
                     id = AllocId(),
@@ -40,7 +40,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < tuning.rangedCreepsPerWave; i++)
             {
                 float zOff = 0f;
-                Vector2 p = map.NearestWalkable(basePos + new Vector2(forward * 0.3f, zOff), towers[0].alive, towers[1].alive);
+                Vector2 p = map.NearestWalkable(basePos + new Vector2(forward * 0.3f, zOff), BlueMainAlive(), RedMainAlive());
                 minions.Add(new MinionState
                 {
                     id = AllocId(),
@@ -66,7 +66,7 @@ namespace Moba.LaneSlice
             float zOffset = ((orbs.Count + tickCount) % 2 == 0) ? 1.4f : -1.4f;
             Vector2 spawnPos = map.NearestWalkable(
                 new Vector2(Mathf.Clamp(luis.motor.Position.x + towardCenter, -9.5f, 9.5f), zOffset),
-                towers[0].alive, towers[1].alive);
+                BlueMainAlive(), RedMainAlive());
 
             orbs.Add(new OrbState
             {
@@ -394,8 +394,8 @@ namespace Moba.LaneSlice
                 m.windingUp = false;
                 if (!m.motor.IsMoving || Vector2.Distance(m.motor.Destination, tPos) > 1.0f)
                 {
-                    map.TryFindRoute(m.motor.Position, tPos, towers[0].alive, towers[1].alive, scratchRoute);
-                    if (scratchRoute.Count > 0) m.motor.TrySetDestination(ActiveCourse(), scratchRoute[scratchRoute.Count - 1]);
+                    map.TryFindRoute(m.motor.Position, tPos, BlueMainAlive(), RedMainAlive(), scratchRoute);
+                    if (scratchRoute.Count > 0) map.SetMotorDestination(m.motor, scratchRoute[scratchRoute.Count - 1], BlueMainAlive(), RedMainAlive());
                 }
 
                 float speed = tuning.minionSpeed * (1f - Mathf.Clamp(m.slowAmount, 0f, 0.7f));
@@ -522,7 +522,7 @@ namespace Moba.LaneSlice
 
         private void TickTowers(float dt)
         {
-            for (int i = 0; i < towers.Length; i++)
+            for (int i = 0; i < towers.Count; i++)
             {
                 TowerState t = towers[i];
                 if (!t.alive) continue;

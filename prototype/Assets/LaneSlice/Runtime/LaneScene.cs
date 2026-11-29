@@ -29,6 +29,9 @@ namespace Moba.LaneSlice
         }
 
         private SessionMode mode = SessionMode.Lobby;
+        private MatchModeId selectedMatchMode = MatchModeId.QuickTesting_WoodlandLane;
+        private float exploreReferenceSpeed = 2.40f;
+        private LaneTuning activeTuning;
         private LaneHeroId localPick = LaneHeroId.Ogre;
         private LaneHeroId botOrRemotePick = LaneHeroId.Miravel;
         private LaneTeam localTeam = LaneTeam.Blue;
@@ -64,6 +67,11 @@ namespace Moba.LaneSlice
 
         public LaneHeroId LocalPick => localPick;
         public LaneHeroId RemoteOrBotPick => botOrRemotePick;
+        public MatchModeId SelectedMatchMode => selectedMatchMode;
+        public float ExploreReferenceSpeed => exploreReferenceSpeed;
+        public LaneTuning ActiveTuning => activeTuning ?? tuning;
+        public float ActiveMapHalfLength => match != null && match.Map != null ? match.Map.HalfLength : ActiveTuning.laneHalfLength;
+        public float ActiveMapHalfWidth => match != null && match.Map != null ? match.Map.HalfWidth : ActiveTuning.laneHalfWidth;
         public LaneHeroId ActiveHeroId
         {
             get
@@ -175,6 +183,55 @@ namespace Moba.LaneSlice
             botOrRemotePick = hero;
         }
 
+        public void SetMatchMode(MatchModeId modeId)
+        {
+            selectedMatchMode = modeId;
+        }
+
+        public void SetExploreReferenceSpeed(float refSpeed)
+        {
+            exploreReferenceSpeed = Mathf.Clamp(refSpeed, 1.5f, 5.0f);
+            if (activeTuning != null)
+            {
+                LaneRulesetPresets.ApplyReferenceMoveSpeed(activeTuning, exploreReferenceSpeed);
+            }
+            if (mode == SessionMode.Practice || mode == SessionMode.Host || mode == SessionMode.Guest)
+            {
+                IssueLocalOrder(new LaneOrder
+                {
+                    team = localTeam,
+                    kind = LaneOrderKind.SetSpeedPreset,
+                    param = Mathf.RoundToInt(exploreReferenceSpeed * 100f),
+                });
+            }
+        }
+
+        public void OrderCutNearestTree()
+        {
+            if (latestSnap == null) return;
+            HeroSnap self = FindHero(latestSnap, localTeam);
+            if (self == null) return;
+            IssueLocalOrder(new LaneOrder
+            {
+                team = localTeam,
+                kind = LaneOrderKind.DestroyTree,
+                point = new Vector2(self.x, self.y),
+                actorHeroId = self.id,
+            });
+        }
+
+        public void OrderRegrowAllTrees()
+        {
+            IssueLocalOrder(new LaneOrder
+            {
+                team = localTeam,
+                kind = LaneOrderKind.RegrowTrees,
+            });
+        }
+
+        public float SampleMapElevation(float x, float z) =>
+            match != null && match.Map != null ? match.Map.SampleElevation(new Vector2(x, z)) : 0f;
+
         public void StartPractice()
         {
             CleanupLink();
@@ -183,13 +240,22 @@ namespace Moba.LaneSlice
             latestSnap = null;
             simAccum = 0f;
 
-            match = new LaneMatch(localPick, botOrRemotePick, tuning);
+            activeTuning = selectedMatchMode == MatchModeId.QuickTesting_WoodlandLane
+                ? tuning
+                : LaneRulesetPresets.Create(selectedMatchMode, exploreReferenceSpeed);
+            if (selectedMatchMode == MatchModeId.QuickTesting_WoodlandLane)
+            {
+                activeTuning.matchMode = MatchModeId.QuickTesting_WoodlandLane;
+            }
+
+            match = new LaneMatch(localPick, botOrRemotePick, activeTuning);
             bot = new LaneBot(LaneTeam.Red);
             rtsSelection.Reset();
             draggingSelectionBox = false;
             hud.SettingsOpen = false;
             hud.ItemCompendiumOpen = false;
-            world.ResetVisuals();
+            hud.DebugBarOpen = selectedMatchMode == MatchModeId.SylvanMeridian_6v6;
+            world.RebuildMap(match.Map);
 
             LaneSnapshot snap = match.Snapshot();
             ApplyLocalSnapshot(snap);
@@ -513,6 +579,7 @@ namespace Moba.LaneSlice
                 return;
             }
 
+            if (Input.GetKeyDown(KeyCode.F9)) hud.DebugBarOpen = !hud.DebugBarOpen;
             if (WasCommandPressed(ControlCommand.ToggleHelp, checkAvailable: false)) hud.ShowHelp = !hud.ShowHelp;
             if (WasCommandPressed(ControlCommand.ToggleShop, checkAvailable: false))
             {
@@ -812,7 +879,7 @@ namespace Moba.LaneSlice
             bool rtsActive = IsRtsActiveForCurrentHero;
             bool autoSelect = settingsStore != null && settingsStore.Data.rtsAutoSelectSummons;
             rtsSelection.SyncWithSnapshot(snap, localTeam, rtsActive, autoSelect);
-            world.ApplySnapshot(snap, localTeam, tuning, hoveredEntityId, rtsActive ? rtsSelection.SelectedUnitIds : null);
+            world.ApplySnapshot(snap, localTeam, ActiveTuning, hoveredEntityId, rtsActive ? rtsSelection.SelectedUnitIds : null);
             hud.PushSnapshot(snap, localTeam, hoveredEntityId);
         }
 
@@ -824,6 +891,18 @@ namespace Moba.LaneSlice
             var plane = new Plane(Vector3.up, Vector3.zero);
             if (!plane.Raycast(ray, out float enter)) return false;
             Vector3 hit = ray.GetPoint(enter);
+            if (match != null && match.Map != null && match.Map.UsesGridNav)
+            {
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    float elev = match.Map.SampleElevation(new Vector2(hit.x, hit.z));
+                    var elevPlane = new Plane(Vector3.up, new Vector3(0f, elev, 0f));
+                    if (elevPlane.Raycast(ray, out float e2))
+                    {
+                        hit = ray.GetPoint(e2);
+                    }
+                }
+            }
             groundPos = new Vector2(hit.x, hit.z);
             return true;
         }

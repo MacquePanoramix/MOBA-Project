@@ -231,7 +231,7 @@ namespace Moba.LaneSlice
 
         private void TickHeroes(float dt)
         {
-            for (int i = 0; i < heroes.Length; i++)
+            for (int i = 0; i < heroes.Count; i++)
             {
                 HeroState h = heroes[i];
                 TickSingleHero(h, dt);
@@ -292,6 +292,35 @@ namespace Moba.LaneSlice
 
             // Timers: damage age, Momentum Greaves, Shield, Grievous, Slippery Trickster, First Strike
             h.lastHeroDamageAge += dt;
+            if (h.fountainRushCd > 0f) h.fountainRushCd = Mathf.Max(0f, h.fountainRushCd - dt);
+            bool inFountainNow = map.IsInFountain(h.team, h.motor.Position);
+            if (tuning.isStandardMode)
+            {
+                if (inFountainNow)
+                {
+                    h.wasInFountain = true;
+                }
+                else if (h.wasInFountain)
+                {
+                    h.wasInFountain = false;
+                    if (h.fountainRushCd <= 0f)
+                    {
+                        h.fountainRushTimer = tuning.fountainDepartureDuration;
+                        h.fountainRushCd = tuning.fountainDepartureCooldown;
+                    }
+                }
+                if (h.fountainRushTimer > 0f)
+                {
+                    if (h.phase != LanePhase.Idle || h.lastHeroDamageAge < 0.1f)
+                    {
+                        h.fountainRushTimer = 0f;
+                    }
+                    else
+                    {
+                        h.fountainRushTimer = Mathf.Max(0f, h.fountainRushTimer - dt);
+                    }
+                }
+            }
             if (h.colossusCd > 0f) h.colossusCd = Mathf.Max(0f, h.colossusCd - dt);
             if (h.shieldTimer > 0f)
             {
@@ -493,7 +522,7 @@ namespace Moba.LaneSlice
                 if (h.curseTickAccum >= 0.5f)
                 {
                     h.curseTickAccum -= 0.5f;
-                    HeroState source = h.curseSourceHeroId == heroes[0].id ? heroes[0] : heroes[1];
+                    HeroState source = FindHeroById(h.curseSourceHeroId) ?? GetEnemyHero(h.team);
                     int rankE = Mathf.Max(1, source.rankE);
                     float baseDps = tuning.luisCurseDpsFormula.Evaluate(rankE, source.intelligence);
                     float stackMult = 1f + 0.35f * Mathf.Max(0, h.curseStacks - 1);
@@ -509,7 +538,7 @@ namespace Moba.LaneSlice
             float allyAura = 0f;
             float enemyPenalty = 0f;
             HeroState drainSource = null;
-            for (int j = 0; j < heroes.Length; j++)
+            for (int j = 0; j < heroes.Count; j++)
             {
                 HeroState other = heroes[j];
                 if (other.phase == LanePhase.Dead) continue;
@@ -695,8 +724,8 @@ namespace Moba.LaneSlice
             Vector2 awayFromAttacker = Vector2.zero;
             if (h.lastHeroDamageAge <= tuning.cowardShieldMemorySeconds && h.lastHeroAttackerId > 0)
             {
-                HeroState attacker = h.lastHeroAttackerId == heroes[0].id ? heroes[0] : heroes[1];
-                if (attacker.id == h.lastHeroAttackerId && attacker.phase != LanePhase.Dead)
+                HeroState attacker = FindHeroById(h.lastHeroAttackerId);
+                if (attacker != null && attacker.phase != LanePhase.Dead)
                 {
                     Vector2 delta = h.motor.Position - attacker.motor.Position;
                     if (delta.sqrMagnitude > 0.0025f)
@@ -832,13 +861,15 @@ namespace Moba.LaneSlice
 
         private void AdvanceMotor(HeroState h, float dt, float speedScale = 1f)
         {
-            float effSpeed = h.moveSpeed * speedScale * (1f - Mathf.Clamp(h.slowAmount, 0f, 0.75f));
+            float rushMult = (h.fountainRushTimer > 0f && tuning.fountainDepartureDuration > 0.01f)
+                ? (1f + tuning.fountainDepartureBonusRatio * (h.fountainRushTimer / tuning.fountainDepartureDuration))
+                : 1f;
+            float effSpeed = h.moveSpeed * rushMult * speedScale * (1f - Mathf.Clamp(h.slowAmount, 0f, 0.75f));
             var mt = new MovementTuning
             {
                 MaxSpeed = Mathf.Max(0.8f, effSpeed),
-                // v0.2.1 baseline: Acceleration = 14f, Deceleration = 18f, TurnSlowdownAngle = 80f
-                Acceleration = 26f,
-                Deceleration = 32f,
+                Acceleration = tuning.motorAcceleration,
+                Deceleration = tuning.motorDeceleration,
                 TurnRate = h.turnRate,
                 TurnSlowdownAngle = 90f,
             };
@@ -1041,7 +1072,7 @@ namespace Moba.LaneSlice
         {
             if (kind == LaneTargetKind.Hero)
             {
-                for (int i = 0; i < heroes.Length; i++)
+                for (int i = 0; i < heroes.Count; i++)
                 {
                     if (heroes[i].id == targetId) return heroes[i].maxHp;
                 }
@@ -1269,12 +1300,12 @@ namespace Moba.LaneSlice
             h.cdW = ApplyCdr(h, tuning.luisWCooldown - 1.1f * (h.rankW - 1));
             h.maxCdW = h.cdW;
 
-            Vector2 spawnPos = map.NearestWalkable(h.motor.Position, towers[0].alive, towers[1].alive);
-            Vector2 dest = map.NearestWalkable(map.ClampInsideLane(cursorPoint), towers[0].alive, towers[1].alive);
+            Vector2 spawnPos = map.NearestWalkable(h.motor.Position, BlueMainAlive(), RedMainAlive());
+            Vector2 dest = map.NearestWalkable(map.ClampInsideLane(cursorPoint), BlueMainAlive(), RedMainAlive());
             var illMotor = new MovementMotor(spawnPos, AngleDegrees(DirectionTo(spawnPos, dest, h.aimDir)));
             if (Vector2.Distance(spawnPos, dest) > 0.15f)
             {
-                illMotor.TrySetDestination(ActiveCourse(), dest);
+                map.SetMotorDestination(illMotor, dest, BlueMainAlive(), RedMainAlive());
             }
 
             illusions.Add(new IllusionState
@@ -1443,7 +1474,7 @@ namespace Moba.LaneSlice
             h.aimDir = dir;
             h.activeSlot = slot;
             h.phase = LanePhase.ComboSeq;
-            Vector2 moved = map.PushOut(h.motor.Position, dir * tuning.ogreRLungeDistance, towers[0].alive, towers[1].alive);
+            Vector2 moved = map.PushOut(h.motor.Position, dir * tuning.ogreRLungeDistance, BlueMainAlive(), RedMainAlive());
             h.motor = new MovementMotor(moved, AngleDegrees(dir));
 
             bool isFinal = h.rStrikeIndex == h.rQueue.Count - 1;
@@ -1669,7 +1700,7 @@ namespace Moba.LaneSlice
                 {
                     DealDamageToMinion(minions[i], dmg, false, h.id, h.team);
                     Vector2 pushDir = DirectionTo(origin, minions[i].motor.Position, fwd);
-                    Vector2 moved = map.PushOut(minions[i].motor.Position, pushDir * (knockback * 0.8f), towers[0].alive, towers[1].alive);
+                    Vector2 moved = map.PushOut(minions[i].motor.Position, pushDir * (knockback * 0.8f), BlueMainAlive(), RedMainAlive());
                     minions[i].motor = new MovementMotor(moved, minions[i].motor.HeadingDegrees);
                 }
             }
@@ -1792,7 +1823,7 @@ namespace Moba.LaneSlice
             h.motor.Stop();
             Vector2 dir = DirectionTo(h.motor.Position, tPos, h.aimDir);
             h.aimDir = dir;
-            Vector2 pastTarget = map.NearestWalkable(tPos + dir * 1.15f, towers[0].alive, towers[1].alive);
+            Vector2 pastTarget = map.NearestWalkable(tPos + dir * 1.15f, BlueMainAlive(), RedMainAlive());
 
             h.phase = LanePhase.ExecuteDash;
             h.activeSlot = LaneAbilitySlot.R;

@@ -52,6 +52,24 @@ namespace Moba.MovementLab
             return true;
         }
 
+        public bool TrySetRoute(IReadOnlyList<Vector2> waypoints, Vector2 target)
+        {
+            if (waypoints == null || waypoints.Count == 0)
+                return false;
+
+            route.Clear();
+            for (int i = 0; i < waypoints.Count; i++)
+                route.Add(waypoints[i]);
+
+            NextWaypointIndex = 0;
+            Destination = target;
+            remainingRouteDistance = 0f;
+            for (int index = 1; index < route.Count; index++)
+                remainingRouteDistance += Vector2.Distance(route[index - 1], route[index]);
+
+            return true;
+        }
+
         internal void Stop()
         {
             route.Clear();

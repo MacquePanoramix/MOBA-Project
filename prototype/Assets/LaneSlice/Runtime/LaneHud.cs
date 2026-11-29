@@ -56,6 +56,7 @@ namespace Moba.LaneSlice
         public bool ItemCompendiumOpen { get; set; }
         public bool SettingsOpen { get; set; }
         public bool ShowHelp { get; set; }
+        public bool DebugBarOpen { get; set; }
         public bool PointerOverUi { get; private set; }
         public bool IsCapturingKeybind => capturingCommand.HasValue;
         public bool IsTextInputFocused { get; private set; }
@@ -231,6 +232,7 @@ namespace Moba.LaneSlice
             if (SettingsOpen) GUI.enabled = false;
             DrawTopBar(self, enemy, camLocked);
             DrawStatusBar(self, enemy);
+            if (DebugBarOpen && !SettingsOpen) DrawDebugBar(self);
             DrawCenterBanners(self);
             DrawRtsSelectionBar();
             if (self != null) DrawBottomDock(self);
@@ -291,7 +293,7 @@ namespace Moba.LaneSlice
             }
 
             float w = Mathf.Min(1080f, Screen.width - 32f);
-            float h = Mathf.Min(650f, Screen.height - 36f);
+            float h = Mathf.Min(700f, Screen.height - 32f);
             float cardW = (w - 64f) * 0.25f;
             var panel = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
             DrawBox(new Rect(0, 0, Screen.width, Screen.height), new Color(0.08f, 0.10f, 0.11f, 0.94f));
@@ -331,6 +333,38 @@ namespace Moba.LaneSlice
             DrawHeroPickCard(LaneHeroId.Miravel, cardW);
             DrawHeroPickCard(LaneHeroId.Swordsman, cardW);
             DrawHeroPickCard(LaneHeroId.LaserShooter, cardW);
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(8);
+            GUILayout.BeginHorizontal("box");
+            GUILayout.Label("<b>2. Battlefield / Mode:</b>", GUILayout.Width(148f));
+            bool isQuick = scene.SelectedMatchMode == MatchModeId.QuickTesting_WoodlandLane;
+            GUI.backgroundColor = isQuick ? new Color(0.35f, 0.78f, 0.52f) : Color.white;
+            if (GUILayout.Button("Quick Testing: Woodland Lane", GUILayout.Width(215f), GUILayout.Height(24f)))
+            {
+                scene.SetMatchMode(MatchModeId.QuickTesting_WoodlandLane);
+            }
+            bool isSylvan = scene.SelectedMatchMode == MatchModeId.SylvanMeridian_6v6;
+            GUI.backgroundColor = isSylvan ? new Color(0.35f, 0.78f, 0.52f) : Color.white;
+            if (GUILayout.Button("Explore: Sylvan Meridian V2 (250x140)", GUILayout.Width(245f), GUILayout.Height(24f)))
+            {
+                scene.SetMatchMode(MatchModeId.SylvanMeridian_6v6);
+            }
+            GUI.backgroundColor = Color.white;
+            if (isSylvan)
+            {
+                GUILayout.Space(8);
+                GUILayout.Label("Speed:", GUILayout.Width(44f));
+                foreach (float sp in new[] { 2.20f, 2.40f, 2.67f, 2.90f, 3.75f })
+                {
+                    GUI.backgroundColor = Mathf.Abs(scene.ExploreReferenceSpeed - sp) < 0.02f ? new Color(0.95f, 0.80f, 0.40f) : Color.white;
+                    if (GUILayout.Button($"{sp:0.00}", GUILayout.Width(44f), GUILayout.Height(24f)))
+                    {
+                        scene.SetExploreReferenceSpeed(sp);
+                    }
+                }
+                GUI.backgroundColor = Color.white;
+            }
             GUILayout.EndHorizontal();
 
             GUILayout.Space(12);
@@ -481,7 +515,7 @@ namespace Moba.LaneSlice
                 if (h.phase == LanePhase.Dead) continue;
                 if (h.invisible && h.team != localTeam) continue;
 
-                Vector3 scr = cam.WorldToScreenPoint(new Vector3(h.x, 2.25f, h.y));
+                Vector3 scr = cam.WorldToScreenPoint(new Vector3(h.x, h.elevation + 2.25f, h.y));
                 if (scr.z <= 0f) continue;
                 float x = scr.x - 42f;
                 float y = Screen.height - scr.y;
@@ -537,7 +571,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < snap.illusions.Count; i++)
             {
                 IllusionSnap ill = snap.illusions[i];
-                Vector3 scr = cam.WorldToScreenPoint(new Vector3(ill.x, 2.15f, ill.y));
+                Vector3 scr = cam.WorldToScreenPoint(new Vector3(ill.x, scene.SampleMapElevation(ill.x, ill.y) + 2.15f, ill.y));
                 if (scr.z <= 0f) continue;
                 float sy = Screen.height - scr.y;
                 DrawBar(new Rect(scr.x - 35f, sy, 70f, 7f), ill.hp / Mathf.Max(1f, ill.maxHp),
@@ -552,7 +586,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < snap.minions.Count; i++)
             {
                 MinionSnap m = snap.minions[i];
-                Vector3 scr = cam.WorldToScreenPoint(new Vector3(m.x, 1.35f, m.y));
+                Vector3 scr = cam.WorldToScreenPoint(new Vector3(m.x, scene.SampleMapElevation(m.x, m.y) + 1.35f, m.y));
                 if (scr.z <= 0f) continue;
                 bool hovered = m.id == hoveredId;
                 Color col = m.team == LaneTeam.Blue ? new Color(0.32f, 0.70f, 0.95f) : new Color(0.92f, 0.36f, 0.32f);
@@ -569,7 +603,7 @@ namespace Moba.LaneSlice
             {
                 TowerSnap t = snap.towers[i];
                 if (!t.alive) continue;
-                Vector3 scr = cam.WorldToScreenPoint(new Vector3(t.x, 4.1f, t.y));
+                Vector3 scr = cam.WorldToScreenPoint(new Vector3(t.x, scene.SampleMapElevation(t.x, t.y) + (t.structureKind == LaneStructureKind.Core ? 5.1f : 4.1f), t.y));
                 if (scr.z <= 0f) continue;
                 Color col = t.team == LaneTeam.Blue ? new Color(0.28f, 0.72f, 1f) : new Color(0.96f, 0.34f, 0.28f);
                 DrawBar(new Rect(scr.x - 48f, Screen.height - scr.y, 96f, 10f), t.hp / Mathf.Max(1f, t.maxHp), col);
@@ -612,13 +646,28 @@ namespace Moba.LaneSlice
             int secs = Mathf.FloorToInt(snap.matchTime % 60f);
 
             string kda = self != null ? $"{self.kills}/{self.deaths} CS:{self.creepScore}" : "";
-            TowerSnap blueT = snap.towers.Count > 0 ? snap.towers[0] : null;
-            TowerSnap redT = snap.towers.Count > 1 ? snap.towers[1] : null;
-            string twInfo = $"Towers B:{(blueT != null && blueT.alive ? Mathf.CeilToInt(blueT.hp).ToString() : "DOWN")} | R:{(redT != null && redT.alive ? Mathf.CeilToInt(redT.hp).ToString() : "DOWN")}";
+            string twInfo;
+            if (snap.towers.Count <= 2)
+            {
+                TowerSnap blueT = snap.towers.Count > 0 ? snap.towers[0] : null;
+                TowerSnap redT = snap.towers.Count > 1 ? snap.towers[1] : null;
+                twInfo = $"Towers B:{(blueT != null && blueT.alive ? Mathf.CeilToInt(blueT.hp).ToString() : "DOWN")} | R:{(redT != null && redT.alive ? Mathf.CeilToInt(redT.hp).ToString() : "DOWN")}";
+            }
+            else
+            {
+                int bAlive = 0, bTotal = 0, rAlive = 0, rTotal = 0;
+                for (int i = 0; i < snap.towers.Count; i++)
+                {
+                    if (snap.towers[i].team == LaneTeam.Blue) { bTotal++; if (snap.towers[i].alive) bAlive++; }
+                    else { rTotal++; if (snap.towers[i].alive) rAlive++; }
+                }
+                twInfo = $"Structures B:{bAlive}/{bTotal} | R:{rAlive}/{rTotal}";
+            }
             string pingInfo = scene.ActiveLink != null ? $"Ping:{scene.ActiveLink.PingMs}ms" : "Bot";
 
             GUILayout.Label($"<b>{mins:00}:{secs:00}</b>  Wave {snap.waveNumber} (next {snap.nextWaveIn:0.0}s)  •  {kda}  •  {twInfo}  •  {pingInfo}");
             GUILayout.FlexibleSpace();
+            if (GUILayout.Button("[F9] Debug", GUILayout.Width(84))) DebugBarOpen = !DebugBarOpen;
             if (GUILayout.Button($"[{KeyLabel(ControlCommand.ToggleCameraLock)}] {(camLocked ? "Cam:Locked" : "Cam:Free")}", GUILayout.Width(116))) scene.ToggleCameraLock();
             if (GUILayout.Button($"[{KeyLabel(ControlCommand.ToggleHeroSheet)}] Scaling", GUILayout.Width(90)))
             {
@@ -909,18 +958,50 @@ namespace Moba.LaneSlice
             return string.Join(" • ", parts);
         }
 
+        private void DrawDebugBar(HeroSnap self)
+        {
+            var r = new Rect(10f, 76f, Mathf.Min(780f, Screen.width - 20f), 32f);
+            TrackPointer(r);
+            DrawBox(r, new Color(0.11f, 0.14f, 0.16f, 0.92f));
+            GUILayout.BeginArea(new Rect(r.x + 8f, r.y + 4f, r.width - 16f, r.height - 8f));
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("<b>[F9] Nav/Speed:</b>", GUILayout.Width(104f));
+            float activeRef = snap != null && snap.referenceMoveSpeed > 0.1f ? snap.referenceMoveSpeed : scene.ExploreReferenceSpeed;
+            foreach (float sp in new[] { 2.20f, 2.40f, 2.67f, 2.90f, 3.75f })
+            {
+                GUI.backgroundColor = Mathf.Abs(activeRef - sp) < 0.02f ? new Color(0.95f, 0.80f, 0.40f) : Color.white;
+                if (GUILayout.Button($"{sp:0.00}", GUILayout.Width(44f), GUILayout.Height(22f)))
+                {
+                    scene.SetExploreReferenceSpeed(sp);
+                }
+            }
+            GUI.backgroundColor = Color.white;
+            if (GUILayout.Button("Cut Tree", GUILayout.Width(72f), GUILayout.Height(22f))) scene.OrderCutNearestTree();
+            if (GUILayout.Button("Regrow Trees", GUILayout.Width(94f), GUILayout.Height(22f))) scene.OrderRegrowAllTrees();
+            if (self != null)
+            {
+                string bushTag = self.inBush ? " • <color=#8dff9e>BUSH</color>" : "";
+                string rushTag = self.fountainRushTimer > 0.05f ? $" • <color=#7de0ff>RUSH {self.fountainRushTimer:0.0}s</color>" : "";
+                GUILayout.Label($"MS:{self.moveSpeed:0.00} • Elev:{self.elevation:+0.00;-0.00;0.00}u{bushTag}{rushTag}");
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
+        }
+
         private void DrawMinimap(HeroSnap self, HeroSnap enemy)
         {
-            float mw = 192f;
-            float mh = 76f;
+            float halfL = Mathf.Max(1f, scene.ActiveMapHalfLength);
+            float halfW = Mathf.Max(1f, scene.ActiveMapHalfWidth);
+            float mw = halfL > 60f ? 210f : 192f;
+            float mh = halfL > 60f ? Mathf.Clamp(mw * (halfW / halfL), 90f, 128f) : 76f;
             var r = new Rect(Screen.width - mw - 10f, Screen.height - mh - 10f, mw, mh);
             TrackPointer(r);
             DrawBox(r, new Color(0.08f, 0.10f, 0.11f, 0.92f));
 
             void Dot(float wx, float wy, float sz, Color c)
             {
-                float u = Mathf.InverseLerp(-tuning.laneHalfLength, tuning.laneHalfLength, wx);
-                float v = 1f - Mathf.InverseLerp(-tuning.laneHalfWidth, tuning.laneHalfWidth, wy);
+                float u = Mathf.InverseLerp(-halfL, halfL, wx);
+                float v = 1f - Mathf.InverseLerp(-halfW, halfW, wy);
                 DrawBox(new Rect(r.x + u * (r.width - sz), r.y + v * (r.height - sz), sz, sz), c);
             }
 

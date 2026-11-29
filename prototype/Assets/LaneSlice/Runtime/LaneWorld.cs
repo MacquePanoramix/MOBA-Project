@@ -33,7 +33,6 @@ namespace Moba.LaneSlice
         private readonly Dictionary<int, EntityVisual> illusionVisuals = new Dictionary<int, EntityVisual>();
         private readonly Dictionary<int, GameObject> projVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, GameObject> orbVisuals = new Dictionary<int, GameObject>();
-        private readonly Dictionary<int, GameObject> monsterVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, GameObject> wardVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, GameObject> shrineVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<string, (GameObject outer, GameObject inner, Material outerMat, Material innerMat)> majorObjVisuals =
@@ -62,10 +61,13 @@ namespace Moba.LaneSlice
         private readonly AudioClip sfxOgreCentral;
         private readonly AudioClip sfxOgreShockwave;
 
-        private bool cameraLocked = true;
+        private bool cameraLocked = false;
         private Vector3 camFocus = Vector3.zero;
+        private Vector3 camPanVel = Vector3.zero;
         private Vector3 lastMouseDragPos;
         private bool middleDragging;
+        public bool SuppressEdgeScroll { get; set; }
+        public Vector3 CamFocus => camFocus;
         private float camShakeAmp;
         private float camShakeTimer;
         private readonly Vector3 camOffset = new Vector3(0f, 17.5f, -13.2f);
@@ -252,6 +254,7 @@ namespace Moba.LaneSlice
         public void RebuildMap(LaneMap map)
         {
             activeMap = map;
+            camPanVel = Vector3.zero;
             ResetVisuals();
             if (envRootObj != null)
             {
@@ -274,30 +277,38 @@ namespace Moba.LaneSlice
             }
         }
 
+        private static void SafeDestroy(Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) Object.Destroy(obj);
+            else Object.DestroyImmediate(obj);
+        }
+
         public void Dispose()
         {
             ResetVisuals();
             while (burstPool.Count > 0)
             {
                 TransientBurst b = burstPool.Pop();
-                if (b.go) Object.Destroy(b.go);
-                if (b.mat) Object.Destroy(b.mat);
+                SafeDestroy(b.go);
+                SafeDestroy(b.mat);
             }
             while (beamPool.Count > 0)
             {
                 TransientBeam tb = beamPool.Pop();
-                if (tb.go) Object.Destroy(tb.go);
-                if (tb.mat) Object.Destroy(tb.mat);
+                SafeDestroy(tb.go);
+                SafeDestroy(tb.mat);
             }
-            if (root != null) Object.Destroy(root.gameObject);
-            for (int i = 0; i < ownedMeshes.Count; i++) if (ownedMeshes[i]) Object.Destroy(ownedMeshes[i]);
-            for (int i = 0; i < ownedMaterials.Count; i++) if (ownedMaterials[i]) Object.Destroy(ownedMaterials[i]);
-            for (int i = 0; i < ownedClips.Count; i++) if (ownedClips[i]) Object.Destroy(ownedClips[i]);
+            if (root != null) SafeDestroy(root.gameObject);
+            for (int i = 0; i < ownedMeshes.Count; i++) SafeDestroy(ownedMeshes[i]);
+            for (int i = 0; i < ownedMaterials.Count; i++) SafeDestroy(ownedMaterials[i]);
+            for (int i = 0; i < ownedClips.Count; i++) SafeDestroy(ownedClips[i]);
             ownedMeshes.Clear();
             ownedMaterials.Clear();
             ownedClips.Clear();
             heroRigMeshCache.Clear();
             minionRigMeshCache.Clear();
+            monsterRigMeshCache.Clear();
         }
 
         private static AudioClip BuildToneClip(string name, float freqStart, float freqEnd, float seconds, bool isImpactNoise)
@@ -354,7 +365,7 @@ namespace Moba.LaneSlice
             foreach (var kv in illusionVisuals) if (kv.Value.go) Object.Destroy(kv.Value.go);
             foreach (var kv in projVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in orbVisuals) if (kv.Value) Object.Destroy(kv.Value);
-            foreach (var kv in monsterVisuals) if (kv.Value) Object.Destroy(kv.Value);
+            ClearAllMonsterVisuals();
             foreach (var kv in wardVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in shrineVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in majorObjVisuals)
@@ -423,7 +434,7 @@ namespace Moba.LaneSlice
             foreach (var kv in illusionVisuals) if (kv.Value.go) Object.Destroy(kv.Value.go);
             foreach (var kv in projVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in orbVisuals) if (kv.Value) Object.Destroy(kv.Value);
-            foreach (var kv in monsterVisuals) if (kv.Value) Object.Destroy(kv.Value);
+            ClearAllMonsterVisuals();
             foreach (var kv in wardVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in shrineVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in majorObjVisuals)
@@ -442,7 +453,6 @@ namespace Moba.LaneSlice
             illusionVisuals.Clear();
             projVisuals.Clear();
             orbVisuals.Clear();
-            monsterVisuals.Clear();
             wardVisuals.Clear();
             shrineVisuals.Clear();
             majorObjVisuals.Clear();
@@ -475,7 +485,8 @@ namespace Moba.LaneSlice
             LaneTuning tuning,
             int hoveredEntityId,
             IReadOnlyList<int> selectedUnitIds = null,
-            bool revealAll = false)
+            bool revealAll = false,
+            int localActorHeroId = 0)
         {
             if (snap == null) return;
 
@@ -486,7 +497,8 @@ namespace Moba.LaneSlice
             for (int i = 0; i < snap.heroes.Count; i++)
             {
                 HeroSnap h = snap.heroes[i];
-                if (h.team == localTeam) localHero = h;
+                if (localActorHeroId > 0 && h.id == localActorHeroId) localHero = h;
+                else if (localHero == null && localActorHeroId <= 0 && h.team == localTeam) localHero = h;
                 if (h.heroId == LaneHeroId.Swordsman && h.team == localTeam && h.swordMarkedTargetId > 0)
                 {
                     markSource = h;
@@ -638,39 +650,8 @@ namespace Moba.LaneSlice
             }
             CleanupStaleVisuals(minionVisuals, activeMinions);
 
-            // Jungle Monsters & River Wanderers
-            var activeMonsters = new HashSet<int>();
-            if (snap.monsters != null)
-            {
-                for (int i = 0; i < snap.monsters.Count; i++)
-                {
-                    MonsterSnap mon = snap.monsters[i];
-                    if (mon.hp <= 0f) continue;
-                    activeMonsters.Add(mon.id);
-                    if (!monsterVisuals.TryGetValue(mon.id, out GameObject mGo))
-                    {
-                        Color mc = mon.archetype == MonsterArchetype.MajorSiege
-                            ? new Color(0.95f, 0.34f, 0.16f, 1f)
-                            : (mon.archetype == MonsterArchetype.MajorProsperity
-                                ? new Color(0.24f, 0.92f, 0.58f, 1f)
-                                : (mon.isRiverWanderer
-                                    ? new Color(0.28f, 0.88f, 0.96f, 1f)
-                                    : (mon.isBuff ? new Color(0.95f, 0.62f, 0.22f, 1f) : new Color(0.55f, 0.72f, 0.42f, 1f))));
-                        float ms = mon.archetype == MonsterArchetype.MajorSiege ? 2.35f
-                            : (mon.archetype == MonsterArchetype.MajorProsperity ? 2.15f
-                            : (mon.isBuff || mon.archetype == MonsterArchetype.HeavySolo ? 1.55f
-                            : (mon.isRiverWanderer ? 1.15f : 0.92f)));
-                        mGo = CreateUnlitMesh($"Monster_{mon.id}", orbMesh, mc);
-                        mGo.transform.localScale = new Vector3(ms, ms * 1.1f, ms);
-                        monsterVisuals[mon.id] = mGo;
-                    }
-                    bool monVis = revealAll || !snap.isStandardMode || (localTeam == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed);
-                    mGo.SetActive(monVis);
-                    mGo.transform.position = Vector3.Lerp(mGo.transform.position, ToWorld(mon.x, mon.y, 0.45f), 0.45f);
-                    mGo.transform.rotation = Quaternion.Euler(0f, mon.headingDeg, 0f);
-                }
-            }
-            CleanupStaleGameObjects(monsterVisuals, activeMonsters);
+            // Jungle Monsters, River Wanderers & Major Bosses
+            SyncMonsterVisuals(snap, localTeam, revealAll);
 
             // Observer & Sentry Wards
             var activeWards = new HashSet<int>();
@@ -774,11 +755,14 @@ namespace Moba.LaneSlice
                         ? new Color(1f, 0.72f, 0.25f, 1f)
                         : (p.kind == LaneProjKind.CatapultBoulder
                             ? new Color(0.85f, 0.74f, 0.48f, 1f)
-                            : (p.team == LaneTeam.Blue ? new Color(0.45f, 0.92f, 1f, 1f) : new Color(1f, 0.52f, 0.42f, 1f)));
+                            : (p.kind == LaneProjKind.MonsterBolt
+                                ? new Color(0.62f, 0.98f, 0.34f, 1f)
+                                : (p.team == LaneTeam.Blue ? new Color(0.45f, 0.92f, 1f, 1f) : new Color(1f, 0.52f, 0.42f, 1f))));
                     go = CreateUnlitMesh($"Proj_{p.id}", projectileMesh, c);
                     float s = p.kind == LaneProjKind.TowerShell ? 1.55f
                         : (p.kind == LaneProjKind.CatapultBoulder ? 1.38f
-                        : (p.kind == LaneProjKind.LuisBolt ? 1.05f : 0.72f));
+                        : (p.kind == LaneProjKind.MonsterBolt ? 1.02f
+                        : (p.kind == LaneProjKind.LuisBolt ? 1.05f : 0.72f)));
                     go.transform.localScale = Vector3.one * s;
                     projVisuals[p.id] = go;
                 }
@@ -979,6 +963,7 @@ namespace Moba.LaneSlice
             foreach (var kv in heroVisuals) AnimateHeroRig(kv.Value, dt);
             foreach (var kv in illusionVisuals) AnimateHeroRig(kv.Value, dt);
             foreach (var kv in minionVisuals) AnimateMinionRig(kv.Value, dt);
+            foreach (var kv in monsterVisuals) AnimateMonsterRig(kv.Value, dt);
 
             for (int i = bursts.Count - 1; i >= 0; i--)
             {
@@ -1027,15 +1012,58 @@ namespace Moba.LaneSlice
             UpdateCamera(cam, dt);
         }
 
+        public void GetCameraBounds(out float maxX, out float maxZ)
+        {
+            if (activeMap != null && activeMap.UsesGridNav)
+            {
+                maxX = activeMap.HalfLength + 8f;
+                maxZ = activeMap.HalfWidth + 8f;
+            }
+            else
+            {
+                float hl = activeMap != null ? activeMap.HalfLength : 24f;
+                float hw = activeMap != null ? activeMap.HalfWidth : 8.2f;
+                maxX = Mathf.Max(20f, hl + 2f);
+                maxZ = Mathf.Max(8f, hw + 2.8f);
+            }
+        }
+
+        public void ClampCameraFocus()
+        {
+            GetCameraBounds(out float maxX, out float maxZ);
+            camFocus.x = Mathf.Clamp(camFocus.x, -maxX, maxX);
+            camFocus.z = Mathf.Clamp(camFocus.z, -maxZ, maxZ);
+            camFocus.y = ElevationAt(camFocus.x, camFocus.z);
+        }
+
         public void CenterCameraOnHero(HeroSnap localHero)
         {
             if (localHero == null) return;
+            camPanVel = Vector3.zero;
             camFocus = new Vector3(localHero.x, ElevationAt(localHero.x, localHero.y), localHero.y);
+            ClampCameraFocus();
         }
 
         public void CenterCameraAt(Vector2 worldPos)
         {
+            camPanVel = Vector3.zero;
             camFocus = new Vector3(worldPos.x, ElevationAt(worldPos.x, worldPos.y), worldPos.y);
+            ClampCameraFocus();
+        }
+
+        public void ApplyCameraPanInput(Vector2 dir, float dt)
+        {
+            float panSpeed = (activeMap != null && activeMap.UsesGridNav) ? 48f : 20f;
+            Vector3 desiredVel = dir.sqrMagnitude > 0.0001f
+                ? new Vector3(dir.x, 0f, dir.y).normalized * panSpeed
+                : Vector3.zero;
+            float accel = panSpeed * 9f;
+            camPanVel = Vector3.MoveTowards(camPanVel, desiredVel, accel * Mathf.Max(0f, dt));
+            if (camPanVel.sqrMagnitude > 0.0001f)
+            {
+                camFocus += camPanVel * Mathf.Max(0f, dt);
+            }
+            ClampCameraFocus();
         }
 
         public void UpdateSelectionRings(LaneSnapshot snap, IReadOnlyList<int> selectedUnitIds)
@@ -1070,9 +1098,9 @@ namespace Moba.LaneSlice
 
             if (!cameraLocked)
             {
-                Vector3 pan = Vector3.zero;
-                if (Input.GetKey(KeyCode.UpArrow)) pan.z += 1f;
-                if (Input.GetKey(KeyCode.DownArrow)) pan.z -= 1f;
+                Vector2 pan = Vector2.zero;
+                if (Input.GetKey(KeyCode.UpArrow)) pan.y += 1f;
+                if (Input.GetKey(KeyCode.DownArrow)) pan.y -= 1f;
                 if (Input.GetKey(KeyCode.LeftArrow)) pan.x -= 1f;
                 if (Input.GetKey(KeyCode.RightArrow)) pan.x += 1f;
 
@@ -1091,36 +1119,36 @@ namespace Moba.LaneSlice
                     {
                         Vector3 delta = Input.mousePosition - lastMouseDragPos;
                         lastMouseDragPos = Input.mousePosition;
-                        camFocus -= new Vector3(delta.x, 0f, delta.y) * 0.032f;
+                        camFocus -= new Vector3(delta.x, 0f, delta.y) * 0.036f;
                     }
 
-                    Vector3 mp = Input.mousePosition;
-                    if (mp.x >= 0 && mp.x <= Screen.width && mp.y >= 0 && mp.y <= Screen.height)
+                    if (!SuppressEdgeScroll && !middleDragging)
                     {
-                        if (mp.x < 18f) pan.x -= 1f;
-                        else if (mp.x > Screen.width - 18f) pan.x += 1f;
-                        if (mp.y < 18f) pan.z -= 1f;
-                        else if (mp.y > Screen.height - 18f) pan.z += 1f;
+                        const float edgeMargin = 28f;
+                        const float windowOverscan = 48f;
+                        Vector3 mp = Input.mousePosition;
+                        bool inWindowBand = mp.x >= -windowOverscan && mp.x <= Screen.width + windowOverscan &&
+                                            mp.y >= -windowOverscan && mp.y <= Screen.height + windowOverscan;
+                        if (inWindowBand)
+                        {
+                            if (mp.x < edgeMargin) pan.x -= 1f;
+                            else if (mp.x > Screen.width - edgeMargin) pan.x += 1f;
+                            if (mp.y < edgeMargin) pan.y -= 1f;
+                            else if (mp.y > Screen.height - edgeMargin) pan.y += 1f;
+                        }
                     }
                 }
 
-                if (pan.sqrMagnitude > 0f)
-                {
-                    float panSpeed = (activeMap != null && activeMap.UsesGridNav) ? 42f : 18f;
-                    camFocus += pan.normalized * (panSpeed * dt);
-                }
-                float maxX = activeMap != null && activeMap.UsesGridNav ? activeMap.HalfLength + 6f : 26f;
-                float maxZ = activeMap != null && activeMap.UsesGridNav ? activeMap.HalfWidth + 6f : 11f;
-                camFocus.x = Mathf.Clamp(camFocus.x, -maxX, maxX);
-                camFocus.z = Mathf.Clamp(camFocus.z, -maxZ, maxZ);
-                camFocus.y = ElevationAt(camFocus.x, camFocus.z);
+                ApplyCameraPanInput(pan, dt);
             }
             else
             {
                 middleDragging = false;
+                camPanVel = Vector3.zero;
+                ClampCameraFocus();
             }
 
-            Vector3 camPos = camFocus + camOffset;
+            Vector3 camPos = worldOffset + camFocus + camOffset;
             if (camShakeTimer > 0f)
             {
                 camShakeTimer = Mathf.Max(0f, camShakeTimer - dt);

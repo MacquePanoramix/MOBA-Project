@@ -89,6 +89,7 @@ namespace Moba.LaneSlice
         MinionBolt = 1,
         TowerShell = 2,
         CatapultBoulder = 3,
+        MonsterBolt = 5,
     }
 
     public enum MinionKind : byte
@@ -754,6 +755,12 @@ namespace Moba.LaneSlice
         public float unitSeparationRadiusHero = 0.50f;
         public float unitSeparationRadiusMinion = 0.38f;
         public float unitSeparationRadiusCatapult = 0.50f;
+        public float minionMeleeHpPerMin = 0f;
+        public float minionRangedHpPerMin = 0f;
+        public float minionCatapultHpPerMin = 0f;
+        public float minionMeleeDmgPerMin = 0f;
+        public float minionRangedDmgPerMin = 0f;
+        public float minionCatapultDmgPerMin = 0f;
 
         // Stage F: Dedicated Starter Slot, Starters (306-308), Jungle Camps/Buffs, River Wanderer, FoW & Shared Wards
         public int lanternMaxCharges = 4;
@@ -1138,6 +1145,14 @@ namespace Moba.LaneSlice
         public bool returning;
         public bool slamWindup;
         public float slamProgress;
+        public float speed;
+        public bool attacking;
+        public float attackProgress;
+        public bool recovering;
+        public bool isRanged;
+        public float slamX;
+        public float slamY;
+        public float slamRadius;
         public float x;
         public float y;
         public float headingDeg;

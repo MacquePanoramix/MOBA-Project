@@ -155,8 +155,9 @@ namespace Moba.LaneSlice
             GUILayout.Space(colGap);
 
             // ---- CENTER COLUMN: ITEM PAGE DETAILS, RECIPE TREE, BUILD PATHS & PASSIVE TABS ----
+            bool stdComp = inMatch ? (snap != null && snap.isStandardMode) : scene.SelectedMatchMode != MatchModeId.QuickTesting_WoodlandLane;
             GUILayout.BeginVertical(cardBoxStyle, GUILayout.Width(midW), GUILayout.Height(bodyH));
-            if (!LaneItems.TryGet(selectedCompendiumItemId, out LaneItemDef sel))
+            if (!LaneItems.TryGet(selectedCompendiumItemId, out LaneItemDef sel, stdComp))
             {
                 sel = LaneItems.Catalog[0];
                 selectedCompendiumItemId = sel.Id;
@@ -237,7 +238,8 @@ namespace Moba.LaneSlice
             }
 
             GUILayout.Space(4f);
-            LaneItemCatalogQuery.FilterItems(compendiumTab, compendiumStatFilter, compendiumSearch, compendiumFilteredItems);
+            bool stdFilter = scene.IsInMatch ? (snap != null && snap.isStandardMode) : scene.SelectedMatchMode != MatchModeId.QuickTesting_WoodlandLane;
+            LaneItemCatalogQuery.FilterItems(compendiumTab, compendiumStatFilter, compendiumSearch, compendiumFilteredItems, stdFilter);
             compendiumListScroll = GUILayout.BeginScrollView(compendiumListScroll);
 
             if (compendiumFilteredItems.Count == 0)
@@ -344,7 +346,8 @@ namespace Moba.LaneSlice
             {
                 GUILayout.Space(6f);
                 GUILayout.Label("<b>Full Recipe Tree:</b>", sheetTextStyle);
-                RecipeTreeNode tree = LaneItems.BuildRecipeTree(sel.Id, null, 0);
+                bool stdTreeMode = snap != null ? snap.isStandardMode : (scene != null && scene.SelectedMatchMode != MatchModeId.QuickTesting_WoodlandLane);
+                RecipeTreeNode tree = LaneItems.BuildRecipeTree(sel.Id, null, 0, stdTreeMode);
                 RecipeTreeInteraction act = LaneUiCommon.DrawInteractiveRecipeTree(
                     tree,
                     sel.Id,

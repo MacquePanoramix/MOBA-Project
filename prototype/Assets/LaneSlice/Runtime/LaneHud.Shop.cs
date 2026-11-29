@@ -211,7 +211,8 @@ namespace Moba.LaneSlice
 
         private void DrawShopCatalogGrid(HeroSnap h, float gridW, bool canShopHere)
         {
-            LaneItemCatalogQuery.FilterItems(shopTab, shopStatFilter, shopSearch, shopFilteredItems);
+            bool std = snap != null && snap.isStandardMode;
+            LaneItemCatalogQuery.FilterItems(shopTab, shopStatFilter, shopSearch, shopFilteredItems, std);
             shopScroll = GUILayout.BeginScrollView(shopScroll);
 
             if (shopFilteredItems.Count == 0)
@@ -268,7 +269,8 @@ namespace Moba.LaneSlice
 
         private void DrawShopItemTile(Rect r, LaneItemDef item, HeroSnap h, bool canShopHere)
         {
-            AutoPurchasePlan auto = LaneItems.ResolveAutoPurchase(item.Id, h.items, h.gold);
+            bool std = snap != null && snap.isStandardMode;
+            AutoPurchasePlan auto = LaneItems.ResolveAutoPurchase(item.Id, h.items, h.gold, std);
             int directRem = auto.InitialRemainingCost;
             bool selected = selectedShopItemId == item.Id;
             bool hovered = r.Contains(Event.current.mousePosition);
@@ -369,7 +371,8 @@ namespace Moba.LaneSlice
 
         private void DrawShopDetailInspector(HeroSnap h, float availW, bool canShopHere)
         {
-            if (!LaneItems.TryGet(selectedShopItemId, out LaneItemDef sel))
+            bool std = snap != null && snap.isStandardMode;
+            if (!LaneItems.TryGet(selectedShopItemId, out LaneItemDef sel, std))
             {
                 sel = LaneItems.Catalog[0];
                 selectedShopItemId = sel.Id;
@@ -391,7 +394,7 @@ namespace Moba.LaneSlice
                     for (int u = rowStart; u < Mathf.Min(upgrades.Count, rowStart + 3); u++)
                     {
                         LaneItemDef up = upgrades[u];
-                        PurchasePlan upPlan = LaneItems.ResolvePurchase(up.Id, h.items, h.gold);
+                        PurchasePlan upPlan = LaneItems.ResolvePurchase(up.Id, h.items, h.gold, std);
                         GUILayout.BeginHorizontal(sheetFactPillStyle, GUILayout.Width(chipW), GUILayout.Height(34f));
                         if (GUILayout.Button(LaneItemIcons.GetIcon(up.Id), GUILayout.Width(24f), GUILayout.Height(26f)))
                         {
@@ -415,7 +418,7 @@ namespace Moba.LaneSlice
             }
 
             // 2. Selected Item Header
-            AutoPurchasePlan auto = LaneItems.ResolveAutoPurchase(sel.Id, h.items, h.gold);
+            AutoPurchasePlan auto = LaneItems.ResolveAutoPurchase(sel.Id, h.items, h.gold, std);
             GUILayout.BeginHorizontal();
             GUILayout.Box(LaneItemIcons.GetIcon(sel.Id), GUILayout.Width(52f), GUILayout.Height(52f));
             GUILayout.Space(6f);
@@ -462,7 +465,7 @@ namespace Moba.LaneSlice
             // 4. Interactive Recipe Build Tree (shown whenever item has ingredients, or as 1-node tree for direct inspection)
             GUILayout.Space(5f);
             GUILayout.Label("<b>Recipe Tree:</b>", sheetTextStyle);
-            RecipeTreeNode tree = LaneItems.BuildRecipeTree(sel.Id, h.items, h.gold);
+            RecipeTreeNode tree = LaneItems.BuildRecipeTree(sel.Id, h.items, h.gold, std);
             RecipeTreeInteraction treeAct = LaneUiCommon.DrawInteractiveRecipeTree(
                 tree,
                 focusedShopTreeItemId,
@@ -486,9 +489,9 @@ namespace Moba.LaneSlice
             }
 
             // Focused component quick-action strip when a tree sub-node is selected
-            if (focusedShopTreeItemId != sel.Id && LaneItems.TryGet(focusedShopTreeItemId, out LaneItemDef focusDef))
+            if (focusedShopTreeItemId != sel.Id && LaneItems.TryGet(focusedShopTreeItemId, out LaneItemDef focusDef, std))
             {
-                AutoPurchasePlan focusAuto = LaneItems.ResolveAutoPurchase(focusDef.Id, h.items, h.gold);
+                AutoPurchasePlan focusAuto = LaneItems.ResolveAutoPurchase(focusDef.Id, h.items, h.gold, std);
                 GUILayout.BeginHorizontal(sheetFactPillStyle);
                 GUILayout.Box(LaneItemIcons.GetIcon(focusDef.Id), GUILayout.Width(24f), GUILayout.Height(24f));
                 GUILayout.Label($"<b>{focusDef.Name}</b> (<color=#ffdf5c>{focusAuto.InitialRemainingCost}g</color>)", sheetTextStyle);
@@ -544,7 +547,8 @@ namespace Moba.LaneSlice
                 sheetSectionStyle, GUILayout.Width(92f));
 
             // Permanent Dedicated Starter Slot (never occupies regular 6 slots)
-            if (h.starterItemId > 0 && LaneItems.TryGet(h.starterItemId, out LaneItemDef starterDef))
+            bool std = snap != null && snap.isStandardMode;
+            if (h.starterItemId > 0 && LaneItems.TryGet(h.starterItemId, out LaneItemDef starterDef, std))
             {
                 bool locked = snap != null && snap.isStandardMode && snap.baseGatesOpen;
                 GUILayout.BeginHorizontal(sheetFactPillStyle, GUILayout.Width(112f), GUILayout.Height(46f));
@@ -618,7 +622,8 @@ namespace Moba.LaneSlice
 
         private void TrySmartBuyFromShopUi(int targetItemId, HeroSnap h, bool canShopHere)
         {
-            if (!LaneItems.TryGet(targetItemId, out LaneItemDef target)) return;
+            bool std = snap != null && snap.isStandardMode;
+            if (!LaneItems.TryGet(targetItemId, out LaneItemDef target, std)) return;
             if (!canShopHere)
             {
                 shopFeedback = "Move inside your Fountain (or wait while Dead) to buy items.";
@@ -650,7 +655,7 @@ namespace Moba.LaneSlice
                 shopFeedbackTimer = 2.2f;
                 return;
             }
-            AutoPurchasePlan plan = LaneItems.ResolveAutoPurchase(target.Id, h.items, h.gold);
+            AutoPurchasePlan plan = LaneItems.ResolveAutoPurchase(target.Id, h.items, h.gold, std);
             if (!plan.CanBuyAnything)
             {
                 shopFeedback = plan.ActionLabel;

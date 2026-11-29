@@ -998,13 +998,82 @@ namespace Moba.LaneSlice
                 summary: "+450 HP, +28 Arm, +28 STR • Titan Aegis (STR shield • Provisional)"),
         };
 
-        public static bool TryGet(int id, out LaneItemDef def)
+        public static readonly LaneItemDef[] StandardStarterOverrides = new[]
+        {
+            new LaneItemDef(LaneItemIds.WoodlandSalve, "Woodland Salve", 350, LaneItemCategory.Starter, isApproved: false,
+                fantasy: "Moss-wrapped salve that steadily mends laning attrition between skirmishes.",
+                addMaxHp: 140f, addRegen: 2.0f,
+                passiveFlags: ItemPassiveFlags.MossMend,
+                passives: new[]
+                {
+                    new ItemPassiveDoc("Moss Mend", "Grants bonus Health Regeneration while out of enemy hero combat for 5s.",
+                        new[] { "Trigger: Out of hero combat >=5s • Independent of all stats" },
+                        "Out-of-combat sustain: +6.5 HP/s after 5.0s without taking hero damage."),
+                },
+                summary: "+140 HP, +2.0 HP/s • Moss Mend (+6.5 HP/s after 5s out of hero combat)"),
+
+            new LaneItemDef(LaneItemIds.MinersHatchet, "Miner's Hatchet", 350, LaneItemCategory.Starter, isApproved: false,
+                fantasy: "Balanced iron cleaver tuned for crisp lane farming and early trades.",
+                addMaxHp: 70f, addAttackDamage: 18f,
+                passiveFlags: ItemPassiveFlags.Cleaver,
+                passives: new[]
+                {
+                    new ItemPassiveDoc("Cleaver", "Basic attacks and physical hits deal bonus flat damage to lane minions.",
+                        new[] { "Target: Lane minions only • Fixed flat bonus" },
+                        "Minion bonus physical dmg: +26 flat before minion Armor."),
+                },
+                summary: "+18 AD, +70 HP • Cleaver (+26 flat physical dmg vs minions)"),
+
+            new LaneItemDef(LaneItemIds.BrawlersBuckler, "Brawler's Buckler", 350, LaneItemCategory.Starter, isApproved: false,
+                fantasy: "Reinforced targe built to win extended early creep-line brawls.",
+                addMaxHp: 150f, addArmor: 18f,
+                passiveFlags: ItemPassiveFlags.Sturdy,
+                passives: new[]
+                {
+                    new ItemPassiveDoc("Sturdy", "Blocks flat damage from incoming minion attacks and hero basic hits (min 1 dmg).",
+                        new[] { "Trigger: Minion shots & hero basic attacks • Fixed block" },
+                        "Post-mitigation block: -10 dmg (floored at 1)."),
+                },
+                summary: "+150 HP, +18 Arm • Sturdy (Blocks 10 dmg vs basics/minions)"),
+
+            new LaneItemDef(LaneItemIds.ManaDewVial, "Mana Dew Vial", 350, LaneItemCategory.Starter, isApproved: false,
+                fantasy: "Concentration flask corked for reliable spellcaster pressure in Standard lanes.",
+                addMaxHp: 65f, addMaxMana: 160f, addManaRegen: 2.4f,
+                passiveFlags: ItemPassiveFlags.DewSip,
+                passives: new[]
+                {
+                    new ItemPassiveDoc("Dew Sip", "Grants bonus Mana Regeneration while out of enemy hero combat for 5.0s.",
+                        new[] { "Trigger: Out of hero combat >=5s • Fixed bonus regen" },
+                        "Out-of-combat sustain: +2.6 Mana/s after 5.0s without taking hero damage."),
+                },
+                summary: "+160 Max Mana, +2.4 Mana/s, +65 HP • Dew Sip (+2.6 Mana/s out of combat)"),
+
+            new LaneItemDef(LaneItemIds.VitalityVest, "Vitality Vest", 350, LaneItemCategory.Starter, isApproved: false,
+                fantasy: "Iron-woven jerkin built for pure early-game lane resilience.",
+                addMaxHp: 260f, addRegen: 3.0f, addArmor: 8f, addMagicResist: 8f,
+                summary: "+260 HP, +3.0 HP/s, +8 Arm, +8 MR"),
+        };
+
+        public static bool TryGet(int id, out LaneItemDef def) => TryGet(id, out def, isStandardMode: false);
+
+        public static bool TryGet(int id, out LaneItemDef def, bool isStandardMode)
         {
             int migrated = MigrateItemId(id);
             if (migrated <= 0)
             {
                 def = default;
                 return false;
+            }
+            if (isStandardMode)
+            {
+                for (int i = 0; i < StandardStarterOverrides.Length; i++)
+                {
+                    if (StandardStarterOverrides[i].Id == migrated)
+                    {
+                        def = StandardStarterOverrides[i];
+                        return true;
+                    }
+                }
             }
             for (int i = 0; i < Catalog.Length; i++)
             {
@@ -1045,10 +1114,10 @@ namespace Moba.LaneSlice
         /// already-assembled intermediates (e.g. Heartstone vs Life Crystals) are preferred
         /// and unrelated inventory slots are never touched.
         /// </summary>
-        public static PurchasePlan ResolvePurchase(int rawTargetId, int[] inventory, int currentGold)
+        public static PurchasePlan ResolvePurchase(int rawTargetId, int[] inventory, int currentGold, bool isStandardMode = false)
         {
             var plan = new PurchasePlan();
-            if (!TryGet(rawTargetId, out LaneItemDef target))
+            if (!TryGet(rawTargetId, out LaneItemDef target, isStandardMode))
             {
                 plan.ValidItem = false;
                 plan.Reason = "Unknown item.";
@@ -1121,9 +1190,9 @@ namespace Moba.LaneSlice
         /// Builds the hierarchical recipe tree for any catalog item with duplicate-aware ownership
         /// and affordability states. Never emits purchasable recipe-scroll nodes.
         /// </summary>
-        public static RecipeTreeNode BuildRecipeTree(int rawTargetId, int[] inventory, int currentGold)
+        public static RecipeTreeNode BuildRecipeTree(int rawTargetId, int[] inventory, int currentGold, bool isStandardMode = false)
         {
-            if (!TryGet(rawTargetId, out LaneItemDef rootItem)) return null;
+            if (!TryGet(rawTargetId, out LaneItemDef rootItem, isStandardMode)) return null;
 
             int len = inventory != null ? inventory.Length : MaxSlots;
             int[] working = new int[len];
@@ -1132,7 +1201,7 @@ namespace Moba.LaneSlice
                 working[i] = inventory != null && i < inventory.Length ? MigrateItemId(inventory[i]) : 0;
             }
 
-            return BuildRecipeNodeRecursive(rootItem, depth: 0, requiredQty: 1, parentSatisfied: false, working, inventory, currentGold);
+            return BuildRecipeNodeRecursive(rootItem, depth: 0, requiredQty: 1, parentSatisfied: false, working, inventory, currentGold, isStandardMode);
         }
 
         private static RecipeTreeNode BuildRecipeNodeRecursive(
@@ -1142,7 +1211,8 @@ namespace Moba.LaneSlice
             bool parentSatisfied,
             int[] workingInventory,
             int[] originalInventory,
-            int currentGold)
+            int currentGold,
+            bool isStandardMode)
         {
             int directOwned = 0;
             if (depth > 0 && !parentSatisfied)
@@ -1158,7 +1228,7 @@ namespace Moba.LaneSlice
                 }
             }
 
-            PurchasePlan nextCopyPlan = ResolvePurchase(item.Id, originalInventory, currentGold);
+            PurchasePlan nextCopyPlan = ResolvePurchase(item.Id, originalInventory, currentGold, isStandardMode);
             var node = new RecipeTreeNode
             {
                 Item = item,
@@ -1179,7 +1249,7 @@ namespace Moba.LaneSlice
                 for (int i = 0; i < item.Recipe.Length; i++)
                 {
                     RecipeIngredient req = item.Recipe[i];
-                    if (!TryGet(req.ItemId, out LaneItemDef ingDef)) continue;
+                    if (!TryGet(req.ItemId, out LaneItemDef ingDef, isStandardMode)) continue;
                     RecipeTreeNode childNode = BuildRecipeNodeRecursive(
                         ingDef,
                         depth + 1,
@@ -1187,7 +1257,8 @@ namespace Moba.LaneSlice
                         satisfiedThisLevel,
                         workingInventory,
                         originalInventory,
-                        currentGold);
+                        currentGold,
+                        isStandardMode);
                     node.Children.Add(childNode);
                 }
             }
@@ -1230,10 +1301,10 @@ namespace Moba.LaneSlice
         ///      (d) prefer higher-cost recipe ingredients first, then declaration order.
         /// Never purchases unrelated items, never sells items, and never creates recipe scrolls.
         /// </summary>
-        public static AutoPurchasePlan ResolveAutoPurchase(int rawTargetId, int[] inventory, int currentGold)
+        public static AutoPurchasePlan ResolveAutoPurchase(int rawTargetId, int[] inventory, int currentGold, bool isStandardMode = false)
         {
             var auto = new AutoPurchasePlan();
-            PurchasePlan initialTargetPlan = ResolvePurchase(rawTargetId, inventory, currentGold);
+            PurchasePlan initialTargetPlan = ResolvePurchase(rawTargetId, inventory, currentGold, isStandardMode);
             auto.ValidItem = initialTargetPlan.ValidItem;
             auto.TargetItem = initialTargetPlan.TargetItem;
             auto.InitialRemainingCost = initialTargetPlan.RemainingCost;
@@ -1281,7 +1352,7 @@ namespace Moba.LaneSlice
             var candidates = new List<RecipeTreeNode>();
             for (int iter = 0; iter < 12; iter++)
             {
-                PurchasePlan targetNow = ResolvePurchase(target.Id, simInv, simGold);
+                PurchasePlan targetNow = ResolvePurchase(target.Id, simInv, simGold, isStandardMode);
                 if (targetNow.CanPurchase)
                 {
                     ApplySimulatedPurchase(targetNow, simInv, ref simGold);
@@ -1293,7 +1364,7 @@ namespace Moba.LaneSlice
                     break;
                 }
 
-                RecipeTreeNode tree = BuildRecipeTree(target.Id, simInv, simGold);
+                RecipeTreeNode tree = BuildRecipeTree(target.Id, simInv, simGold, isStandardMode);
                 candidates.Clear();
                 CollectUnownedCandidates(tree, candidates);
 
@@ -1306,14 +1377,14 @@ namespace Moba.LaneSlice
                 for (int c = 0; c < candidates.Count; c++)
                 {
                     RecipeTreeNode node = candidates[c];
-                    PurchasePlan cp = ResolvePurchase(node.Item.Id, simInv, simGold);
+                    PurchasePlan cp = ResolvePurchase(node.Item.Id, simInv, simGold, isStandardMode);
                     if (!cp.CanPurchase || cp.RemainingCost <= 0) continue;
 
                     int[] trialInv = (int[])simInv.Clone();
                     int trialGold = simGold;
                     if (!ApplySimulatedPurchase(cp, trialInv, ref trialGold)) continue;
 
-                    PurchasePlan afterTarget = ResolvePurchase(target.Id, trialInv, trialGold);
+                    PurchasePlan afterTarget = ResolvePurchase(target.Id, trialInv, trialGold, isStandardMode);
                     int reduction = prevRem - afterTarget.RemainingCost;
                     if (reduction < cp.RemainingCost || reduction <= 0) continue;
 
@@ -1343,7 +1414,7 @@ namespace Moba.LaneSlice
                 auto.TotalGoldSpent += bestPlan.RemainingCost;
             }
 
-            PurchasePlan finalPlan = ResolvePurchase(target.Id, simInv, simGold);
+            PurchasePlan finalPlan = ResolvePurchase(target.Id, simInv, simGold, isStandardMode);
             auto.FinalRemainingCost = finalPlan.RemainingCost;
 
             if (auto.StepItemIds.Count == 0)

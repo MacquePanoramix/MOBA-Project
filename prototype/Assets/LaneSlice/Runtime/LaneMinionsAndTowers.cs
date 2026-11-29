@@ -144,13 +144,20 @@ namespace Moba.LaneSlice
                 float heading = AngleDegrees(fwdDir);
                 bool empowered = IsEnemyBarracksDownForLane(team, laneName);
                 bool siegeEmpowered = GetSiegeBuffTimer(team) > 0f;
+                float elapsedMins = Mathf.Max(0f, matchTime / 60f);
+                float baseMeleeHp = tuning.minionMaxHpMelee + tuning.minionMeleeHpPerMin * elapsedMins;
+                float baseRangedHp = tuning.minionMaxHpRanged + tuning.minionRangedHpPerMin * elapsedMins;
+                float baseCatapultHp = tuning.minionMaxHpCatapult + tuning.minionCatapultHpPerMin * elapsedMins;
+                float baseMeleeDmg = tuning.minionMeleeDamage + tuning.minionMeleeDmgPerMin * elapsedMins;
+                float baseRangedDmg = tuning.minionRangedDamage + tuning.minionRangedDmgPerMin * elapsedMins;
+                float baseCatapultDmg = tuning.minionCatapultDamage + tuning.minionCatapultDmgPerMin * elapsedMins;
                 float hpMult = (empowered ? tuning.barrackEmpoweredHpMult : 1f) * (siegeEmpowered ? tuning.siegeMinionHpMult : 1f);
 
                 for (int i = 0; i < tuning.meleeCreepsPerWave; i++)
                 {
                     float sideOff = (i - (tuning.meleeCreepsPerWave - 1) * 0.5f) * 0.95f;
                     Vector2 p = map.NearestWalkable(spawnAnchor + fwdDir * 1.4f + sideDir * sideOff, BlueMainAlive(), RedMainAlive());
-                    float mHp = tuning.minionMaxHpMelee * hpMult;
+                    float mHp = baseMeleeHp * hpMult;
                     minions.Add(new MinionState
                     {
                         id = AllocId(),
@@ -164,6 +171,7 @@ namespace Moba.LaneSlice
                         motor = new MovementMotor(p, heading),
                         hp = mHp,
                         maxHp = mHp,
+                        attackDamage = baseMeleeDmg,
                     });
                 }
 
@@ -171,7 +179,7 @@ namespace Moba.LaneSlice
                 {
                     float sideOff = (i - (tuning.rangedCreepsPerWave - 1) * 0.5f) * 1.05f;
                     Vector2 p = map.NearestWalkable(spawnAnchor - fwdDir * 0.6f + sideDir * sideOff, BlueMainAlive(), RedMainAlive());
-                    float rHp = tuning.minionMaxHpRanged * hpMult;
+                    float rHp = baseRangedHp * hpMult;
                     minions.Add(new MinionState
                     {
                         id = AllocId(),
@@ -185,13 +193,14 @@ namespace Moba.LaneSlice
                         motor = new MovementMotor(p, heading),
                         hp = rHp,
                         maxHp = rHp,
+                        attackDamage = baseRangedDmg,
                     });
                 }
 
                 if (spawnCatapult)
                 {
                     Vector2 p = map.NearestWalkable(spawnAnchor - fwdDir * 1.6f, BlueMainAlive(), RedMainAlive());
-                    float cHp = tuning.minionMaxHpCatapult * hpMult;
+                    float cHp = baseCatapultHp * hpMult;
                     minions.Add(new MinionState
                     {
                         id = AllocId(),
@@ -205,6 +214,7 @@ namespace Moba.LaneSlice
                         motor = new MovementMotor(p, heading),
                         hp = cHp,
                         maxHp = cHp,
+                        attackDamage = baseCatapultDmg,
                     });
                 }
             }
@@ -219,11 +229,89 @@ namespace Moba.LaneSlice
             }
             if (activeCount >= 2) return;
 
-            float towardCenter = luis.team == LaneTeam.Blue ? 3.2f : -3.2f;
-            float zOffset = ((orbs.Count + tickCount) % 2 == 0) ? 1.4f : -1.4f;
-            Vector2 spawnPos = map.NearestWalkable(
-                new Vector2(Mathf.Clamp(luis.motor.Position.x + towardCenter, -9.5f, 9.5f), zOffset),
-                BlueMainAlive(), RedMainAlive());
+            bool blueAlive = BlueMainAlive();
+            bool redAlive = RedMainAlive();
+            Vector2 luisPos = luis.motor.Position;
+
+            // Orient orb forward relative to Miravel's nearby visible opponent, current facing, or center
+            Vector2 fwd = luis.aimDir.sqrMagnitude > 0.01f
+                ? luis.aimDir.normalized
+                : new Vector2(Mathf.Sin(luis.motor.HeadingDegrees * Mathf.Deg2Rad), Mathf.Cos(luis.motor.HeadingDegrees * Mathf.Deg2Rad));
+            if (fwd.sqrMagnitude < 0.01f) fwd = luis.team == LaneTeam.Blue ? Vector2.right : Vector2.left;
+
+            HeroState nearestEnemy = null;
+            float bestEnemySq = 16f * 16f;
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                HeroState other = heroes[i];
+                if (other.team == luis.team || other.phase == LanePhase.Dead) continue;
+                bool vis = !tuning.isStandardMode || IsHeroVisibleToTeam(other, luis.team);
+                if (!vis) continue;
+                float dSq = (other.motor.Position - luisPos).sqrMagnitude;
+                if (dSq < bestEnemySq)
+                {
+                    bestEnemySq = dSq;
+                    nearestEnemy = other;
+                }
+            }
+            if (nearestEnemy != null)
+            {
+                fwd = DirectionTo(luisPos, nearestEnemy.motor.Position, fwd);
+            }
+            else if (luisPos.sqrMagnitude > 4f && luis.motor.Speed < 0.2f)
+            {
+                fwd = DirectionTo(luisPos, Vector2.zero, fwd);
+            }
+
+            Vector2 side = new Vector2(-fwd.y, fwd.x);
+            float lateralSign = ((orbs.Count + tickCount) % 2 == 0) ? 1f : -1f;
+            Vector2 spawnPos = luisPos;
+            bool foundReachable = false;
+            var routeScratch = new List<Vector2>();
+
+            bool TryOrbCandidate(Vector2 raw, out Vector2 resolved)
+            {
+                resolved = map.ClampInsideLane(raw, 0.7f);
+                if (!map.IsWalkable(resolved, blueAlive, redAlive)) return false;
+                if (Vector2.Distance(luisPos, resolved) > 4.8f) return false;
+                if (map.NavGrid != null)
+                {
+                    if (!map.NavGrid.TryFindRoute(luisPos, resolved, routeScratch)) return false;
+                    float pathLen = 0f;
+                    for (int k = 1; k < routeScratch.Count; k++)
+                    {
+                        pathLen += Vector2.Distance(routeScratch[k - 1], routeScratch[k]);
+                    }
+                    if (pathLen > 7.5f) return false;
+                }
+                return true;
+            }
+
+            Vector2[] candidates =
+            {
+                luisPos + fwd * 2.9f + side * (1.35f * lateralSign),
+                luisPos + fwd * 2.9f - side * (1.35f * lateralSign),
+                luisPos + fwd * 2.5f,
+                luisPos + fwd * 1.9f + side * (1.55f * lateralSign),
+                luisPos + side * (2.2f * lateralSign),
+                luisPos - side * (2.2f * lateralSign),
+                luisPos + fwd * 1.35f,
+                luisPos - fwd * 1.65f,
+            };
+
+            for (int c = 0; c < candidates.Length; c++)
+            {
+                if (TryOrbCandidate(candidates[c], out Vector2 valid))
+                {
+                    spawnPos = valid;
+                    foundReachable = true;
+                    break;
+                }
+            }
+            if (!foundReachable)
+            {
+                spawnPos = map.NearestWalkable(luisPos, blueAlive, redAlive);
+            }
 
             orbs.Add(new OrbState
             {
@@ -249,23 +337,34 @@ namespace Moba.LaneSlice
                     continue;
                 }
 
-                HeroState owner = GetHero(o.ownerTeam);
-                HeroState enemy = GetEnemyHero(o.ownerTeam);
-
-                bool ownerTouched = owner.phase != LanePhase.Dead &&
+                HeroState owner = FindHeroById(o.ownerHeroId) ?? GetHero(o.ownerTeam);
+                bool ownerTouched = owner != null && owner.phase != LanePhase.Dead &&
                     Vector2.Distance(owner.motor.Position, o.pos) <= tuning.luisOrbPickupRadius;
-                bool enemyTouched = enemy.phase != LanePhase.Dead &&
-                    Vector2.Distance(enemy.motor.Position, o.pos) <= tuning.luisOrbPickupRadius;
+                float ownerDist = ownerTouched ? Vector2.Distance(owner.motor.Position, o.pos) : float.MaxValue;
 
-                if (ownerTouched && (!enemyTouched ||
-                    Vector2.Distance(owner.motor.Position, o.pos) <= Vector2.Distance(enemy.motor.Position, o.pos)))
+                HeroState closestEnemy = null;
+                float enemyDist = float.MaxValue;
+                for (int hi = 0; hi < heroes.Count; hi++)
+                {
+                    HeroState candidate = heroes[hi];
+                    if (candidate.team == o.ownerTeam || candidate.phase == LanePhase.Dead) continue;
+                    float d = Vector2.Distance(candidate.motor.Position, o.pos);
+                    if (d <= tuning.luisOrbPickupRadius && d < enemyDist)
+                    {
+                        enemyDist = d;
+                        closestEnemy = candidate;
+                    }
+                }
+                bool enemyTouched = closestEnemy != null;
+
+                if (ownerTouched && (!enemyTouched || ownerDist <= enemyDist))
                 {
                     TriggerLuisOrbPulse(owner, o);
                     orbs.RemoveAt(i);
                 }
                 else if (enemyTouched)
                 {
-                    PushEvent(LaneEventKind.LuisOrbDeny, enemy.team, o.pos, Vector2.up, 1.0f, 0f, "DENIED");
+                    PushEvent(LaneEventKind.LuisOrbDeny, closestEnemy.team, o.pos, Vector2.up, 1.0f, 0f, "DENIED");
                     orbs.RemoveAt(i);
                 }
             }
@@ -278,9 +377,18 @@ namespace Moba.LaneSlice
             float dmg = tuning.luisOrbDamageFormula.Evaluate(rankQ, 0f) * luis.healPower;
             float r = tuning.luisOrbPulseRadiusFormula.Evaluate(rankQ, luis.intelligence);
 
-            if (luis.phase != LanePhase.Dead && Vector2.Distance(luis.motor.Position, orb.pos) <= r + 0.5f)
+            for (int hi = 0; hi < heroes.Count; hi++)
             {
-                HealHero(luis, rawHeal);
+                HeroState other = heroes[hi];
+                if (other.phase == LanePhase.Dead || Vector2.Distance(other.motor.Position, orb.pos) > r + 0.5f) continue;
+                if (other.team == luis.team)
+                {
+                    HealHero(other, rawHeal);
+                }
+                else
+                {
+                    DealDamageToHero(other, dmg, true, false, luis.id, luis.team);
+                }
             }
             for (int i = 0; i < minions.Count; i++)
             {
@@ -294,11 +402,6 @@ namespace Moba.LaneSlice
                 {
                     DealDamageToMinion(m, dmg, true, luis.id, luis.team);
                 }
-            }
-            HeroState enemy = GetEnemyHero(luis.team);
-            if (enemy.phase != LanePhase.Dead && Vector2.Distance(enemy.motor.Position, orb.pos) <= r + 0.5f)
-            {
-                DealDamageToHero(enemy, dmg, true, false, luis.id, luis.team);
             }
             for (int i = 0; i < illusions.Count; i++)
             {
@@ -766,9 +869,10 @@ namespace Moba.LaneSlice
 
         private void FireMinionAttack(MinionState m, Vector2 tPos)
         {
-            float baseDmg = m.kind == MinionKind.Catapult
+            float fallbackDmg = m.kind == MinionKind.Catapult
                 ? tuning.minionCatapultDamage
                 : (m.ranged ? tuning.minionRangedDamage : tuning.minionMeleeDamage);
+            float baseDmg = m.attackDamage > 0f ? m.attackDamage : fallbackDmg;
             float structMult = (m.siegeEmpowered && m.targetKind == LaneTargetKind.Tower) ? tuning.siegeMinionStructMult : 1f;
             float dmg = baseDmg * (m.empowered ? tuning.barrackEmpoweredDmgMult : 1f) *
                 (m.siegeEmpowered ? tuning.siegeMinionDmgMult : 1f) * structMult;
@@ -954,7 +1058,20 @@ namespace Moba.LaneSlice
             for (int i = projectiles.Count - 1; i >= 0; i--)
             {
                 ProjectileState p = projectiles[i];
-                if (!IsValidHostileTarget(p.team, p.targetKind, p.targetId, out Vector2 tPos, out float tRad))
+                Vector2 tPos;
+                float tRad;
+                if (p.kind == LaneProjKind.MonsterBolt)
+                {
+                    HeroState monsterTarget = FindHeroById(p.targetId);
+                    if (monsterTarget == null || monsterTarget.phase == LanePhase.Dead || monsterTarget.phase == LanePhase.ExecuteDash)
+                    {
+                        projectiles.RemoveAt(i);
+                        continue;
+                    }
+                    tPos = monsterTarget.motor.Position;
+                    tRad = 0.52f;
+                }
+                else if (!IsValidHostileTarget(p.team, p.targetKind, p.targetId, out tPos, out tRad))
                 {
                     projectiles.RemoveAt(i);
                     continue;
@@ -1017,7 +1134,8 @@ namespace Moba.LaneSlice
                     DamageFlags heroFlags = DamageFlags.None;
                     if (p.kind == LaneProjKind.LuisBolt) heroFlags = DamageFlags.BasicOrMinion | DamageFlags.OnHit;
                     else if (p.kind == LaneProjKind.MinionBolt || p.kind == LaneProjKind.CatapultBoulder) heroFlags = DamageFlags.BasicOrMinion;
-                    DealDamageToHero(enemy, p.damage, p.isMagic, false, p.sourceHeroId, p.team, flags: heroFlags);
+                    bool triggerMiravel = p.kind != LaneProjKind.MonsterBolt;
+                    DealDamageToHero(enemy, p.damage, p.isMagic, false, p.sourceHeroId, p.team, triggerMiravelWard: triggerMiravel, flags: heroFlags);
                     return;
                 }
                 for (int i = 0; i < illusions.Count; i++)

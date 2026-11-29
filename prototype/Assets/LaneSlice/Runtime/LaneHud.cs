@@ -58,6 +58,8 @@ namespace Moba.LaneSlice
         public bool ShowHelp { get; set; }
         public bool DebugBarOpen { get; set; }
         public bool PointerOverUi { get; private set; }
+        public bool IsDraggingMinimap { get; private set; }
+        public Rect LastMinimapRect { get; private set; }
         public bool IsCapturingKeybind => capturingCommand.HasValue;
         public bool IsTextInputFocused { get; private set; }
         public bool SelectedCompendiumItemHasPassive { get; private set; }
@@ -648,6 +650,48 @@ namespace Moba.LaneSlice
                 }
             }
 
+            // Jungle Monsters, River Wanderers & Major Objectives (FoW-respecting)
+            if (snap.monsters != null)
+            {
+                for (int i = 0; i < snap.monsters.Count; i++)
+                {
+                    MonsterSnap mon = snap.monsters[i];
+                    if (mon.hp <= 0f) continue;
+                    bool monVis = revealAll || !snap.isStandardMode || (localTeam == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed);
+                    if (!monVis) continue;
+
+                    bool isMajor = mon.archetype == MonsterArchetype.MajorSiege || mon.archetype == MonsterArchetype.MajorProsperity;
+                    bool isImportant = isMajor || mon.isBuff || mon.archetype == MonsterArchetype.HeavySolo;
+                    float yOff = isMajor ? 2.85f : (isImportant ? 1.85f : (mon.isRiverWanderer ? 1.15f : 1.20f));
+                    Vector3 scr = cam.WorldToScreenPoint(new Vector3(mon.x, scene.SampleMapElevation(mon.x, mon.y) + yOff, mon.y));
+                    if (scr.z <= 0f) continue;
+
+                    float barW = isMajor ? 104f : (isImportant ? 78f : (mon.isRiverWanderer ? 68f : 52f));
+                    float barH = isMajor ? 9f : (isImportant ? 7f : 5f);
+                    Color fillCol = mon.archetype == MonsterArchetype.MajorSiege
+                        ? new Color(1.0f, 0.36f, 0.22f)
+                        : (mon.archetype == MonsterArchetype.MajorProsperity
+                            ? new Color(0.28f, 0.96f, 0.62f)
+                            : (mon.isRiverWanderer
+                                ? new Color(0.32f, 0.92f, 1.0f)
+                                : (mon.isBuff ? new Color(0.98f, 0.68f, 0.22f) : new Color(0.76f, 0.88f, 0.38f))));
+                    float sy = Screen.height - scr.y;
+                    float bx = scr.x - barW * 0.5f;
+                    DrawBar(new Rect(bx, sy, barW, barH), mon.hp / Mathf.Max(1f, mon.maxHp), fillCol);
+
+                    string lbl = string.Empty;
+                    if (mon.archetype == MonsterArchetype.MajorSiege) lbl = $"SIEGE {Mathf.CeilToInt(mon.hp)}/{Mathf.CeilToInt(mon.maxHp)}";
+                    else if (mon.archetype == MonsterArchetype.MajorProsperity) lbl = $"PROSPERITY {Mathf.CeilToInt(mon.hp)}/{Mathf.CeilToInt(mon.maxHp)}";
+                    else if (mon.isRiverWanderer) lbl = mon.provoked ? "Wanderer [FLEE]" : "Wanderer";
+                    else if (isImportant || mon.hp < mon.maxHp * 0.99f) lbl = $"{Mathf.CeilToInt(mon.hp)}/{Mathf.CeilToInt(mon.maxHp)}";
+                    if (mon.slamWindup) lbl += " <color=#ffcf44>[SLAM!]</color>";
+                    if (!string.IsNullOrEmpty(lbl))
+                    {
+                        GUI.Label(new Rect(bx - 16f, sy - 17f, barW + 64f, 18f), lbl);
+                    }
+                }
+            }
+
             // Towers
             for (int i = 0; i < snap.towers.Count; i++)
             {
@@ -999,7 +1043,8 @@ namespace Moba.LaneSlice
                 scene.IssueLocalOrder(new LaneOrder { team = localTeam, kind = LaneOrderKind.PlaceSentryWard, point = new Vector2(h.x, h.y) });
             }
             GUILayout.EndHorizontal();
-            if (h.starterItemId > 0 && LaneItems.TryGet(h.starterItemId, out LaneItemDef sDef))
+            bool stdMode = snap != null && snap.isStandardMode;
+            if (h.starterItemId > 0 && LaneItems.TryGet(h.starterItemId, out LaneItemDef sDef, stdMode))
             {
                 string stMeta = h.lanternCharges > 0 ? $" ({h.lanternCharges}c)" : (h.hatchetMomentumStacks > 0 ? $" (x{h.hatchetMomentumStacks})" : "");
                 GUILayout.Label($"<color=#ffcf68>Starter:</color> {sDef.Name}{stMeta}", sheetSectionStyle);
@@ -1224,12 +1269,60 @@ namespace Moba.LaneSlice
         {
             float halfL = Mathf.Max(1f, scene.ActiveMapHalfLength);
             float halfW = Mathf.Max(1f, scene.ActiveMapHalfWidth);
-            float mw = halfL > 60f ? 210f : 192f;
-            float mh = halfL > 60f ? Mathf.Clamp(mw * (halfW / halfL), 90f, 128f) : 76f;
+            float mw = halfL > 60f ? 240f : 192f;
+            float mh = halfL > 60f ? Mathf.Clamp(mw * (halfW / halfL), 116f, 152f) : 76f;
             var r = new Rect(Screen.width - mw - 10f, Screen.height - mh - 10f, mw, mh);
+            LastMinimapRect = r;
             TrackPointer(r);
-            DrawBox(r, new Color(0.08f, 0.10f, 0.11f, 0.92f));
+            DrawBox(r, new Color(0.08f, 0.10f, 0.11f, 0.94f));
             bool spectatorReveal = scene.IsSpectator || (scene.IsDeveloperControlsAllowed && scene.DevRevealAllFoW);
+
+            Vector2 MinimapToWorld(Vector2 guiPos)
+            {
+                float u = Mathf.Clamp01((guiPos.x - r.x) / Mathf.Max(1f, r.width));
+                float v = Mathf.Clamp01((guiPos.y - r.y) / Mathf.Max(1f, r.height));
+                return new Vector2(Mathf.Lerp(-halfL, halfL, u), Mathf.Lerp(halfW, -halfW, v));
+            }
+
+            Event ev = Event.current;
+            if (ev != null && ev.button == 0)
+            {
+                if (ev.type == EventType.MouseDown && r.Contains(ev.mousePosition))
+                {
+                    IsDraggingMinimap = true;
+                    PointerOverUi = true;
+                    scene.CenterCameraAtWorld(MinimapToWorld(ev.mousePosition));
+                    ev.Use();
+                }
+                else if (IsDraggingMinimap && ev.type == EventType.MouseDrag)
+                {
+                    PointerOverUi = true;
+                    scene.CenterCameraAtWorld(MinimapToWorld(ev.mousePosition));
+                    ev.Use();
+                }
+                else if (IsDraggingMinimap && ev.type == EventType.MouseUp)
+                {
+                    PointerOverUi = true;
+                    scene.CenterCameraAtWorld(MinimapToWorld(ev.mousePosition));
+                    IsDraggingMinimap = false;
+                    ev.Use();
+                }
+            }
+            if (IsDraggingMinimap)
+            {
+                if (!Input.GetMouseButton(0))
+                {
+                    IsDraggingMinimap = false;
+                }
+                else
+                {
+                    PointerOverUi = true;
+                    if (ev != null && ev.type == EventType.Repaint)
+                    {
+                        scene.CenterCameraAtWorld(MinimapToWorld(ev.mousePosition));
+                    }
+                }
+            }
 
             void Dot(float wx, float wy, float sz, Color c)
             {
@@ -1294,6 +1387,23 @@ namespace Moba.LaneSlice
                     ? Color.yellow
                     : (h.team == LaneTeam.Blue ? new Color(0.35f, 0.78f, 1f) : new Color(1f, 0.42f, 0.25f));
                 Dot(h.x, h.y, 7f, hc);
+            }
+
+            if (scene.TryGetCameraViewportWorldBounds(out Vector2 vpMin, out Vector2 vpMax))
+            {
+                float u0 = Mathf.Clamp01(Mathf.InverseLerp(-halfL, halfL, vpMin.x));
+                float u1 = Mathf.Clamp01(Mathf.InverseLerp(-halfL, halfL, vpMax.x));
+                float v0 = Mathf.Clamp01(1f - Mathf.InverseLerp(-halfW, halfW, vpMax.y));
+                float v1 = Mathf.Clamp01(1f - Mathf.InverseLerp(-halfW, halfW, vpMin.y));
+                float x0 = r.x + u0 * r.width;
+                float y0 = r.y + v0 * r.height;
+                float vw = Mathf.Max(6f, (u1 - u0) * r.width);
+                float vh = Mathf.Max(6f, (v1 - v0) * r.height);
+                Color vpCol = new Color(0.96f, 0.94f, 0.80f, 0.85f);
+                DrawBox(new Rect(x0, y0, vw, 1.5f), vpCol);
+                DrawBox(new Rect(x0, y0 + vh - 1.5f, vw, 1.5f), vpCol);
+                DrawBox(new Rect(x0, y0, 1.5f, vh), vpCol);
+                DrawBox(new Rect(x0 + vw - 1.5f, y0, 1.5f, vh), vpCol);
             }
             _ = enemy;
         }

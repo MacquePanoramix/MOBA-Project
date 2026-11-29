@@ -69,6 +69,7 @@ namespace Moba.LaneSlice
         private bool headlessMode;
         private string perfBenchOutPath;
         private string uiShotsOutDir;
+        private string v041ShotsOutDir;
         private bool benchMeasureActive;
         private float benchUpdateMsAccum;
         private float benchOnGuiMsAccum;
@@ -208,6 +209,10 @@ namespace Moba.LaneSlice
                 {
                     uiShotsOutDir = args[i + 1];
                 }
+                else if (string.Equals(args[i], "-v041Shots", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    v041ShotsOutDir = args[i + 1];
+                }
             }
 
             if (!string.IsNullOrEmpty(tcpHostBind))
@@ -229,6 +234,10 @@ namespace Moba.LaneSlice
             else if (!string.IsNullOrEmpty(uiShotsOutDir) && !headlessMode)
             {
                 StartCoroutine(RunUiShotsRoutine(uiShotsOutDir));
+            }
+            else if (!string.IsNullOrEmpty(v041ShotsOutDir) && !headlessMode)
+            {
+                StartCoroutine(RunV041PlayabilityShotsRoutine(v041ShotsOutDir));
             }
         }
 
@@ -394,7 +403,7 @@ namespace Moba.LaneSlice
             hud.SettingsOpen = false;
             hud.ItemCompendiumOpen = false;
             hud.DebugBarOpen = selectedMatchMode == MatchModeId.SylvanMeridian_6v6;
-            if (localActorHeroId == 0) world.CameraLocked = false;
+            world.CameraLocked = false;
             world.RebuildMap(match.Map);
 
             LaneSnapshot snap = match.Snapshot();
@@ -704,6 +713,7 @@ namespace Moba.LaneSlice
             draggingSelectionBox = false;
             hud.SettingsOpen = false;
             hud.ItemCompendiumOpen = false;
+            world.CameraLocked = false;
             var map = new LaneMap(activeTuning);
             world.RebuildMap(map);
             cliStatus = $"Guest match started ({LaneNames.ShortName(guestHero)} vs {LaneNames.ShortName(hostHero)})";
@@ -756,6 +766,7 @@ namespace Moba.LaneSlice
             draggingSelectionBox = false;
             hud.SettingsOpen = false;
             hud.ItemCompendiumOpen = false;
+            world.CameraLocked = false;
             world.RebuildMap(match.Map);
 
             if (link.ConnectedPeerCount <= 1 && peerToActorHeroId.Count <= 1)
@@ -875,6 +886,7 @@ namespace Moba.LaneSlice
                 {
                     HandleMatchInput();
                 }
+                world.SuppressEdgeScroll = hud.ShopOpen || hud.HeroSheetOpen || hud.ItemCompendiumOpen || hud.SettingsOpen || hud.IsDraggingMinimap;
                 world.TickFrame(mainCam, Time.deltaTime);
                 hud.TickPopups(Time.deltaTime);
             }
@@ -931,7 +943,12 @@ namespace Moba.LaneSlice
             if (WasCommandPressed(ControlCommand.ToggleCameraLock, checkAvailable: false)) ToggleCameraLock();
             if (IsCommandHeld(ControlCommand.CenterCamera, checkAvailable: false) && latestSnap != null)
             {
-                world.CenterCameraOnHero(FindHero(latestSnap, localTeam));
+                world.CenterCameraOnHero(FindLocalHero(latestSnap));
+            }
+            if (hud.IsDraggingMinimap)
+            {
+                draggingSelectionBox = false;
+                return;
             }
 
             bool hasPoint = RaycastCursorGround(out Vector2 cursorGround);
@@ -1270,6 +1287,43 @@ namespace Moba.LaneSlice
             }
         }
 
+        public void CenterCameraAtWorld(Vector2 pos) => world?.CenterCameraAt(pos);
+
+        public bool TryGetCameraViewportWorldBounds(out Vector2 minWorld, out Vector2 maxWorld)
+        {
+            minWorld = Vector2.zero;
+            maxWorld = Vector2.zero;
+            if (mainCam == null || world == null) return false;
+            float planeY = world.WorldOffset.y + world.CamFocus.y;
+            var plane = new Plane(Vector3.up, new Vector3(0f, planeY, 0f));
+            Vector2 off2 = new Vector2(world.WorldOffset.x, world.WorldOffset.z);
+            float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+            int hits = 0;
+            for (int cy = 0; cy <= 1; cy++)
+            {
+                for (int cx = 0; cx <= 1; cx++)
+                {
+                    Ray r = mainCam.ViewportPointToRay(new Vector3(cx, cy, 0f));
+                    if (plane.Raycast(r, out float enter) && enter > 0f && enter < 500f)
+                    {
+                        Vector3 p = r.GetPoint(enter);
+                        Vector2 lp = new Vector2(p.x - off2.x, p.z - off2.y);
+                        if (lp.x < minX) minX = lp.x;
+                        if (lp.x > maxX) maxX = lp.x;
+                        if (lp.y < minZ) minZ = lp.y;
+                        if (lp.y > maxZ) maxZ = lp.y;
+                        hits++;
+                    }
+                }
+            }
+            if (hits < 4) return false;
+            float halfL = ActiveMapHalfLength;
+            float halfW = ActiveMapHalfWidth;
+            minWorld = new Vector2(Mathf.Clamp(minX, -halfL, halfL), Mathf.Clamp(minZ, -halfW, halfW));
+            maxWorld = new Vector2(Mathf.Clamp(maxX, -halfL, halfL), Mathf.Clamp(maxZ, -halfW, halfW));
+            return maxWorld.x > minWorld.x && maxWorld.y > minWorld.y;
+        }
+
         private void ApplyLocalSnapshot(LaneSnapshot snap)
         {
             latestSnap = snap;
@@ -1277,7 +1331,7 @@ namespace Moba.LaneSlice
             bool autoSelect = settingsStore != null && settingsStore.Data.rtsAutoSelectSummons;
             rtsSelection.SyncWithSnapshot(snap, localTeam, rtsActive, autoSelect);
             bool revealAll = IsSpectator || (IsDeveloperControlsAllowed && DevRevealAllFoW);
-            world.ApplySnapshot(snap, localTeam, ActiveTuning, hoveredEntityId, rtsActive ? rtsSelection.SelectedUnitIds : null, revealAll);
+            world.ApplySnapshot(snap, localTeam, ActiveTuning, hoveredEntityId, rtsActive ? rtsSelection.SelectedUnitIds : null, revealAll, localActorHeroId);
             hud.PushSnapshot(snap, localTeam, hoveredEntityId);
         }
 
@@ -1736,6 +1790,109 @@ namespace Moba.LaneSlice
             yield return new WaitForSeconds(0.95f);
             yield return new WaitForEndOfFrame();
             CaptureScreenPng(Path.Combine(outDir, "06_hero_guide.png"));
+
+            Application.Quit(0);
+        }
+
+        private IEnumerator RunV041PlayabilityShotsRoutine(string outDir)
+        {
+            if (!Directory.Exists(outDir)) Directory.CreateDirectory(outDir);
+            localPick = LaneHeroId.Miravel;
+            botOrRemotePick = LaneHeroId.Ogre;
+            selectedMatchMode = MatchModeId.SylvanMeridian_6v6;
+            ApplyRosterPreset(RosterPresetKind.OneVsOne);
+            StartPractice();
+            hud.DebugBarOpen = false;
+            yield return null;
+            yield return null;
+
+            // 1. Unlocked camera centered on Miravel at Blue Base + Minimap viewport
+            if (world.CameraLocked) throw new InvalidOperationException("v0.4.1 camera must start unlocked for conventional heroes.");
+            yield return new WaitForEndOfFrame();
+            CaptureScreenPng(Path.Combine(outDir, "01_sylvan_spawn_unlocked_cam.png"));
+
+            // 2. Smooth 4-dir pan + Top lane view (viewport rectangle moved to Top Left)
+            world.ApplyCameraPanInput(new Vector2(0.3f, 1.0f), 0.35f);
+            world.CenterCameraAt(new Vector2(-28f, 52f));
+            yield return null;
+            yield return new WaitForEndOfFrame();
+            CaptureScreenPng(Path.Combine(outDir, "02_sylvan_top_lane_cam.png"));
+
+            // 3. Minimap-repositioned Bot lane view (viewport rectangle moved to Bot Right)
+            world.CenterCameraAt(new Vector2(36f, -52f));
+            yield return null;
+            yield return new WaitForEndOfFrame();
+            CaptureScreenPng(Path.Combine(outDir, "03_sylvan_bot_lane_cam.png"));
+
+            // 4. Advance past 1:00 (waves + camps spawned), place Miravel in Top lane & verify local Q orb spawn
+            if (match != null)
+            {
+                for (int s = 0; s < 500; s++) match.Tick(0.25f);
+                match.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.LevelAbility, param = (int)LaneAbilitySlot.Q });
+                match.TeleportHeroForTest(1, new Vector2(-22f, 52f));
+                for (int s = 0; s < 35; s++)
+                {
+                    match.Tick(0.25f);
+                    if (match.Snapshot().orbs.Count > 0) break;
+                }
+                LaneSnapshot orbSnap = match.Snapshot();
+                ApplyLocalSnapshot(orbSnap);
+                world.CenterCameraOnHero(FindLocalHero(orbSnap));
+            }
+            yield return new WaitForSeconds(0.15f);
+            yield return new WaitForEndOfFrame();
+            CaptureScreenPng(Path.Combine(outDir, "04_sylvan_miravel_top_orb.png"));
+
+            // 5. Jungle monster silhouettes, HP bars & synchronized attack/slam telegraph
+            if (match != null)
+            {
+                LaneSnapshot ms0 = match.Snapshot();
+                MonsterSnap pickMon = null;
+                for (int i = 0; i < ms0.monsters.Count; i++)
+                {
+                    MonsterSnap cand = ms0.monsters[i];
+                    if (cand.hp > 0f && (cand.isBuff || cand.archetype == MonsterArchetype.HeavySolo))
+                    {
+                        pickMon = cand;
+                        break;
+                    }
+                }
+                if (pickMon != null)
+                {
+                    match.TeleportHeroForTest(1, new Vector2(pickMon.x - 1.9f, pickMon.y));
+                    match.DealDirectMonsterDamageForTest(pickMon.id, 1, 25f);
+                    for (int t = 0; t < 10; t++)
+                    {
+                        match.Tick(0.05f);
+                        LaneSnapshot stepSnap = match.Snapshot();
+                        for (int m = 0; m < stepSnap.monsters.Count; m++)
+                        {
+                            if (stepSnap.monsters[m].id == pickMon.id && (stepSnap.monsters[m].slamWindup || stepSnap.monsters[m].attacking))
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    LaneSnapshot monSnap = match.Snapshot();
+                    ApplyLocalSnapshot(monSnap);
+                    world.CenterCameraAt(new Vector2(pickMon.x, pickMon.y));
+                }
+            }
+            yield return new WaitForSeconds(0.20f);
+            yield return new WaitForEndOfFrame();
+            CaptureScreenPng(Path.Combine(outDir, "05_sylvan_jungle_monsters_hp.png"));
+
+            // 6. Standard Starters 350g in Fountain Shop
+            if (match != null)
+            {
+                match.TeleportHeroForTest(1, match.Map.FountainPos(LaneTeam.Blue));
+                ApplyLocalSnapshot(match.Snapshot());
+            }
+            hud.ShopOpen = true;
+            hud.BenchSelectShopItem(LaneItemIds.WoodlandSalve, ItemBrowseTab.Starters, ItemStatFilter.None, "");
+            yield return new WaitForSeconds(0.20f);
+            yield return new WaitForEndOfFrame();
+            CaptureScreenPng(Path.Combine(outDir, "06_sylvan_standard_starters_350g.png"));
 
             Application.Quit(0);
         }

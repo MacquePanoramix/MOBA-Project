@@ -47,6 +47,11 @@ namespace Moba.LaneSlice
             public float attackDamage;
             public float attackRange = 1.65f;
             public float attackCooldown;
+            public bool attackWindingUp;
+            public float attackWindupTimer;
+            public float attackWindupDuration = 0.34f;
+            public float attackRecoverTimer;
+            public bool isRanged;
             public float moveSpeed = 2.0f;
             public float radius = 0.48f;
             public float goldReward;
@@ -322,6 +327,8 @@ namespace Moba.LaneSlice
                 maxHp = hp,
                 attackDamage = dmg,
                 attackRange = range,
+                isRanged = range > 2.4f,
+                attackWindupDuration = range > 2.4f ? 0.30f : 0.34f,
                 moveSpeed = speed,
                 radius = radius,
                 goldReward = gold,
@@ -444,6 +451,7 @@ namespace Moba.LaneSlice
 
                 if (m.attackCooldown > 0f) m.attackCooldown = Mathf.Max(0f, m.attackCooldown - dt);
                 if (m.slamCooldown > 0f) m.slamCooldown = Mathf.Max(0f, m.slamCooldown - dt);
+                if (m.attackRecoverTimer > 0f) m.attackRecoverTimer = Mathf.Max(0f, m.attackRecoverTimer - dt);
 
                 if (m.isRiverWanderer)
                 {
@@ -453,11 +461,56 @@ namespace Moba.LaneSlice
 
                 if (m.slamWindupTimer > 0f)
                 {
+                    m.attackWindingUp = false;
                     m.motor.Stop();
                     m.slamWindupTimer -= dt;
                     if (m.slamWindupTimer <= 0f)
                     {
                         ExecuteMonsterSlam(m);
+                        m.attackRecoverTimer = 0.32f;
+                    }
+                    continue;
+                }
+
+                if (m.attackWindingUp)
+                {
+                    m.motor.Stop();
+                    HeroState windupTarget = FindHeroById(m.aggroHeroId);
+                    if (windupTarget != null && windupTarget.phase != LanePhase.Dead)
+                    {
+                        m.motor.TurnToward(windupTarget.motor.Position, new MovementTuning { TurnRate = 480f }, dt);
+                    }
+                    m.attackWindupTimer -= dt;
+                    if (m.attackWindupTimer <= 0f)
+                    {
+                        m.attackWindingUp = false;
+                        m.attackRecoverTimer = 0.28f;
+                        m.attackCooldown = m.isRanged ? 1.25f : 1.15f;
+                        if (windupTarget != null && windupTarget.phase != LanePhase.Dead)
+                        {
+                            if (m.isRanged)
+                            {
+                                projectiles.Add(new ProjectileState
+                                {
+                                    id = AllocId(),
+                                    team = windupTarget.team == LaneTeam.Blue ? LaneTeam.Red : LaneTeam.Blue,
+                                    kind = LaneProjKind.MonsterBolt,
+                                    sourceHeroId = 0,
+                                    pos = m.motor.Position,
+                                    speed = 10.5f,
+                                    damage = m.attackDamage,
+                                    isMagic = false,
+                                    targetKind = LaneTargetKind.Hero,
+                                    targetId = windupTarget.id,
+                                    lastKnownTarget = windupTarget.motor.Position,
+                                });
+                            }
+                            else
+                            {
+                                DealDamageToHero(windupTarget, m.attackDamage, isMagic: false, isTrueDamage: false,
+                                    attackerHeroId: 0, attackerTeam: LaneTeam.Red, triggerMiravelWard: false, flags: DamageFlags.None);
+                            }
+                        }
                     }
                     continue;
                 }
@@ -515,6 +568,8 @@ namespace Moba.LaneSlice
                     m.provoked = false;
                     m.aggroHeroId = 0;
                     m.slamWindupTimer = 0f;
+                    m.attackWindingUp = false;
+                    m.attackRecoverTimer = 0f;
                     continue;
                 }
 
@@ -523,6 +578,7 @@ namespace Moba.LaneSlice
                 {
                     m.motor.Stop();
                     m.motor.TurnToward(target.motor.Position, new MovementTuning { TurnRate = 420f }, dt);
+                    if (m.attackRecoverTimer > 0f) continue;
 
                     if (m.hasSlam && m.slamCooldown <= 0f)
                     {
@@ -532,9 +588,8 @@ namespace Moba.LaneSlice
                     }
                     else if (m.attackCooldown <= 0f)
                     {
-                        m.attackCooldown = 1.15f;
-                        DealDamageToHero(target, m.attackDamage, isMagic: false, isTrueDamage: false,
-                            attackerHeroId: 0, attackerTeam: LaneTeam.Red, triggerMiravelWard: false, flags: DamageFlags.None);
+                        m.attackWindingUp = true;
+                        m.attackWindupTimer = m.attackWindupDuration;
                     }
                 }
                 else

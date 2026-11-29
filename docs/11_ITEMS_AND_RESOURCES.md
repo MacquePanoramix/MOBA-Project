@@ -163,3 +163,18 @@ Designed around Part 9 principles (clear fantasies, reusing approved components,
   - `306` **Companion's Lantern** (`350g`): `+70 HP, +0.20 MS`; **Guiding Flame** + **Guiding Light** (`~70%` clean solo income via charge-shared allied last-hit assists, suppressed on dual-Lantern carriers or excessive personal CS `> 3.5 / 2m`) + shared **Woodland Mastery** / **Nature's Remedy**.
   - `307` **Forester's Hatchet** (`350g`): `+12 AD, +2.0 HP/s`; **Bountiful Harvest** Safe-camp farming momentum (`+5%..+20%` stackable monster efficiency) + lane minion anti-poaching safeguard + shared **Woodland Mastery** / **Nature's Remedy**.
   - `308` **Pathfinder's Compass** (`350g`): `+0.30 MS, +15 AH`; **Trailblazer** river/gank mobility + Advanced jungle & river affinity + lane safeguard + shared **Woodland Mastery** / **Nature's Remedy**.
+
+---
+
+## 9. `v0.4.1` Mode-Aware Starter Adaptation (`301–305` Standard `350g` vs. Quick Testing Preserved)
+
+> **Status (`Provisional`):** Standard modes start heroes with `350g` (`startingGold = 350`) while `QuickTesting_WoodlandLane` keeps its legacy `180g–250g` starter economy. Mode-aware resolution via `LaneItems.TryGet(id, out def, isStandardMode)`, `ResolvePurchase`, `BuildRecipeTree`, and `ResolveAutoPurchase` keeps both rulesets coherent across simulation, Shop Grid/Inspector, Recipe Tree, and Item Compendium:
+
+| ID | Name | Quick Testing (`180–250g`) | Standard Modes (`350g`, `v0.4.1` Provisional Override) |
+| --- | --- | --- | --- |
+| `301` | Woodland Salve | `180g` (`+75 HP`, **Moss Mend** `+4.5 HP/s`) | `350g` (`+140 HP, +2.0 HP/s`, **Moss Mend** `+6.5 HP/s` out of combat `5s`) |
+| `302` | Miner's Hatchet | `200g` (`+10 AD`, **Cleaver** `+18` vs minions) | `350g` (`+18 AD, +70 HP`, **Cleaver** `+26` flat physical dmg vs minions) |
+| `303` | Brawler's Buckler | `220g` (`+80 HP, +12 Arm`, **Sturdy** `-6`) | `350g` (`+150 HP, +18 Arm`, **Sturdy** `-10` dmg vs minions & hero basics, min `1`) |
+| `304` | Mana Dew Vial | `200g` (`+90 Mana, +1.2 MP/s`, **Dew Sip** `+1.5`) | `350g` (`+160 MaxMana, +2.4 Mana/s, +65 HP`, **Dew Sip** `+2.6 Mana/s` out of combat `5s`) |
+| `305` | Vitality Vest | `250g` (`+160 HP, +1.5 HP/s`) | `350g` (`+260 HP, +3.0 HP/s, +8 Arm, +8 MR`) |
+| `306–308` | Standard Role Starters | `350g` (unchanged) | `350g` (unchanged: Companion's Lantern, Forester's Hatchet, Pathfinder's Compass) |

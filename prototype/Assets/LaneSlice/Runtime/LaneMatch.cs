@@ -246,6 +246,7 @@ namespace Moba.LaneSlice
             public MovementMotor motor;
             public float hp;
             public float maxHp;
+            public float attackDamage;
             public float attackCooldown;
             public float attackWindup;
             public bool windingUp;
@@ -1449,7 +1450,7 @@ namespace Moba.LaneSlice
                 return false;
             }
             int goldInt = Mathf.FloorToInt(h.goldExact);
-            PurchasePlan plan = LaneItems.ResolvePurchase(itemId, h.items, goldInt);
+            PurchasePlan plan = LaneItems.ResolvePurchase(itemId, h.items, goldInt, tuning.isStandardMode);
             if (!plan.ValidItem)
             {
                 reason = plan.Reason;
@@ -1553,13 +1554,13 @@ namespace Moba.LaneSlice
             }
 
             int goldInt = Mathf.FloorToInt(h.goldExact);
-            if (LaneItems.TryGet(itemId, out LaneItemDef rawDef) && rawDef.IsStarter && tuning.isStandardMode)
+            if (LaneItems.TryGet(itemId, out LaneItemDef rawDef, tuning.isStandardMode) && rawDef.IsStarter && tuning.isStandardMode)
             {
                 bool boughtStarter = TryBuyItem(h, rawDef.Id, out reason);
                 if (boughtStarter) boughtIds.Add(rawDef.Id);
                 return boughtStarter;
             }
-            AutoPurchasePlan auto = LaneItems.ResolveAutoPurchase(itemId, h.items, goldInt);
+            AutoPurchasePlan auto = LaneItems.ResolveAutoPurchase(itemId, h.items, goldInt, tuning.isStandardMode);
             if (!auto.ValidItem || !auto.CanBuyAnything)
             {
                 reason = auto.Reason;
@@ -1612,7 +1613,7 @@ namespace Moba.LaneSlice
                 return false;
             }
             int itemId = h.items[slotIndex];
-            if (itemId == 0 || !LaneItems.TryGet(itemId, out LaneItemDef item))
+            if (itemId == 0 || !LaneItems.TryGet(itemId, out LaneItemDef item, tuning.isStandardMode))
             {
                 reason = "Slot is empty.";
                 return false;
@@ -3095,6 +3096,14 @@ namespace Moba.LaneSlice
                     returning = mon.returning,
                     slamWindup = mon.slamWindupTimer > 0f,
                     slamProgress = mon.slamWindupTimer > 0f ? 1f - Mathf.Clamp01(mon.slamWindupTimer / Mathf.Max(0.1f, mon.slamWindupDuration)) : 0f,
+                    speed = mon.motor.Speed,
+                    attacking = mon.attackWindingUp,
+                    attackProgress = mon.attackWindingUp ? 1f - Mathf.Clamp01(mon.attackWindupTimer / Mathf.Max(0.05f, mon.attackWindupDuration)) : 0f,
+                    recovering = mon.attackRecoverTimer > 0f,
+                    isRanged = mon.isRanged,
+                    slamX = mon.slamCenter.x,
+                    slamY = mon.slamCenter.y,
+                    slamRadius = mon.slamRadius,
                     x = mon.motor.Position.x,
                     y = mon.motor.Position.y,
                     headingDeg = mon.motor.HeadingDegrees,

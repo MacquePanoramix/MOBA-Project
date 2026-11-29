@@ -251,12 +251,16 @@ namespace Moba.LaneSlice
             return false;
         }
 
-        public static void FilterItems(ItemBrowseTab tab, ItemStatFilter statFilter, string searchQuery, List<LaneItemDef> results)
+        public static void FilterItems(ItemBrowseTab tab, ItemStatFilter statFilter, string searchQuery, List<LaneItemDef> results, bool isStandardMode = false)
         {
             results.Clear();
             for (int i = 0; i < LaneItems.Catalog.Length; i++)
             {
                 LaneItemDef item = LaneItems.Catalog[i];
+                if (isStandardMode && item.IsStarter)
+                {
+                    LaneItems.TryGet(item.Id, out item, isStandardMode: true);
+                }
                 if (!MatchesTab(in item, tab)) continue;
                 if (!MatchesStatFilters(in item, statFilter)) continue;
                 if (!MatchesSearch(in item, searchQuery)) continue;

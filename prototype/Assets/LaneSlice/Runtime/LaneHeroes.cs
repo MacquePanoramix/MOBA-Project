@@ -82,7 +82,7 @@ namespace Moba.LaneSlice
             for (int i = -1; i < h.items.Length; i++)
             {
                 int slotItemId = i < 0 ? h.starterItemId : h.items[i];
-                if (slotItemId == 0 || !LaneItems.TryGet(slotItemId, out LaneItemDef item)) continue;
+                if (slotItemId == 0 || !LaneItems.TryGet(slotItemId, out LaneItemDef item, tuning.isStandardMode)) continue;
                 itemHp += item.AddMaxHp;
                 itemAd += item.AddAttackDamage;
                 itemAs += item.AddAttackSpeed;

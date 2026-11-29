@@ -44,6 +44,11 @@ namespace Moba.LaneSlice
         PlaceSentryWard = 21,
         AttackMonster = 22,
         AttackWard = 23,
+        DevGrantGold = 24,
+        DevGrantXp = 25,
+        DevResetCooldowns = 26,
+        DevSpawnWave = 27,
+        DevSpawnObjective = 28,
     }
 
     public enum LaneStructureKind : byte

@@ -32,7 +32,7 @@
 | **Stage F.5** | Clear Top/Mid/Bot base entrances, continuous paved lane roads, aligned structures (`T1–T3` & Barracks), open jungle-lane links & `09_runtime_minion_routes.png` overlay | `build_battlefield_v2.py` + `ExportRuntimeMinionRoutes` + `RunAllChecks` | **Done (`76/76` checks passed)** |
 | **Stage G** | Major Neutral Objectives (**Siege** North `20:00`, **Prosperity** South `10:00`) + 99% Killer Claim & Binary Hero Contest Capture State Machine | All 13 Section 76 capture test cases in Unity | **Done (`89/89` checks passed)** |
 | **Stage H** | Standard 1-Lane & Standard 2-Lane battlefields, Flexible Rosters (`1v1/2v2/HvB/BvB/Mixed/Spectate`), Multi-Peer `TcpLaneLink` & `RelayLaneLink` (`512 KB` GZip codec) | `LaneMultiPeerNetChecks` + Quick Testing preservation | **Done (`95/95` checks passed)** |
-| **Stage I** | FoW-respecting Hero-Specific Bots (lane/wave/combo/shop/jungle/ward/capture), Spectator Mode & Developer Controls (`[F9]`) | Automated BvB runs + Dev panel verification | Pending |
+| **Stage I** | FoW-respecting Hero-Specific Bots (lane/wave/combo/shop/jungle/ward/capture), Spectator Mode & Developer Controls (`[F9]`) | Automated BvB runs + Dev panel verification | **Done (`99/99` checks passed)** |
 | **Stage J** | Deep Economy & Combat Stress Audits, `RunBalanceExperiments`, `RunPreviewPerfBench`, `BuildWindows`, 1v1 & 2v2 Smoke Tests, `v0.4.0` Release & Docs | Full Unity logs read + Section 83 Final Report | Pending |
 
 ---

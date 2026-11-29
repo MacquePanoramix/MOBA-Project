@@ -554,12 +554,14 @@ namespace Moba.LaneSlice
 
         private void DrawWorldBars(Camera cam, HeroSnap local)
         {
+            bool revealAll = scene.IsSpectator || (scene.IsDeveloperControlsAllowed && scene.DevRevealAllFoW);
             // Heroes
             for (int i = 0; i < snap.heroes.Count; i++)
             {
                 HeroSnap h = snap.heroes[i];
                 if (h.phase == LanePhase.Dead) continue;
-                if (h.invisible && h.team != localTeam) continue;
+                bool heroVis = revealAll || h.team == localTeam || (localTeam == LaneTeam.Blue ? h.visibleToBlue : h.visibleToRed);
+                if (!heroVis || (h.invisible && h.team != localTeam && !revealAll)) continue;
 
                 Vector3 scr = cam.WorldToScreenPoint(new Vector3(h.x, h.elevation + 2.25f, h.y));
                 if (scr.z <= 0f) continue;
@@ -632,6 +634,8 @@ namespace Moba.LaneSlice
             for (int i = 0; i < snap.minions.Count; i++)
             {
                 MinionSnap m = snap.minions[i];
+                bool minionVis = revealAll || m.team == localTeam || (localTeam == LaneTeam.Blue ? m.visibleToBlue : m.visibleToRed);
+                if (!minionVis) continue;
                 Vector3 scr = cam.WorldToScreenPoint(new Vector3(m.x, scene.SampleMapElevation(m.x, m.y) + 1.35f, m.y));
                 if (scr.z <= 0f) continue;
                 bool hovered = m.id == hoveredId;
@@ -813,9 +817,45 @@ namespace Moba.LaneSlice
                 }
             }
 
+            if (scene.IsSpectator && !snap.gameOver)
+            {
+                float specW = Mathf.Min(920f, Screen.width - 20f);
+                float specY = snap.isStandardMode ? 100f : 50f;
+                var sr = new Rect((Screen.width - specW) * 0.5f, specY, specW, 30f);
+                TrackPointer(sr);
+                DrawBox(sr, new Color(0.08f, 0.13f, 0.18f, 0.92f));
+                GUILayout.BeginArea(new Rect(sr.x + 6f, sr.y + 3f, sr.width - 12f, sr.height - 6f));
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("<b><color=#88e2ff>SPECTATOR</color></b>", GUILayout.Width(80f));
+                for (int i = 0; i < snap.heroes.Count; i++)
+                {
+                    HeroSnap h = snap.heroes[i];
+                    string tag = h.team == LaneTeam.Blue ? "B" : "R";
+                    GUI.backgroundColor = h.team == LaneTeam.Blue ? new Color(0.32f, 0.72f, 1f) : new Color(1f, 0.45f, 0.40f);
+                    if (GUILayout.Button($"[{tag}] {LaneNames.ShortName(h.heroId)} L{h.level}", GUILayout.Height(22f)))
+                    {
+                        scene.FocusSpectatorHero(h.id);
+                    }
+                }
+                GUI.backgroundColor = Color.white;
+                GUILayout.FlexibleSpace();
+                if (scene.IsDeveloperControlsAllowed)
+                {
+                    foreach (float mult in new[] { 1f, 2f, 4f })
+                    {
+                        GUI.backgroundColor = Mathf.Abs(scene.DevTimeScale - mult) < 0.1f ? new Color(0.95f, 0.80f, 0.40f) : Color.white;
+                        if (GUILayout.Button($"{mult:0}x", GUILayout.Width(34f), GUILayout.Height(22f))) scene.DevTimeScale = mult;
+                    }
+                    GUI.backgroundColor = Color.white;
+                }
+                GUILayout.EndHorizontal();
+                GUILayout.EndArea();
+            }
+
             if (!string.IsNullOrEmpty(snap.banner))
             {
-                var r = new Rect((Screen.width - 520f) * 0.5f, snap.isStandardMode ? 98f : 52f, 520f, 34f);
+                float bY = scene.IsSpectator ? (snap.isStandardMode ? 134f : 84f) : (snap.isStandardMode ? 98f : 52f);
+                var r = new Rect((Screen.width - 520f) * 0.5f, bY, 520f, 34f);
                 DrawBox(r, new Color(0.12f, 0.10f, 0.14f, 0.88f));
                 GUI.Label(new Rect(r.x + 12f, r.y + 6f, r.width - 24f, 24f), $"<b><size=15>{snap.banner}</size></b>");
             }
@@ -1105,29 +1145,76 @@ namespace Moba.LaneSlice
 
         private void DrawDebugBar(HeroSnap self)
         {
-            var r = new Rect(10f, 76f, Mathf.Min(780f, Screen.width - 20f), 32f);
+            if (!scene.IsDeveloperControlsAllowed)
+            {
+                var ro = new Rect(10f, 76f, Mathf.Min(780f, Screen.width - 20f), 30f);
+                TrackPointer(ro);
+                DrawBox(ro, new Color(0.11f, 0.14f, 0.16f, 0.92f));
+                GUILayout.BeginArea(new Rect(ro.x + 8f, ro.y + 4f, ro.width - 16f, ro.height - 6f));
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("<b>[F9] Telemetry:</b> <color=#ffaa77>Dev tools locked in connected multiplayer.</color>");
+                if (self != null)
+                {
+                    GUILayout.Label($"MS:{self.moveSpeed:0.00}  Elev:{self.elevation:+0.00;-0.00;0.00}u  CS:{self.creepScore}");
+                }
+                GUILayout.EndHorizontal();
+                GUILayout.EndArea();
+                return;
+            }
+
+            var r = new Rect(10f, 76f, Mathf.Min(900f, Screen.width - 20f), 62f);
             TrackPointer(r);
-            DrawBox(r, new Color(0.11f, 0.14f, 0.16f, 0.92f));
+            DrawBox(r, new Color(0.10f, 0.13f, 0.16f, 0.94f));
             GUILayout.BeginArea(new Rect(r.x + 8f, r.y + 4f, r.width - 16f, r.height - 8f));
             GUILayout.BeginHorizontal();
-            GUILayout.Label("<b>[F9] Nav/Speed:</b>", GUILayout.Width(104f));
+            GUILayout.Label("<b>[F9] Dev:</b>", GUILayout.Width(68f));
             float activeRef = snap != null && snap.referenceMoveSpeed > 0.1f ? snap.referenceMoveSpeed : scene.ExploreReferenceSpeed;
             foreach (float sp in new[] { 2.20f, 2.40f, 2.67f, 2.90f, 3.75f })
             {
                 GUI.backgroundColor = Mathf.Abs(activeRef - sp) < 0.02f ? new Color(0.95f, 0.80f, 0.40f) : Color.white;
-                if (GUILayout.Button($"{sp:0.00}", GUILayout.Width(44f), GUILayout.Height(22f)))
+                if (GUILayout.Button($"{sp:0.00}", GUILayout.Width(42f), GUILayout.Height(22f)))
                 {
                     scene.SetExploreReferenceSpeed(sp);
                 }
             }
             GUI.backgroundColor = Color.white;
-            if (GUILayout.Button("Cut Tree", GUILayout.Width(72f), GUILayout.Height(22f))) scene.OrderCutNearestTree();
-            if (GUILayout.Button("Regrow Trees", GUILayout.Width(94f), GUILayout.Height(22f))) scene.OrderRegrowAllTrees();
+            GUILayout.Label("Speed:", GUILayout.Width(44f));
+            foreach (float mult in new[] { 1f, 2f, 4f })
+            {
+                GUI.backgroundColor = Mathf.Abs(scene.DevTimeScale - mult) < 0.1f ? new Color(0.45f, 0.85f, 1f) : Color.white;
+                if (GUILayout.Button($"{mult:0}x", GUILayout.Width(30f), GUILayout.Height(22f))) scene.DevTimeScale = mult;
+            }
+            GUI.backgroundColor = scene.DevRevealAllFoW ? new Color(0.95f, 0.85f, 0.35f) : Color.white;
+            if (GUILayout.Button(scene.DevRevealAllFoW ? "FoW:Reveal" : "FoW:Normal", GUILayout.Width(86f), GUILayout.Height(22f)))
+            {
+                scene.DevRevealAllFoW = !scene.DevRevealAllFoW;
+            }
+            GUI.backgroundColor = Color.white;
+            if (GUILayout.Button("Cut Tree", GUILayout.Width(66f), GUILayout.Height(22f))) scene.OrderCutNearestTree();
+            if (GUILayout.Button("Regrow", GUILayout.Width(62f), GUILayout.Height(22f))) scene.OrderRegrowAllTrees();
             if (self != null)
             {
                 string bushTag = self.inBush ? " • <color=#8dff9e>BUSH</color>" : "";
                 string rushTag = self.fountainRushTimer > 0.05f ? $" • <color=#7de0ff>RUSH {self.fountainRushTimer:0.0}s</color>" : "";
                 GUILayout.Label($"MS:{self.moveSpeed:0.00} • Elev:{self.elevation:+0.00;-0.00;0.00}u{bushTag}{rushTag}");
+            }
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(3f);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("+1000g", GUILayout.Width(68f), GUILayout.Height(22f))) scene.IssueDevOrder(LaneOrderKind.DevGrantGold, 1000);
+            if (GUILayout.Button("+1000 XP", GUILayout.Width(74f), GUILayout.Height(22f))) scene.IssueDevOrder(LaneOrderKind.DevGrantXp, 1000);
+            if (GUILayout.Button("Reset CDs", GUILayout.Width(80f), GUILayout.Height(22f))) scene.IssueDevOrder(LaneOrderKind.DevResetCooldowns);
+            if (GUILayout.Button("Spawn Wave", GUILayout.Width(90f), GUILayout.Height(22f))) scene.IssueDevOrder(LaneOrderKind.DevSpawnWave);
+            if (GUILayout.Button("Spawn Siege", GUILayout.Width(92f), GUILayout.Height(22f))) scene.IssueDevOrder(LaneOrderKind.DevSpawnObjective, 0);
+            if (GUILayout.Button("Spawn Prosperity", GUILayout.Width(116f), GUILayout.Height(22f))) scene.IssueDevOrder(LaneOrderKind.DevSpawnObjective, 1);
+            GUILayout.FlexibleSpace();
+            if (self != null)
+            {
+                float mins = Mathf.Max(0.25f, Mathf.Max(0f, snap != null ? snap.matchTime : 0f) / 60f);
+                float gpm = self.gold / mins;
+                float xpm = self.xp / mins;
+                GUILayout.Label($"Gold:{self.gold} ({gpm:0}/m) • XP:{Mathf.RoundToInt(self.xp)} ({xpm:0}/m) • CS:{self.creepScore}");
             }
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
@@ -1142,6 +1229,7 @@ namespace Moba.LaneSlice
             var r = new Rect(Screen.width - mw - 10f, Screen.height - mh - 10f, mw, mh);
             TrackPointer(r);
             DrawBox(r, new Color(0.08f, 0.10f, 0.11f, 0.92f));
+            bool spectatorReveal = scene.IsSpectator || (scene.IsDeveloperControlsAllowed && scene.DevRevealAllFoW);
 
             void Dot(float wx, float wy, float sz, Color c)
             {
@@ -1159,7 +1247,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < snap.minions.Count; i++)
             {
                 MinionSnap m = snap.minions[i];
-                bool vis = m.team == localTeam || (localTeam == LaneTeam.Blue ? m.visibleToBlue : m.visibleToRed);
+                bool vis = spectatorReveal || m.team == localTeam || (localTeam == LaneTeam.Blue ? m.visibleToBlue : m.visibleToRed);
                 if (!vis) continue;
                 Dot(m.x, m.y, 3f, m.team == LaneTeam.Blue ? new Color(0.5f, 0.85f, 1f) : new Color(1f, 0.5f, 0.5f));
             }
@@ -1167,14 +1255,14 @@ namespace Moba.LaneSlice
             {
                 MonsterSnap mon = snap.monsters[i];
                 if (mon.hp <= 0f) continue;
-                bool vis = !snap.isStandardMode || (localTeam == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed);
+                bool vis = spectatorReveal || !snap.isStandardMode || (localTeam == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed);
                 Color mc = mon.isRiverWanderer ? new Color(0.35f, 0.92f, 0.96f) : (mon.isBuff ? new Color(0.95f, 0.65f, 0.25f) : new Color(0.60f, 0.72f, 0.45f));
                 Dot(mon.x, mon.y, mon.isBuff || mon.isRiverWanderer ? 5f : 3.5f, vis ? mc : new Color(0.35f, 0.40f, 0.35f, 0.5f));
             }
             for (int i = 0; i < snap.wards.Count; i++)
             {
                 WardSnap w = snap.wards[i];
-                bool vis = w.team == localTeam || (localTeam == LaneTeam.Blue ? w.visibleToBlue : w.visibleToRed);
+                bool vis = spectatorReveal || w.team == localTeam || (localTeam == LaneTeam.Blue ? w.visibleToBlue : w.visibleToRed);
                 if (!vis) continue;
                 Dot(w.x, w.y, 4f, w.isSentry ? new Color(0.55f, 0.65f, 1f) : new Color(0.95f, 0.90f, 0.35f));
             }
@@ -1196,9 +1284,18 @@ namespace Moba.LaneSlice
                 OrbSnap o = snap.orbs[i];
                 Dot(o.x, o.y, 4f, Color.green);
             }
-            if (self != null && self.phase != LanePhase.Dead) Dot(self.x, self.y, 7f, Color.yellow);
-            bool enemyVis = enemy != null && enemy.phase != LanePhase.Dead && (localTeam == LaneTeam.Blue ? enemy.visibleToBlue : enemy.visibleToRed);
-            if (enemyVis) Dot(enemy.x, enemy.y, 7f, new Color(1f, 0.45f, 0.1f));
+            for (int i = 0; i < snap.heroes.Count; i++)
+            {
+                HeroSnap h = snap.heroes[i];
+                if (h.phase == LanePhase.Dead) continue;
+                bool heroVis = spectatorReveal || h.team == localTeam || (localTeam == LaneTeam.Blue ? h.visibleToBlue : h.visibleToRed);
+                if (!heroVis) continue;
+                Color hc = self != null && h.id == self.id
+                    ? Color.yellow
+                    : (h.team == LaneTeam.Blue ? new Color(0.35f, 0.78f, 1f) : new Color(1f, 0.42f, 0.25f));
+                Dot(h.x, h.y, 7f, hc);
+            }
+            _ = enemy;
         }
 
         private void DrawHeroSheetDrawer(HeroSnap liveSelf, bool inMatch)

@@ -88,6 +88,9 @@ namespace Moba.LaneSlice
         public IReadOnlyList<MatchRosterSlot> LobbyRoster => lobbyRoster;
         public int LocalActorHeroId => localActorHeroId;
         public bool IsSpectator => mode != SessionMode.Lobby && localActorHeroId == 0;
+        public bool IsDeveloperControlsAllowed => mode == SessionMode.Practice || (mode == SessionMode.Host && (link == null || link.ConnectedPeerCount == 0));
+        public bool DevRevealAllFoW { get; set; }
+        public float DevTimeScale { get; set; } = 1f;
         public float ExploreReferenceSpeed => exploreReferenceSpeed;
         public LaneTuning ActiveTuning => activeTuning ?? tuning;
         public float ActiveMapHalfLength => match != null && match.Map != null ? match.Map.HalfLength : ActiveTuning.laneHalfLength;
@@ -359,10 +362,14 @@ namespace Moba.LaneSlice
             }
 
             // Determine local player actor (0 = Spectator if all slots are bots!)
+            match.allowDevCheats = true;
+            DevTimeScale = 1f;
             localActorHeroId = 0;
             localTeam = LaneTeam.Blue;
             activeBots.Clear();
             bot = null;
+            int blueBotCount = 0;
+            int redBotCount = 0;
             for (int i = 0; i < lobbyRoster.Count; i++)
             {
                 MatchRosterSlot sl = lobbyRoster[i];
@@ -373,11 +380,14 @@ namespace Moba.LaneSlice
                 }
                 else if (sl.control == RosterControlKind.Bot)
                 {
-                    var b = new LaneBot(sl.team, sl.heroActorId);
+                    int teamIdx = sl.team == LaneTeam.Blue ? blueBotCount++ : redBotCount++;
+                    string lane = AssignBotLane(selectedMatchMode, teamIdx);
+                    var b = new LaneBot(sl.team, sl.heroActorId, lane);
                     activeBots.Add(b);
                     if (bot == null) bot = b;
                 }
             }
+            DevRevealAllFoW = localActorHeroId == 0;
 
             rtsSelection.Reset();
             draggingSelectionBox = false;
@@ -724,14 +734,21 @@ namespace Moba.LaneSlice
 
             localActorHeroId = lobbyRoster[0].heroActorId;
             localTeam = lobbyRoster[0].team;
+            bool hasRemotePeers = link != null && link.ConnectedPeerCount > 0;
+            match.allowDevCheats = !hasRemotePeers;
+            DevTimeScale = 1f;
+            if (hasRemotePeers) DevRevealAllFoW = false;
             activeBots.Clear();
             bot = null;
+            int blueBotIdx = 0;
+            int redBotIdx = 0;
             for (int i = 0; i < lobbyRoster.Count; i++)
             {
                 MatchRosterSlot s = lobbyRoster[i];
                 if (s.control == RosterControlKind.Bot && s.peerId < 0)
                 {
-                    activeBots.Add(new LaneBot(s.team, s.heroActorId));
+                    int teamIdx = s.team == LaneTeam.Blue ? blueBotIdx++ : redBotIdx++;
+                    activeBots.Add(new LaneBot(s.team, s.heroActorId, AssignBotLane(selectedMatchMode, teamIdx)));
                 }
             }
 
@@ -814,10 +831,11 @@ namespace Moba.LaneSlice
             if (mode == SessionMode.Practice || mode == SessionMode.Host)
             {
                 float dt = Mathf.Min(0.1f, Time.deltaTime);
-                simAccum += dt;
+                float timeScale = IsDeveloperControlsAllowed ? Mathf.Clamp(DevTimeScale, 1f, 4f) : 1f;
+                simAccum += dt * timeScale;
                 float step = 1f / Mathf.Max(15f, ActiveTuning.tickHz);
                 int guard = 0;
-                while (simAccum >= step && guard < 4)
+                while (simAccum >= step && guard < 12)
                 {
                     simAccum -= step;
                     guard++;
@@ -1190,6 +1208,53 @@ namespace Moba.LaneSlice
             });
         }
 
+        private static string AssignBotLane(MatchModeId modeId, int teamBotIndex)
+        {
+            if (modeId == MatchModeId.Standard_TwoLane)
+                return (teamBotIndex % 2 == 0) ? "Top" : "Bot";
+            if (modeId == MatchModeId.SylvanMeridian_6v6)
+            {
+                int slot = teamBotIndex % 4;
+                if (slot == 0) return "Top";
+                if (slot == 1) return "Mid";
+                if (slot == 2) return "Bot";
+                return "Jungle";
+            }
+            return "Mid";
+        }
+
+        public void FocusSpectatorHero(int heroActorId)
+        {
+            if (latestSnap == null || world == null) return;
+            for (int i = 0; i < latestSnap.heroes.Count; i++)
+            {
+                if (latestSnap.heroes[i].id == heroActorId)
+                {
+                    world.CenterCameraOnHero(latestSnap.heroes[i]);
+                    return;
+                }
+            }
+        }
+
+        public void IssueDevOrder(LaneOrderKind kind, int param = 0)
+        {
+            if (!IsDeveloperControlsAllowed || match == null) return;
+            int targetActor = localActorHeroId;
+            LaneTeam targetTeam = localTeam;
+            if (targetActor <= 0 && latestSnap != null && latestSnap.heroes.Count > 0)
+            {
+                targetActor = latestSnap.heroes[0].id;
+                targetTeam = latestSnap.heroes[0].team;
+            }
+            match.EnqueueOrApplyOrder(new LaneOrder
+            {
+                actorHeroId = targetActor,
+                team = targetTeam,
+                kind = kind,
+                param = param,
+            });
+        }
+
         public void IssueLocalOrder(LaneOrder order)
         {
             if (IsSpectator) return;
@@ -1211,7 +1276,8 @@ namespace Moba.LaneSlice
             bool rtsActive = IsRtsActiveForCurrentHero;
             bool autoSelect = settingsStore != null && settingsStore.Data.rtsAutoSelectSummons;
             rtsSelection.SyncWithSnapshot(snap, localTeam, rtsActive, autoSelect);
-            world.ApplySnapshot(snap, localTeam, ActiveTuning, hoveredEntityId, rtsActive ? rtsSelection.SelectedUnitIds : null);
+            bool revealAll = IsSpectator || (IsDeveloperControlsAllowed && DevRevealAllFoW);
+            world.ApplySnapshot(snap, localTeam, ActiveTuning, hoveredEntityId, rtsActive ? rtsSelection.SelectedUnitIds : null, revealAll);
             hud.PushSnapshot(snap, localTeam, hoveredEntityId);
         }
 

@@ -385,6 +385,7 @@ namespace Moba.LaneSlice
         private string bannerText = string.Empty;
         private float bannerTimer;
         public bool auditPassiveMinionMarch;
+        public bool allowDevCheats = true;
 
         public LaneTuning Tuning => tuning;
         public LaneMap Map => map;
@@ -1046,6 +1047,40 @@ namespace Moba.LaneSlice
                 float targetRef = order.param > 0 ? order.param / 100f : LaneRulesetPresets.StandardReferenceSpeed;
                 LaneRulesetPresets.ApplyReferenceMoveSpeed(tuning, targetRef);
                 for (int i = 0; i < heroes.Count; i++) RecalcHeroStats(heroes[i], preserveHpRatio: true);
+                return;
+            }
+            if (order.kind == LaneOrderKind.DevGrantGold || order.kind == LaneOrderKind.DevGrantXp ||
+                order.kind == LaneOrderKind.DevResetCooldowns || order.kind == LaneOrderKind.DevSpawnWave ||
+                order.kind == LaneOrderKind.DevSpawnObjective)
+            {
+                if (!allowDevCheats) return;
+                if (order.kind == LaneOrderKind.DevGrantGold)
+                {
+                    resolvedActor.goldExact += order.param > 0 ? order.param : 1000f;
+                }
+                else if (order.kind == LaneOrderKind.DevGrantXp)
+                {
+                    GrantHeroXp(resolvedActor, order.param > 0 ? order.param : 1000f);
+                }
+                else if (order.kind == LaneOrderKind.DevResetCooldowns)
+                {
+                    resolvedActor.cdQ = 0f; resolvedActor.cdW = 0f; resolvedActor.cdE = 0f; resolvedActor.cdR = 0f;
+                    if (resolvedActor.phase != LanePhase.Dead)
+                    {
+                        resolvedActor.hp = resolvedActor.maxHp;
+                        if (resolvedActor.maxMana > 0f) resolvedActor.mana = resolvedActor.maxMana;
+                    }
+                }
+                else if (order.kind == LaneOrderKind.DevSpawnWave)
+                {
+                    waveNumber++;
+                    SpawnWaveForTeam(LaneTeam.Blue);
+                    SpawnWaveForTeam(LaneTeam.Red);
+                }
+                else if (order.kind == LaneOrderKind.DevSpawnObjective)
+                {
+                    ForceSpawnMajorObjectiveForTest(order.param == 0 ? MajorObjectiveKind.Siege : MajorObjectiveKind.Prosperity);
+                }
                 return;
             }
 

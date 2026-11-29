@@ -474,7 +474,8 @@ namespace Moba.LaneSlice
             LaneTeam localTeam,
             LaneTuning tuning,
             int hoveredEntityId,
-            IReadOnlyList<int> selectedUnitIds = null)
+            IReadOnlyList<int> selectedUnitIds = null,
+            bool revealAll = false)
         {
             if (snap == null) return;
 
@@ -506,9 +507,9 @@ namespace Moba.LaneSlice
                     heroVisuals[h.id] = vis;
                 }
 
-                bool visibleToLocal = !snap.isStandardMode || h.team == localTeam ||
+                bool visibleToLocal = revealAll || !snap.isStandardMode || h.team == localTeam ||
                     (localTeam == LaneTeam.Blue ? h.visibleToBlue : h.visibleToRed);
-                bool hiddenEnemy = (h.invisible && h.team != localTeam) || !visibleToLocal;
+                bool hiddenEnemy = (!revealAll && h.invisible && h.team != localTeam) || !visibleToLocal;
                 vis.go.SetActive(h.phase != LanePhase.Dead && !hiddenEnemy);
                 vis.targetPos = ToWorld(h.x, h.y);
                 vis.targetYaw = h.headingDeg;
@@ -603,7 +604,7 @@ namespace Moba.LaneSlice
                     };
                     minionVisuals[m.id] = vis;
                 }
-                bool minVis = !snap.isStandardMode || m.team == localTeam ||
+                bool minVis = revealAll || !snap.isStandardMode || m.team == localTeam ||
                     (localTeam == LaneTeam.Blue ? m.visibleToBlue : m.visibleToRed);
                 vis.go.SetActive(minVis);
                 vis.targetPos = ToWorld(m.x, m.y);
@@ -663,7 +664,7 @@ namespace Moba.LaneSlice
                         mGo.transform.localScale = new Vector3(ms, ms * 1.1f, ms);
                         monsterVisuals[mon.id] = mGo;
                     }
-                    bool monVis = !snap.isStandardMode || (localTeam == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed);
+                    bool monVis = revealAll || !snap.isStandardMode || (localTeam == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed);
                     mGo.SetActive(monVis);
                     mGo.transform.position = Vector3.Lerp(mGo.transform.position, ToWorld(mon.x, mon.y, 0.45f), 0.45f);
                     mGo.transform.rotation = Quaternion.Euler(0f, mon.headingDeg, 0f);
@@ -679,7 +680,7 @@ namespace Moba.LaneSlice
                 {
                     WardSnap w = snap.wards[i];
                     if (w.hp <= 0) continue;
-                    bool vis = !snap.isStandardMode || w.team == localTeam || (localTeam == LaneTeam.Blue ? w.visibleToBlue : w.visibleToRed);
+                    bool vis = revealAll || !snap.isStandardMode || w.team == localTeam || (localTeam == LaneTeam.Blue ? w.visibleToBlue : w.visibleToRed);
                     activeWards.Add(w.id);
                     if (!wardVisuals.TryGetValue(w.id, out GameObject wGo))
                     {

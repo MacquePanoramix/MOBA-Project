@@ -1,0 +1,161 @@
+{
+  "xp_deltas": [
+    0,
+    420,
+    540,
+    640,
+    740,
+    840,
+    980,
+    1080,
+    1180,
+    1260,
+    1340,
+    1360,
+    1380,
+    1400,
+    1420,
+    1440,
+    1480,
+    1540,
+    1600,
+    1660,
+    1720,
+    1820
+  ],
+  "cumulative_xp_by_level": {
+    "1": 0,
+    "2": 420,
+    "3": 960,
+    "4": 1600,
+    "5": 2340,
+    "6": 3180,
+    "7": 4160,
+    "8": 5240,
+    "9": 6420,
+    "10": 7680,
+    "11": 9020,
+    "12": 10380,
+    "13": 11760,
+    "14": 13160,
+    "15": 14580,
+    "16": 16020,
+    "17": 17500,
+    "18": 19040,
+    "19": 20640,
+    "20": 22300,
+    "21": 24020,
+    "22": 25840
+  },
+  "wave_config": {
+    "interval_s": 45.0,
+    "melee": 3,
+    "melee_gold": 18.0,
+    "melee_xp": 48.0,
+    "ranged": 2,
+    "ranged_gold": 22.0,
+    "ranged_xp": 52.0,
+    "catapult_gold": 46.0,
+    "catapult_xp": 82.0,
+    "passive_gold_per_s": 0.62
+  },
+  "solo_laner": {
+    "final_level_70m": 22,
+    "milestones_min": {
+      "L2": 2.1,
+      "L6": 10.4,
+      "L11": 26.1,
+      "L16": 44.1,
+      "L21": 65.1,
+      "L22": 69.6
+    },
+    "item_milestones_min": {
+      "Item1": 11.8,
+      "Item2": 22.9,
+      "Item3": 34.1,
+      "Item4": 45.2,
+      "Item5": 56.9,
+      "Item6": 68.1
+    },
+    "gpm_excluding_kills": 149.1,
+    "gpm_including_kp": 168.1,
+    "passive_share_pct": 25.0,
+    "xpm_total": 369.9
+  },
+  "support_lantern_clean": {
+    "gpm": 99.6,
+    "pct_of_solo_gpm": 66.8,
+    "total_gold_65m": 6475.0
+  },
+  "support_dual_lantern": {
+    "gpm": 63.2,
+    "pct_of_solo_gpm": 42.4,
+    "total_gold_65m": 4110.0
+  },
+  "support_carry_abuse_check": {
+    "gpm": 143.5,
+    "pct_of_solo_gpm": 96.3,
+    "total_gold_65m": 9330.0
+  },
+  "jungle_simulation": {
+    "safe_hatchet": {
+      "clears": 61,
+      "camp_gpm": 152.7,
+      "total_pve_gpm": 189.9,
+      "camp_xpm": 274.8,
+      "wait_time_s": 144.6,
+      "travel_time_s": 1036.2
+    },
+    "safe_compass": {
+      "clears": 61,
+      "camp_gpm": 127.8,
+      "total_pve_gpm": 165.0,
+      "camp_xpm": 230.0,
+      "wait_time_s": 298.7,
+      "travel_time_s": 911.6
+    },
+    "safe_lane_starter": {
+      "clears": 58,
+      "camp_gpm": 121.7,
+      "total_pve_gpm": 158.9,
+      "camp_xpm": 218.9,
+      "wait_time_s": 61.0,
+      "travel_time_s": 1019.7
+    },
+    "adv_compass_realistic_ganks": {
+      "clears": 37,
+      "camp_gpm": 120.7,
+      "total_pve_gpm": 157.9,
+      "camp_xpm": 212.6,
+      "wait_time_s": 504.8,
+      "travel_time_s": 460.2
+    },
+    "adv_compass_pure_pve": {
+      "clears": 39,
+      "camp_gpm": 127.0,
+      "total_pve_gpm": 164.2,
+      "camp_xpm": 223.8,
+      "wait_time_s": 996.1,
+      "travel_time_s": 444.0
+    },
+    "adv_hatchet_pure_pve": {
+      "clears": 39,
+      "camp_gpm": 141.4,
+      "total_pve_gpm": 178.6,
+      "camp_xpm": 249.3,
+      "wait_time_s": 926.5,
+      "travel_time_s": 516.9
+    },
+    "greedy_all10_treecut": {
+      "clears": 66,
+      "camp_gpm": 200.2,
+      "total_pve_gpm": 237.4,
+      "camp_xpm": 356.6,
+      "wait_time_s": 0.0,
+      "travel_time_s": 1154.9
+    },
+    "safe_vs_adv_total_pve_gpm_advantage_pct": 20.3,
+    "safe_vs_adv_camp_gold_advantage_pct": 26.5,
+    "safe_vs_adv_camp_xp_advantage_pct": 29.3
+  }
+}

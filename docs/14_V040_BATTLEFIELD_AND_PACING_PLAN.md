@@ -23,8 +23,8 @@
 
 | Stage | Scope | Target Deliverable / Verification | Status |
 |---|---|---|---|
-| **Stage A** | Baseline audit, research benchmarks & persistent tracker | Baseline `RunAllChecks` passed (`9c22264`); `docs/14_V040_BATTLEFIELD_AND_PACING_PLAN.md` | **Done (at commit)** |
-| **Stage B** | Battlefield V2 terrain refinement + `2.40 u/s` jungle & economy sim | `build_battlefield_v2.py`, `sim_v040_economy.py`, `docs/15_BATTLEFIELD_DESIGN_V2.md`, V2 PNGs + `sylvan_meridian_v2.json` | Pending |
+| **Stage A** | Baseline audit, research benchmarks & persistent tracker | Baseline `RunAllChecks` passed (`9c22264`); `docs/14_V040_BATTLEFIELD_AND_PACING_PLAN.md` | **Done (`89c3aee`)** |
+| **Stage B** | Battlefield V2 terrain refinement + `2.40 u/s` jungle & economy sim | `build_battlefield_v2.py`, `sim_v040_economy.py`, `docs/15_BATTLEFIELD_DESIGN_V2.md`, V2 PNGs + `sylvan_meridian_v2.json` | **Done** |
 | **Stage C** | Generalized N-actor/map architecture, Unity `Sylvan Meridian V2` greybox, elevation, tree regrowth, `2.40 u/s` recalibration | `LaneRuleset`, `LaneMapDefinition`, `LaneNavGrid`, Unity `SylvanMeridianV2` playable exploration & `RunAllChecks` | Pending |
 | **Stage D** | Standard Level 22 (`6/6/6/4` ranks), derived XP & `100/65/45/35/28/24%` share, Gold/TTK economy, Respawn (`10–75s`), `10s` Recall, Fountain, Shop Undo, `-60/-30/0/1:00` Clock | `RunAllChecks` + `LaneStandardPacingChecks` | Pending |
 | **Stage E** | `45s` Waves (`3M + 2R`, Catapult every 4th), Animated Minions (`MinionRig`) & synced projectiles, body-blocking, aggro, Tower ramping & `T1→T2→T3→Rax→T4→Core` progression | Unity checks + live wave/tower verification | Pending |

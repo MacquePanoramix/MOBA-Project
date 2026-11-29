@@ -38,6 +38,8 @@ namespace Moba.LaneSlice
         DestroyTree = 15,
         RegrowTrees = 16,
         SetSpeedPreset = 17,
+        Recall = 18,
+        UndoShop = 19,
     }
 
     public enum LaneStructureKind : byte
@@ -60,6 +62,7 @@ namespace Moba.LaneSlice
         ComboSeq = 5,
         ExecuteDash = 6,
         Dead = 7,
+        Recalling = 8,
     }
 
     public enum LaneAbilitySlot : byte
@@ -112,6 +115,8 @@ namespace Moba.LaneSlice
         OgreQShockwave = 29,
         InsufficientMana = 30,
         BananaCrescent = 31,
+        RecallComplete = 32,
+        FountainLaser = 33,
     }
 
     public enum HeroResourceKind : byte
@@ -696,6 +701,17 @@ namespace Moba.LaneSlice
         public float astralSurgePctManaRegen = 0.007f;
         public float tidecallerMaxMissingManaRegen = 6.0f;
         public float frugalFocusRefundRatio = 0.12f;
+
+        // Stage D: Standard Progression, Bounties, Fountain Laser & Opening Gate Tuning (QuickTesting stays at 1.0x growth)
+        public float levelStatGrowthScale = 1.0f;
+        public float cooldownPerRankScale = 1.0f;
+        public int baseKillGold = 210;
+        public float assistPoolRatio = 0.50f;
+        public float assistWindowSeconds = 12.0f;
+        public int shutdownStepGold = 75;
+        public int shutdownMaxBonus = 450;
+        public float fountainLaserDps = 880f;
+        public float baseGateClampRadius = 35.0f;
     }
 
     [Serializable]
@@ -885,6 +901,14 @@ namespace Moba.LaneSlice
         public float elevation;
         public float fountainRushTimer;
         public bool inBush;
+
+        // Stage D Progression, Recall & Shop Undo telemetry
+        public int assists;
+        public int killStreak;
+        public float recallProgress;
+        public bool inFountain;
+        public bool canUndoShop;
+        public int undoStackCount;
     }
 
     [Serializable]
@@ -1026,5 +1050,8 @@ namespace Moba.LaneSlice
         public List<LaserBeamSnap> beams = new List<LaserBeamSnap>();
         public List<int> destroyedTreeIds = new List<int>();
         public float referenceMoveSpeed = 3.8875f;
+        public bool isStandardMode;
+        public bool baseGatesOpen = true;
+        public bool jungleUnlocked = true;
     }
 }

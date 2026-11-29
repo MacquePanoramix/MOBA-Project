@@ -7,6 +7,7 @@ namespace Moba.LaneSlice
     {
         private void TickWaveSpawns(float dt)
         {
+            if (tuning.isStandardMode && matchTime < 0f) return;
             nextWaveTimer -= dt;
             if (nextWaveTimer > 0f) return;
 

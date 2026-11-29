@@ -1530,6 +1530,14 @@ namespace Moba.LaneSlice
                 case LaneEventKind.BananaCrescent:
                     SpawnBananaCrescentVisual(ev);
                     return;
+                case LaneEventKind.RecallComplete:
+                    c = new Color(0.40f, 0.90f, 1f, 0.94f);
+                    startS = 0.5f; endS = 2.0f; rise = 1.1f; duration = 0.50f;
+                    break;
+                case LaneEventKind.FountainLaser:
+                    c = new Color(1f, 0.20f, 0.18f, 0.96f);
+                    startS = 0.45f; endS = 1.9f; duration = 0.35f;
+                    break;
                 default:
                     c = new Color(0.90f, 0.95f, 1f, 0.72f);
                     startS = 0.45f; endS = 1.1f;

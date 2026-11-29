@@ -213,7 +213,7 @@ namespace Moba.LaneSlice
             h.laserQCurRange = tuning.laserQStartRange;
             h.laserQKillCount = 0;
             h.laserQHitIds.Clear();
-            h.cdQ = ApplyCdr(h, tuning.laserQCooldown - 0.7f * (h.rankQ - 1));
+            h.cdQ = ApplyRankedCdr(h, tuning.laserQCooldown, 0.7f, h.rankQ);
             h.maxCdQ = h.cdQ;
             OnHeroCastAbilityForCurse(h, false);
         }
@@ -322,7 +322,7 @@ namespace Moba.LaneSlice
             if (scratchShockSources.Count == 0) return;
             if (!TryConsumeHeroAbilityResource(h, LaneAbilitySlot.W)) return;
 
-            h.cdW = ApplyCdr(h, tuning.laserWCooldown - 0.7f * (h.rankW - 1));
+            h.cdW = ApplyRankedCdr(h, tuning.laserWCooldown, 0.7f, h.rankW);
             h.maxCdW = h.cdW;
             OnHeroCastAbilityForCurse(h, false);
 
@@ -418,7 +418,7 @@ namespace Moba.LaneSlice
             h.laserEStepEndPos = stepDest;
             h.laserEStepPending = true;
 
-            h.cdE = ApplyCdr(h, tuning.laserECooldown - 0.9f * (h.rankE - 1));
+            h.cdE = ApplyRankedCdr(h, tuning.laserECooldown, 0.9f, h.rankE);
             h.maxCdE = h.cdE;
             OnHeroCastAbilityForCurse(h, false);
         }
@@ -468,7 +468,7 @@ namespace Moba.LaneSlice
             h.phaseTimer = h.phaseDuration;
             h.laserQCurRange = 0f;
             h.laserRProcAccum = 0f;
-            h.cdR = ApplyCdr(h, tuning.laserRCooldown - 4f * (h.rankR - 1));
+            h.cdR = ApplyRankedCdr(h, tuning.laserRCooldown, 4f, h.rankR);
             h.maxCdR = h.cdR;
             OnHeroCastAbilityForCurse(h, false);
         }

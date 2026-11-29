@@ -362,6 +362,26 @@ namespace Moba.LaneSlice
             });
         }
 
+        public void SendLocalUndoShop()
+        {
+            if (mode == SessionMode.Lobby) return;
+            IssueLocalOrder(new LaneOrder
+            {
+                team = localTeam,
+                kind = LaneOrderKind.UndoShop,
+            });
+        }
+
+        public void SendLocalRecall()
+        {
+            if (mode == SessionMode.Lobby) return;
+            IssueLocalOrder(new LaneOrder
+            {
+                team = localTeam,
+                kind = LaneOrderKind.Recall,
+            });
+        }
+
         public void ToggleCameraLock()
         {
             world.CameraLocked = !world.CameraLocked;
@@ -652,6 +672,10 @@ namespace Moba.LaneSlice
                     kind = LaneOrderKind.Stop,
                     unitIds = targetUnitIds,
                 });
+            }
+            if (WasCommandPressed(ControlCommand.Recall))
+            {
+                SendLocalRecall();
             }
 
             if (hasPoint)

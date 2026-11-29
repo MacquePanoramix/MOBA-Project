@@ -64,6 +64,7 @@ namespace Moba.LaneSlice
             LanePerfAndUxChecks.Run();
             LaneNetChecks.Run();
             LaneBattlefieldV2Checks.Run();
+            LaneStandardPacingChecks.Run();
             Debug.Log("[LaneEditor] All WoodlandLane & Sylvan V2 automated checks PASSED.");
         }
 

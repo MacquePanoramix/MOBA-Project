@@ -53,8 +53,7 @@ namespace Moba.LaneSlice
             TrackPointer(r);
             LaneUiCommon.DrawBorderedPanel(r, LaneUiCommon.ColBgDark, new Color(0.32f, 0.42f, 0.55f, 0.96f), 1.5f);
 
-            bool canShopHere = h.phase == LanePhase.Dead ||
-                (new Vector2(h.x, h.y) - (localTeam == LaneTeam.Blue ? tuning.blueFountainPos : tuning.redFountainPos)).magnitude <= tuning.fountainRadius;
+            bool canShopHere = h.phase == LanePhase.Dead || h.inFountain;
 
             float pad = 12f;
             float innerW = r.width - pad * 2f;
@@ -67,7 +66,20 @@ namespace Moba.LaneSlice
             string availBadge = canShopHere
                 ? "<color=#78ff9e><b>[Buying Active]</b></color>"
                 : "<color=#ffae68><b>[Fountain Only — Browsing]</b></color>";
-            GUILayout.Label(availBadge, sheetTextStyle, GUILayout.Width(196f));
+            GUILayout.Label(availBadge, sheetTextStyle, GUILayout.Width(190f));
+            if (canShopHere)
+            {
+                GUI.enabled = h.canUndoShop;
+                GUI.backgroundColor = h.canUndoShop ? new Color(0.95f, 0.78f, 0.35f) : Color.white;
+                if (GUILayout.Button(h.canUndoShop ? $"Undo ({h.undoStackCount})" : "Undo", GUILayout.Width(76f), GUILayout.Height(24f)))
+                {
+                    scene.SendLocalUndoShop();
+                    shopFeedback = "Undid last shop transaction (100% refund)";
+                    shopFeedbackTimer = 2.0f;
+                }
+                GUI.backgroundColor = Color.white;
+                GUI.enabled = true;
+            }
 
             GUILayout.FlexibleSpace();
             GUILayout.Label("Search:", sheetSectionStyle, GUILayout.Width(48f));

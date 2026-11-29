@@ -38,7 +38,7 @@ namespace Moba.LaneSlice
             HeroSnap enemy = FindHero(snap, team == LaneTeam.Blue ? LaneTeam.Red : LaneTeam.Blue);
             if (self == null || enemy == null) return;
 
-            // Level abilities promptly
+            // Level abilities promptly (respects Level 6 / Level 22 6/6/6/4 gates automatically)
             if (self.skillPoints > 0)
             {
                 TrySkillUp(match, self);
@@ -574,15 +574,19 @@ namespace Moba.LaneSlice
                 prio = new[] { LaneAbilitySlot.Q, LaneAbilitySlot.W, LaneAbilitySlot.E };
             }
 
-            // Put 1 rank into each basic skill first, then max Q -> W -> E
-            for (int cap = 1; cap <= 3; cap++)
+            // Put 1 rank into each basic skill first, then scale smoothly up to maxBasicRank (3 or 6) while grabbing R at ult gates
+            int maxBasicCap = match != null && match.Tuning != null ? match.Tuning.maxBasicRank : 3;
+            for (int cap = 1; cap <= maxBasicCap; cap++)
             {
                 for (int i = 0; i < prio.Length; i++)
                 {
+                    int allowed = match != null
+                        ? LaneRulesetPresets.MaxAllowedAbilityRank(prio[i], self.level, match.Tuning)
+                        : cap;
                     int cur = prio[i] == LaneAbilitySlot.Q ? self.rankQ : (prio[i] == LaneAbilitySlot.W ? self.rankW : self.rankE);
-                    if (cur < cap)
+                    if (cur < Mathf.Min(cap, allowed))
                     {
-                        match.EnqueueOrApplyOrder(new LaneOrder { team = team, kind = LaneOrderKind.LevelAbility, param = (int)prio[i] });
+                        match.EnqueueOrApplyOrder(new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.LevelAbility, param = (int)prio[i] });
                         return;
                     }
                 }

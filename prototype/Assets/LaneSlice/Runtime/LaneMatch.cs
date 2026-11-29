@@ -25,6 +25,9 @@ namespace Moba.LaneSlice
             public float goldExact;
             public int kills;
             public int deaths;
+            public int assists;
+            public int killStreak;
+            public int deathStreak;
             public int creepScore;
 
             public float hp;
@@ -182,6 +185,10 @@ namespace Moba.LaneSlice
             public bool wasInFountain = true;
             public float fountainRushTimer;
             public float fountainRushCd;
+            public float fountainLaserAccum;
+
+            public readonly Dictionary<int, float> recentEnemyDamagers = new Dictionary<int, float>();
+            public readonly Stack<ShopUndoEntry> shopUndoStack = new Stack<ShopUndoEntry>();
 
             public readonly int[] items = new int[LaneItems.MaxSlots];
         }
@@ -400,7 +407,20 @@ namespace Moba.LaneSlice
                 });
             }
 
-            nextWaveTimer = tuning.waveFirstSpawnDelay;
+            InitializeOpeningPhase();
+        }
+
+        public int AddExtraHeroForTest(LaneTeam team, LaneHeroId heroId, Vector2 pos)
+        {
+            int newId = 1;
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                if (heroes[i].id >= newId) newId = heroes[i].id + 1;
+            }
+            Vector2 safe = map.NearestWalkable(pos, BlueMainAlive(), RedMainAlive());
+            HeroState h = CreateHero(newId, team, heroId, safe, team == LaneTeam.Blue ? 90f : 270f);
+            heroes.Add(h);
+            return h.id;
         }
 
         private void BuildStructuresFromSylvanData(SylvanMapData data)
@@ -531,11 +551,11 @@ namespace Moba.LaneSlice
             if (overrides.enabled)
             {
                 h.level = Mathf.Clamp(overrides.level > 0 ? overrides.level : 1, 1, tuning.maxLevel);
-                int maxBasicRank = Mathf.Clamp(overrides.abilityRank > 0 ? overrides.abilityRank : 1, 1, 3);
+                int maxBasicRank = Mathf.Clamp(overrides.abilityRank > 0 ? overrides.abilityRank : 1, 1, tuning.maxBasicRank);
                 h.rankQ = maxBasicRank;
                 h.rankW = maxBasicRank;
                 h.rankE = maxBasicRank;
-                h.rankR = Mathf.Clamp(overrides.abilityRank > 0 ? overrides.abilityRank : 1, 1, 2);
+                h.rankR = Mathf.Clamp(overrides.abilityRank > 0 ? overrides.abilityRank : 1, 1, tuning.maxUltRank);
             }
             RecalcHeroStats(h, preserveHpRatio: true);
         }
@@ -741,24 +761,35 @@ namespace Moba.LaneSlice
         public void EnqueueOrApplyOrder(LaneOrder order)
         {
             if (gameOver) return;
+            HeroState resolvedActor = order.actorHeroId > 0 ? (FindHeroById(order.actorHeroId) ?? GetHero(order.team)) : GetHero(order.team);
             if (order.kind == LaneOrderKind.LevelAbility)
             {
-                TryLevelAbility(order.team, (LaneAbilitySlot)order.param);
+                TryLevelAbility(resolvedActor, (LaneAbilitySlot)order.param);
                 return;
             }
             if (order.kind == LaneOrderKind.BuyItem)
             {
-                TryBuyItem(order.team, order.param, out _);
+                TryBuyItem(resolvedActor, order.param, out _);
                 return;
             }
             if (order.kind == LaneOrderKind.BuyItemSmart)
             {
-                TryBuyItemSmart(order.team, order.param, out _, out _);
+                TryBuyItemSmart(resolvedActor, order.param, out _, out _);
                 return;
             }
             if (order.kind == LaneOrderKind.SellItem)
             {
-                TrySellItem(order.team, order.param, out _);
+                TrySellItem(resolvedActor, order.param, out _);
+                return;
+            }
+            if (order.kind == LaneOrderKind.UndoShop)
+            {
+                TryUndoShop(resolvedActor, out _);
+                return;
+            }
+            if (order.kind == LaneOrderKind.Recall)
+            {
+                TryStartRecall(resolvedActor);
                 return;
             }
 
@@ -979,6 +1010,15 @@ namespace Moba.LaneSlice
         private void ApplyOrderImmediate(HeroState h, LaneOrder order)
         {
             if (h.phase == LanePhase.Dead) return;
+            if (order.kind == LaneOrderKind.Recall)
+            {
+                TryStartRecall(h);
+                return;
+            }
+            if (h.phase == LanePhase.Recalling)
+            {
+                CancelRecall(h);
+            }
 
             switch (order.kind)
             {
@@ -1089,29 +1129,24 @@ namespace Moba.LaneSlice
             }
         }
 
-        public bool TryLevelAbility(LaneTeam team, LaneAbilitySlot slot)
+        public bool TryLevelAbility(LaneTeam team, LaneAbilitySlot slot) => TryLevelAbility(GetHero(team), slot);
+
+        private bool TryLevelAbility(HeroState h, LaneAbilitySlot slot)
         {
-            if (gameOver) return false;
-            HeroState h = GetHero(team);
-            if (h.skillPoints <= 0) return false;
+            if (gameOver || !CanLevelAbilitySlot(h, slot)) return false;
 
             switch (slot)
             {
                 case LaneAbilitySlot.Q:
-                    if (h.rankQ >= 3) return false;
                     h.rankQ++;
                     break;
                 case LaneAbilitySlot.W:
-                    if (h.rankW >= 3) return false;
                     h.rankW++;
                     break;
                 case LaneAbilitySlot.E:
-                    if (h.rankE >= 3) return false;
                     h.rankE++;
                     break;
                 case LaneAbilitySlot.R:
-                    int maxR = h.level >= tuning.maxLevel ? 2 : 1;
-                    if (h.level < tuning.ultMinLevel || h.rankR >= maxR) return false;
                     h.rankR++;
                     break;
                 default:
@@ -1123,14 +1158,15 @@ namespace Moba.LaneSlice
             return true;
         }
 
-        public bool TryBuyItem(LaneTeam team, int itemId, out string reason)
+        public bool TryBuyItem(LaneTeam team, int itemId, out string reason) => TryBuyItem(GetHero(team), itemId, out reason);
+
+        private bool TryBuyItem(HeroState h, int itemId, out string reason)
         {
-            if (gameOver)
+            if (gameOver || h == null)
             {
                 reason = "Match ended.";
                 return false;
             }
-            HeroState h = GetHero(team);
             int goldInt = Mathf.FloorToInt(h.goldExact);
             PurchasePlan plan = LaneItems.ResolvePurchase(itemId, h.items, goldInt);
             if (!plan.ValidItem)
@@ -1156,10 +1192,6 @@ namespace Moba.LaneSlice
             if (plan.ConsumedSlots.Count > 0)
             {
                 targetSlot = plan.ConsumedSlots[0];
-                for (int c = 0; c < plan.ConsumedSlots.Count; c++)
-                {
-                    h.items[plan.ConsumedSlots[c]] = 0;
-                }
             }
             else
             {
@@ -1179,6 +1211,12 @@ namespace Moba.LaneSlice
                 return false;
             }
 
+            PushShopUndoSnapshot(h);
+            for (int c = 0; c < plan.ConsumedSlots.Count; c++)
+            {
+                h.items[plan.ConsumedSlots[c]] = 0;
+            }
+
             h.items[targetSlot] = plan.TargetItem.Id;
             h.goldExact -= plan.RemainingCost;
             RecalcHeroStats(h, preserveHpRatio: true);
@@ -1189,15 +1227,17 @@ namespace Moba.LaneSlice
             return true;
         }
 
-        public bool TryBuyItemSmart(LaneTeam team, int itemId, out string reason, out List<int> boughtIds)
+        public bool TryBuyItemSmart(LaneTeam team, int itemId, out string reason, out List<int> boughtIds) =>
+            TryBuyItemSmart(GetHero(team), itemId, out reason, out boughtIds);
+
+        private bool TryBuyItemSmart(HeroState h, int itemId, out string reason, out List<int> boughtIds)
         {
             boughtIds = new List<int>();
-            if (gameOver)
+            if (gameOver || h == null)
             {
                 reason = "Match ended.";
                 return false;
             }
-            HeroState h = GetHero(team);
             bool inFountain = h.phase == LanePhase.Dead || map.IsInFountain(h.team, h.motor.Position);
             if (!inFountain)
             {
@@ -1213,33 +1253,46 @@ namespace Moba.LaneSlice
                 return false;
             }
 
-            for (int i = 0; i < auto.StepItemIds.Count; i++)
+            PushShopUndoSnapshot(h);
+            bool prevSuppress = suppressUndoPush;
+            suppressUndoPush = true;
+            try
             {
-                int stepId = auto.StepItemIds[i];
-                if (!TryBuyItem(team, stepId, out string stepReason))
+                for (int i = 0; i < auto.StepItemIds.Count; i++)
                 {
-                    if (boughtIds.Count == 0)
+                    int stepId = auto.StepItemIds[i];
+                    if (!TryBuyItem(h, stepId, out string stepReason))
                     {
-                        reason = stepReason;
-                        return false;
+                        if (boughtIds.Count == 0)
+                        {
+                            if (h.shopUndoStack.Count > 0) h.shopUndoStack.Pop();
+                            reason = stepReason;
+                            return false;
+                        }
+                        break;
                     }
-                    break;
+                    boughtIds.Add(stepId);
                 }
-                boughtIds.Add(stepId);
             }
+            finally
+            {
+                suppressUndoPush = prevSuppress;
+            }
+            if (boughtIds.Count == 0 && h.shopUndoStack.Count > 0) h.shopUndoStack.Pop();
 
             reason = auto.Reason;
             return boughtIds.Count > 0;
         }
 
-        public bool TrySellItem(LaneTeam team, int slotIndex, out string reason)
+        public bool TrySellItem(LaneTeam team, int slotIndex, out string reason) => TrySellItem(GetHero(team), slotIndex, out reason);
+
+        private bool TrySellItem(HeroState h, int slotIndex, out string reason)
         {
-            if (gameOver)
+            if (gameOver || h == null)
             {
                 reason = "Match ended.";
                 return false;
             }
-            HeroState h = GetHero(team);
             if (slotIndex < 0 || slotIndex >= h.items.Length)
             {
                 reason = "Invalid inventory slot.";
@@ -1259,6 +1312,7 @@ namespace Moba.LaneSlice
                 return false;
             }
 
+            PushShopUndoSnapshot(h);
             int refund = LaneItems.SellRefund(item.Cost);
             h.items[slotIndex] = 0;
             h.goldExact += refund;
@@ -1289,6 +1343,8 @@ namespace Moba.LaneSlice
                     bannerTimer = Mathf.Max(0f, bannerTimer - dt);
                     if (bannerTimer <= 0f) bannerText = string.Empty;
                 }
+
+                TickOpeningPhase();
 
                 TickWaveSpawns(dt);
                 TickOrbs(dt);
@@ -1490,6 +1546,10 @@ namespace Moba.LaneSlice
             {
                 InterruptChannel(target);
             }
+            else if (target.phase == LanePhase.Recalling)
+            {
+                CancelRecall(target);
+            }
             else if (target.phase == LanePhase.Windup)
             {
                 target.phase = LanePhase.Idle;
@@ -1616,6 +1676,7 @@ namespace Moba.LaneSlice
             {
                 InterruptChannel(target);
             }
+            CancelRecall(target);
 
             if (attackerHeroId > 0)
             {
@@ -1885,6 +1946,12 @@ namespace Moba.LaneSlice
 
             target.hp = Mathf.Max(0f, target.hp - immediateLoss);
 
+            if (!isDoT && !isDeferredPayout && attackerTeam != target.team && rawDamage > 0f && (attackerHeroId > 0 || flags == DamageFlags.None))
+            {
+                CancelRecall(target);
+            }
+            RecordEnemyHeroDamage(target, attackerHeroId, attackerTeam);
+
             if (attacker != null)
             {
                 target.lastHeroAttackerId = attackerHeroId;
@@ -2011,21 +2078,16 @@ namespace Moba.LaneSlice
                 float xp = m.ranged ? tuning.minionXpRanged : tuning.minionXpMelee;
 
                 // Gold & CS strictly require a hero last hit
-                HeroState enemyHero = GetEnemyHero(m.team);
-                bool heroLastHit = attackerHeroId > 0 && attackerTeam != m.team && enemyHero.id == attackerHeroId;
+                HeroState killerHero = attackerHeroId > 0 && attackerTeam != m.team ? FindHeroById(attackerHeroId) : null;
+                bool heroLastHit = killerHero != null && killerHero.team != m.team;
                 if (heroLastHit)
                 {
-                    enemyHero.goldExact += gold;
-                    enemyHero.creepScore++;
+                    killerHero.goldExact += gold;
+                    killerHero.creepScore++;
                 }
 
-                // Full 100% XP is awarded to the opposing hero on last hit OR whenever alive within minionXpRadius
-                if (heroLastHit ||
-                    (enemyHero.phase != LanePhase.Dead &&
-                     Vector2.Distance(enemyHero.motor.Position, m.motor.Position) <= tuning.minionXpRadius))
-                {
-                    GrantHeroXp(enemyHero, xp);
-                }
+                // Shared proximity XP (100/65/45/35/28/24% in Standard; 100% single-hero in QuickTesting)
+                AwardProximitySharedXp(m.team, m.motor.Position, xp, heroLastHit ? killerHero.id : 0);
             }
         }
 
@@ -2153,13 +2215,15 @@ namespace Moba.LaneSlice
             {
                 InterruptChannel(victim);
             }
+            CancelRecall(victim);
             victim.phase = LanePhase.Dead;
             victim.hp = 0f;
             victim.mana = 0f;
             victim.netManaRegen = 0f;
             victim.lowManaPopupCd = 0f;
+            victim.fountainLaserAccum = 0f;
             victim.deaths++;
-            victim.respawnTimer = tuning.baseRespawnSeconds + (victim.level - 1) * tuning.respawnPerLevelSeconds;
+            victim.respawnTimer = LaneRulesetPresets.ComputeRespawnSeconds(victim.level, tuning);
             victim.invisible = false;
             victim.wardTimer = 0f;
             victim.stunTimer = 0f;
@@ -2203,27 +2267,7 @@ namespace Moba.LaneSlice
             victim.swordsmanLastStrikeHeavy = false;
             victim.rQueue.Clear();
             ClearAttackAndRoute(victim);
-
-            HeroState killer = heroes[victim.team == LaneTeam.Blue ? 1 : 0];
-            bool creditedKiller = attackerHeroId == killer.id || Vector2.Distance(killer.motor.Position, victim.motor.Position) <= 13f;
-            if (creditedKiller)
-            {
-                killer.kills++;
-                killer.goldExact += tuning.heroKillGold;
-                GrantHeroXp(killer, tuning.heroKillXp);
-
-                // Miravel Passive: permanent HealPower bonus on takedown!
-                if (killer.heroId == LaneHeroId.Miravel)
-                {
-                    killer.takedownHealBonus += tuning.luisTakedownHealPowerGain;
-                    RecalcHeroStats(killer, preserveHpRatio: true);
-                }
-            }
-
-            string msg = $"{LaneNames.ShortName(killer.heroId)} SLAIN {LaneNames.ShortName(victim.heroId)}!";
-            bannerText = msg;
-            bannerTimer = 3.2f;
-            PushEvent(LaneEventKind.KillBanner, killer.team, victim.motor.Position, Vector2.up, 1.5f, 0f, msg);
+            AwardKillAndAssistBounties(victim, FindHeroById(attackerHeroId));
         }
 
         private void GrantHeroXp(HeroState h, float amount)
@@ -2232,8 +2276,8 @@ namespace Moba.LaneSlice
             h.xp += amount;
             while (h.level < tuning.maxLevel)
             {
-                float need = XpThresholds[h.level];
-                if (h.xp < need) break;
+                float need = GetXpToNext(h.level);
+                if (need <= 0f || h.xp < need) break;
                 h.xp -= need;
                 h.level++;
                 h.skillPoints++;
@@ -2293,6 +2337,9 @@ namespace Moba.LaneSlice
                 gameOver = gameOver,
                 winnerTeam = winnerTeam,
                 banner = bannerText ?? string.Empty,
+                isStandardMode = tuning.isStandardMode,
+                baseGatesOpen = baseGatesOpen,
+                jungleUnlocked = jungleUnlocked,
             };
 
             for (int i = 0; i < heroes.Count; i++)
@@ -2326,7 +2373,7 @@ namespace Moba.LaneSlice
                     heroId = h.heroId,
                     level = h.level,
                     xp = h.xp,
-                    xpToNext = h.level < tuning.maxLevel ? XpThresholds[h.level] : 0f,
+                    xpToNext = GetXpToNext(h.level),
                     skillPoints = h.skillPoints,
                     gold = Mathf.FloorToInt(h.goldExact),
                     kills = h.kills,
@@ -2452,6 +2499,12 @@ namespace Moba.LaneSlice
                     elevation = map.SampleElevation(h.motor.Position),
                     fountainRushTimer = h.fountainRushTimer,
                     inBush = map.IsInsideBush(h.motor.Position, out _),
+                    assists = h.assists,
+                    killStreak = h.killStreak,
+                    recallProgress = (h.phase == LanePhase.Recalling && h.phaseDuration > 0.01f) ? 1f - Mathf.Clamp01(h.phaseTimer / h.phaseDuration) : 0f,
+                    inFountain = map.IsInFountain(h.team, h.motor.Position),
+                    canUndoShop = h.shopUndoStack.Count > 0 && (h.phase == LanePhase.Dead || map.IsInFountain(h.team, h.motor.Position)),
+                    undoStackCount = h.shopUndoStack.Count,
                 };
                 for (int r = 0; r < h.rQueue.Count; r++)
                 {

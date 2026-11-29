@@ -39,6 +39,11 @@ namespace Moba.LaneSlice
             return Mathf.Max(0.4f, baseCd * CooldownFactor(h.abilityHaste));
         }
 
+        private float ApplyRankedCdr(HeroState h, float baseCd, float perRankReduction, int rank)
+        {
+            return ApplyCdr(h, baseCd - perRankReduction * tuning.cooldownPerRankScale * Mathf.Max(0, rank - 1));
+        }
+
         private void RecalcHeroStats(HeroState h, bool preserveHpRatio)
         {
             float hpRatio = (preserveHpRatio && h.maxHp > 0f) ? Mathf.Clamp01(h.hp / h.maxHp) : 1f;
@@ -97,7 +102,7 @@ namespace Moba.LaneSlice
                 rawPassives |= item.PassiveFlags;
             }
 
-            int lvlOffset = h.level - 1;
+            float effLvlOffset = (h.level - 1) * tuning.levelStatGrowthScale;
             float ovMaxHp = 0f, ovAd = 0f, ovAs = 0f, ovAh = 0f, ovHeal = 0f;
             float ovMaxMana = 0f, ovManaRegen = 0f, ovPctManaRegen = 0f, ovRcr = 0f;
             if (previewOverrides.TryGetValue(h.team, out PreviewStatOverrides ov) && ov.enabled)
@@ -152,11 +157,11 @@ namespace Moba.LaneSlice
             float swordShred = h.swordDebuffStacks * tuning.swordsmanWStackShred;
             float moltenShred = ComputeTotalHeatShred(h.heatEntries);
 
-            h.maxHp = Mathf.Max(100f, baseHp + hpPerLvl * lvlOffset + itemHp + ovMaxHp);
+            h.maxHp = Mathf.Max(100f, baseHp + hpPerLvl * effLvlOffset + itemHp + ovMaxHp);
             float giantsMightAd = h.HasPassive(ItemPassiveFlags.GiantsMight)
                 ? h.maxHp * tuning.giantsMightAdPerMaxHp
                 : 0f;
-            h.attackDamage = Mathf.Max(1f, baseAd + adPerLvl * lvlOffset + itemAd + ovAd + giantsMightAd);
+            h.attackDamage = Mathf.Max(1f, baseAd + adPerLvl * effLvlOffset + itemAd + ovAd + giantsMightAd);
             h.bonusAttackSpeed = Mathf.Max(0f, itemAs + ovAs);
             // v0.2.8 Global unbounded diminishing Attack Speed: EffectiveAS = sqrt(1 + k * BonusAS)
             h.attackSpeed = LaneTuning.EffectiveAttackSpeed(h.bonusAttackSpeed, tuning.attackSpeedCurveK);
@@ -180,12 +185,12 @@ namespace Moba.LaneSlice
 
                 h.rcrStat = Mathf.Max(0f, itemRcr + ovRcr);
                 h.rcrPct = Mathf.Clamp(tuning.resourceCostReductionFormula.Evaluate(1, h.rcrStat), 0f, 0.99f);
-                h.maxMana = Mathf.Max(1f, bMana + mPerLvl * lvlOffset + itemMaxMana + ovMaxMana);
+                h.maxMana = Mathf.Max(1f, bMana + mPerLvl * effLvlOffset + itemMaxMana + ovMaxMana);
                 float passivePctManaRegen = h.HasPassive(ItemPassiveFlags.AstralSurge)
                     ? tuning.astralSurgePctManaRegen
                     : (h.HasPassive(ItemPassiveFlags.Wellspring) ? tuning.wellspringPctManaRegen : 0f);
                 h.percentManaRegenPerSec = Mathf.Max(0f, itemPctManaRegen + ovPctManaRegen + passivePctManaRegen);
-                float flatRegen = Mathf.Max(0f, bRegen + rPerLvl * lvlOffset + itemManaRegen + ovManaRegen);
+                float flatRegen = Mathf.Max(0f, bRegen + rPerLvl * effLvlOffset + itemManaRegen + ovManaRegen);
                 h.manaRegen = flatRegen + h.maxMana * h.percentManaRegenPerSec;
                 h.mana = preserveHpRatio ? Mathf.Clamp(h.maxMana * manaRatio, 0f, h.maxMana) : h.maxMana;
                 h.netManaRegen = h.manaRegen;
@@ -252,7 +257,10 @@ namespace Moba.LaneSlice
 
         private void TickSingleHero(HeroState h, float dt)
         {
-            h.goldExact += tuning.passiveGoldPerSecond * dt;
+            if (!tuning.isStandardMode || matchTime >= 0f)
+            {
+                h.goldExact += tuning.passiveGoldPerSecond * dt;
+            }
             h.cdQ = Mathf.Max(0f, h.cdQ - dt);
             h.cdW = Mathf.Max(0f, h.cdW - dt);
             h.cdE = Mathf.Max(0f, h.cdE - dt);
@@ -599,10 +607,10 @@ namespace Moba.LaneSlice
             {
                 h.netRegenRate = 0f;
             }
-            if (map.IsInFountain(h.team, h.motor.Position))
-            {
-                HealHero(h, tuning.fountainHealPerSec * dt, HealSourceKind.Fountain);
-            }
+            TickFountainHealingAndLaser(h, dt);
+            if (h.phase == LanePhase.Dead) return;
+            ClearShopUndoIfInvalid(h);
+            EnforceOpeningGateConstraint(h);
             // Lingering Restoration delayed healing ticks (never recursively stored, never Fountain-of-Life double-amped)
             if (h.deferredHeals.Count > 0)
             {
@@ -623,7 +631,9 @@ namespace Moba.LaneSlice
             // Continuous Mana regeneration (active inside and outside combat) + fountain recovery + Mana passives
             if (h.resourceKind == HeroResourceKind.Mana && h.maxMana > 0f)
             {
-                float fountainMana = map.IsInFountain(h.team, h.motor.Position) ? tuning.fountainManaPerSec : 0f;
+                float fountainMana = map.IsInFountain(h.team, h.motor.Position)
+                    ? (tuning.isStandardMode ? h.maxMana * tuning.fountainManaPctPerSec : tuning.fountainManaPerSec)
+                    : 0f;
                 float dewSipMana = (h.HasPassive(ItemPassiveFlags.DewSip) && h.lastHeroDamageAge >= tuning.manaDewOutOfCombat)
                     ? tuning.manaDewOutOfCombatRegen
                     : 0f;
@@ -652,7 +662,7 @@ namespace Moba.LaneSlice
                 if (h.orbCooldown <= 0f)
                 {
                     SpawnLuisOrb(h);
-                    h.orbCooldown = ApplyCdr(h, tuning.luisOrbInterval - 0.6f * (h.rankQ - 1));
+                    h.orbCooldown = ApplyRankedCdr(h, tuning.luisOrbInterval, 0.6f, h.rankQ);
                 }
             }
 
@@ -678,6 +688,9 @@ namespace Moba.LaneSlice
                     break;
                 case LanePhase.ExecuteDash:
                     TickSwordsmanDash(h, dt);
+                    break;
+                case LanePhase.Recalling:
+                    TickRecall(h, dt);
                     break;
                 case LanePhase.Recover:
                     h.phaseTimer -= dt;
@@ -1185,7 +1198,7 @@ namespace Moba.LaneSlice
                     h.activeSlot = LaneAbilitySlot.Q;
                     h.phaseDuration = tuning.swordsmanQWindupFormula.Evaluate(h.rankQ, h.agility);
                     h.phaseTimer = h.phaseDuration;
-                    h.cdQ = ApplyCdr(h, tuning.swordsmanQCooldown - 0.5f * (h.rankQ - 1));
+                    h.cdQ = ApplyRankedCdr(h, tuning.swordsmanQCooldown, 0.5f, h.rankQ);
                     h.maxCdQ = h.cdQ;
                     OnHeroCastAbilityForCurse(h, false);
                     return;
@@ -1245,7 +1258,7 @@ namespace Moba.LaneSlice
                     h.rQueue.Clear();
                     h.rStrikeIndex = 0;
                     h.rStrikeInFollowthrough = false;
-                    h.cdR = ApplyCdr(h, tuning.ogreRCooldown - 4f * (h.rankR - 1));
+                    h.cdR = ApplyRankedCdr(h, tuning.ogreRCooldown, 4f, h.rankR);
                     h.maxCdR = h.cdR;
                     OnHeroCastAbilityForCurse(h, false);
                     return;
@@ -1256,19 +1269,19 @@ namespace Moba.LaneSlice
                 if (slot == LaneAbilitySlot.Q)
                 {
                     h.phaseDuration = tuning.ogreQWindup / windupMult;
-                    h.cdQ = ApplyCdr(h, tuning.ogreQCooldown - 0.6f * (h.rankQ - 1));
+                    h.cdQ = ApplyRankedCdr(h, tuning.ogreQCooldown, 0.6f, h.rankQ);
                     h.maxCdQ = h.cdQ;
                 }
                 else if (slot == LaneAbilitySlot.W)
                 {
                     h.phaseDuration = tuning.ogreWWindup / windupMult;
-                    h.cdW = ApplyCdr(h, tuning.ogreWCooldown - 0.6f * (h.rankW - 1));
+                    h.cdW = ApplyRankedCdr(h, tuning.ogreWCooldown, 0.6f, h.rankW);
                     h.maxCdW = h.cdW;
                 }
                 else
                 {
                     h.phaseDuration = tuning.ogreEWindup / windupMult;
-                    h.cdE = ApplyCdr(h, tuning.ogreECooldown - 0.8f * (h.rankE - 1));
+                    h.cdE = ApplyRankedCdr(h, tuning.ogreECooldown, 0.8f, h.rankE);
                     h.maxCdE = h.cdE;
                 }
                 h.phaseTimer = h.phaseDuration;
@@ -1297,7 +1310,7 @@ namespace Moba.LaneSlice
         {
             h.invisible = true;
             h.invisTimer = tuning.luisWDuration + 0.4f * (h.rankW - 1);
-            h.cdW = ApplyCdr(h, tuning.luisWCooldown - 1.1f * (h.rankW - 1));
+            h.cdW = ApplyRankedCdr(h, tuning.luisWCooldown, 1.1f, h.rankW);
             h.maxCdW = h.cdW;
 
             Vector2 spawnPos = map.NearestWalkable(h.motor.Position, BlueMainAlive(), RedMainAlive());
@@ -1329,7 +1342,7 @@ namespace Moba.LaneSlice
         {
             // Designer rule: Retribution Ward preserves active W invisibility so stealth ambushes work
             h.wardTimer = tuning.luisEWardDuration + 0.6f * (h.rankE - 1);
-            h.cdE = ApplyCdr(h, tuning.luisECooldown - 0.8f * (h.rankE - 1));
+            h.cdE = ApplyRankedCdr(h, tuning.luisECooldown, 0.8f, h.rankE);
             h.maxCdE = h.cdE;
         }
 
@@ -1352,7 +1365,7 @@ namespace Moba.LaneSlice
             h.activeSlot = LaneAbilitySlot.R;
             h.phaseDuration = tuning.luisRChannelDuration;
             h.phaseTimer = h.phaseDuration;
-            h.cdR = ApplyCdr(h, tuning.luisRCooldown - 3f * (h.rankR - 1));
+            h.cdR = ApplyRankedCdr(h, tuning.luisRCooldown, 3f, h.rankR);
             h.maxCdR = h.cdR;
 
             zones.Add(new ZoneState
@@ -1831,7 +1844,7 @@ namespace Moba.LaneSlice
             h.dashTargetId = h.swordLastTargetId;
             h.dashEndPos = pastTarget;
             h.dashHitApplied = false;
-            h.cdR = ApplyCdr(h, tuning.swordsmanRCooldown - 4f * (h.rankR - 1));
+            h.cdR = ApplyRankedCdr(h, tuning.swordsmanRCooldown, 4f, h.rankR);
             h.maxCdR = h.cdR;
             OnHeroCastAbilityForCurse(h, false);
         }

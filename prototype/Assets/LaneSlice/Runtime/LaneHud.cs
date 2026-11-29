@@ -147,6 +147,8 @@ namespace Moba.LaneSlice
                     else if (ev.kind == LaneEventKind.LaserGoldBonus) c = new Color(1f, 0.88f, 0.28f);
                     else if (ev.kind == LaneEventKind.LaserShock || ev.kind == LaneEventKind.LaserDecoy) c = new Color(0.32f, 0.94f, 1f);
                     else if (ev.kind == LaneEventKind.InsufficientMana) c = new Color(0.45f, 0.82f, 1f);
+                    else if (ev.kind == LaneEventKind.RecallComplete) c = new Color(0.42f, 0.90f, 1f);
+                    else if (ev.kind == LaneEventKind.FountainLaser) c = new Color(1f, 0.25f, 0.25f);
 
                     popups.Add(new FloatingPopup
                     {
@@ -642,10 +644,14 @@ namespace Moba.LaneSlice
 
             GUILayout.BeginArea(new Rect(bar.x + 8, bar.y + 4, bar.width - 16, bar.height - 8));
             GUILayout.BeginHorizontal();
-            int mins = Mathf.FloorToInt(snap.matchTime / 60f);
-            int secs = Mathf.FloorToInt(snap.matchTime % 60f);
+            bool preGame = snap.matchTime < 0f;
+            float absT = Mathf.Abs(snap.matchTime);
+            int mins = Mathf.FloorToInt(absT / 60f);
+            int secs = Mathf.FloorToInt(absT % 60f);
+            string clockStr = preGame ? $"-{mins:00}:{secs:00}" : $"{mins:00}:{secs:00}";
+            string gateTag = snap.isStandardMode && !snap.baseGatesOpen ? " <color=#ffcf66>[GATES LOCKED]</color>" : string.Empty;
 
-            string kda = self != null ? $"{self.kills}/{self.deaths} CS:{self.creepScore}" : "";
+            string kda = self != null ? $"{self.kills}/{self.deaths}/{self.assists} CS:{self.creepScore}" : "";
             string twInfo;
             if (snap.towers.Count <= 2)
             {
@@ -665,7 +671,7 @@ namespace Moba.LaneSlice
             }
             string pingInfo = scene.ActiveLink != null ? $"Ping:{scene.ActiveLink.PingMs}ms" : "Bot";
 
-            GUILayout.Label($"<b>{mins:00}:{secs:00}</b>  Wave {snap.waveNumber} (next {snap.nextWaveIn:0.0}s)  •  {kda}  •  {twInfo}  •  {pingInfo}");
+            GUILayout.Label($"<b>{clockStr}</b>{gateTag}  Wave {snap.waveNumber} (next {snap.nextWaveIn:0.0}s)  •  {kda}  •  {twInfo}  •  {pingInfo}");
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("[F9] Debug", GUILayout.Width(84))) DebugBarOpen = !DebugBarOpen;
             if (GUILayout.Button($"[{KeyLabel(ControlCommand.ToggleCameraLock)}] {(camLocked ? "Cam:Locked" : "Cam:Free")}", GUILayout.Width(116))) scene.ToggleCameraLock();
@@ -741,6 +747,15 @@ namespace Moba.LaneSlice
                     $"<color=#fff2c2>Queued ({self.rComboCount}/{tuning.ogreRMaxStrikes}):  <b>{slots}</b></color>");
             }
 
+            if (self != null && self.phase == LanePhase.Recalling && !snap.gameOver)
+            {
+                var rr = new Rect((Screen.width - 320f) * 0.5f, 156f, 320f, 36f);
+                DrawBox(rr, new Color(0.08f, 0.14f, 0.22f, 0.94f));
+                DrawBar(new Rect(rr.x + 12f, rr.y + 22f, rr.width - 24f, 8f), self.recallProgress, new Color(0.32f, 0.82f, 1f));
+                GUI.Label(new Rect(rr.x + 12f, rr.y + 2f, rr.width - 24f, 18f),
+                    $"<b><color=#8ce0ff>RECALLING TO FOUNTAIN ({self.phaseTimer:0.0}s)</color></b>");
+            }
+
             if (snap.gameOver)
             {
                 var win = new Rect((Screen.width - 360f) * 0.5f, (Screen.height - 150f) * 0.42f, 360f, 150f);
@@ -805,28 +820,37 @@ namespace Moba.LaneSlice
             {
                 GUILayout.Label($"<b><color=#ffcf44>{rLbl} CHANNEL: Press {qLbl} or {wLbl} at cursor ({h.rComboCount}/{tuning.ogreRMaxStrikes})</color></b>");
             }
+            LaneTuning activeT = scene.ActiveTuning;
             GUILayout.BeginHorizontal();
-            DrawAbilitySlot(h, LaneAbilitySlot.Q, qLbl, h.rankQ, h.cdQ, h.maxCdQ, 3);
-            DrawAbilitySlot(h, LaneAbilitySlot.W, wLbl, h.rankW, h.cdW, h.maxCdW, 3);
-            DrawAbilitySlot(h, LaneAbilitySlot.E, eLbl, h.rankE, h.cdE, h.maxCdE, 3);
-            int maxR = h.level >= tuning.maxLevel ? 2 : 1;
+            DrawAbilitySlot(h, LaneAbilitySlot.Q, qLbl, h.rankQ, h.cdQ, h.maxCdQ, LaneRulesetPresets.MaxAllowedAbilityRank(LaneAbilitySlot.Q, h.level, activeT));
+            DrawAbilitySlot(h, LaneAbilitySlot.W, wLbl, h.rankW, h.cdW, h.maxCdW, LaneRulesetPresets.MaxAllowedAbilityRank(LaneAbilitySlot.W, h.level, activeT));
+            DrawAbilitySlot(h, LaneAbilitySlot.E, eLbl, h.rankE, h.cdE, h.maxCdE, LaneRulesetPresets.MaxAllowedAbilityRank(LaneAbilitySlot.E, h.level, activeT));
+            int maxR = LaneRulesetPresets.MaxAllowedAbilityRank(LaneAbilitySlot.R, h.level, activeT);
             DrawAbilitySlot(h, LaneAbilitySlot.R, rLbl, h.rankR, h.cdR, h.maxCdR, maxR);
             GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
             if (h.skillPoints > 0)
             {
-                GUILayout.Label($"<color=#78ff9e><b>{h.skillPoints} Skill Point(s) available — Ctrl+{qLbl}/{wLbl}/{eLbl}/{rLbl} or click +</b></color>");
+                GUILayout.Label($"<color=#78ff9e><b>{h.skillPoints} Skill Point(s) — Ctrl+{qLbl}/{wLbl}/{eLbl}/{rLbl} or +</b></color>");
             }
             else if (!activeProfile.SupportsBasicAttack)
             {
-                GUILayout.Label($"<color=#ffd088>Control Profile: No Basic Attacks • [{KeyLabel(ControlCommand.Stop)}] Stop</color>");
+                GUILayout.Label($"<color=#ffd088>No Basic Attacks • [{KeyLabel(ControlCommand.Stop)}] Stop</color>");
             }
+            GUILayout.FlexibleSpace();
+            GUI.enabled = h.phase == LanePhase.Idle;
+            if (GUILayout.Button($"[{KeyLabel(ControlCommand.Recall)}] Recall", GUILayout.Width(86f), GUILayout.Height(18f)))
+            {
+                scene.SendLocalRecall();
+            }
+            GUI.enabled = true;
+            GUILayout.EndHorizontal();
             GUILayout.EndVertical();
 
             // Right: Gold & Inventory
             GUILayout.BeginVertical(GUILayout.Width(190f));
             GUILayout.Label($"<b>Gold: <color=#ffdf5c>{h.gold}g</color></b>");
-            bool canShopNow = h.phase == LanePhase.Dead ||
-                (new Vector2(h.x, h.y) - (localTeam == LaneTeam.Blue ? tuning.blueFountainPos : tuning.redFountainPos)).magnitude <= tuning.fountainRadius;
+            bool canShopNow = h.phase == LanePhase.Dead || h.inFountain;
             for (int row = 0; row < 2; row++)
             {
                 GUILayout.BeginHorizontal();
@@ -904,7 +928,7 @@ namespace Moba.LaneSlice
                 GUILayout.Label($"<color={costCol}><b>{costStr}</b></color>");
             }
 
-            bool canLevel = h.skillPoints > 0 && rank < maxRank && (slot != LaneAbilitySlot.R || h.level >= tuning.ultMinLevel);
+            bool canLevel = h.skillPoints > 0 && rank < maxRank;
             if (canLevel && GUILayout.Button("+", GUILayout.Height(20f)))
             {
                 scene.SendLocalAbilityLevelUp(slot);
@@ -1353,7 +1377,8 @@ namespace Moba.LaneSlice
                 }
 
                 PreviewStatOverrides ov = preview.Overrides;
-                int maxRank = previewSlot == LaneAbilitySlot.R ? 2 : 3;
+                LaneTuning sandboxT = scene.ActiveTuning;
+                int maxRank = previewSlot == LaneAbilitySlot.R ? sandboxT.maxUltRank : sandboxT.maxBasicRank;
                 GUILayout.BeginHorizontal();
                 GUILayout.Label($"<color={LaneHeroSheet.ColText}><b>Lv {ov.level}</b></color>", sheetTextStyle, GUILayout.Width(42f));
                 if (GUILayout.Button("-", GUILayout.Width(24f), GUILayout.Height(20f)) && ov.level > 1)
@@ -1362,7 +1387,7 @@ namespace Moba.LaneSlice
                     previewSandboxMode = true;
                     preview.ApplyLiveOverrides(ov);
                 }
-                if (GUILayout.Button("+", GUILayout.Width(24f), GUILayout.Height(20f)) && ov.level < tuning.maxLevel)
+                if (GUILayout.Button("+", GUILayout.Width(24f), GUILayout.Height(20f)) && ov.level < sandboxT.maxLevel)
                 {
                     ov.level++;
                     previewSandboxMode = true;

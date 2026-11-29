@@ -22,6 +22,75 @@ namespace Moba.LaneSlice
 
         public static readonly float[] StandardSpeedPresets = { 2.20f, 2.40f, 2.67f, 2.90f, 3.75f };
 
+        public static readonly float[] QuickXpThresholds = { 0f, 180f, 240f, 320f, 420f, 540f };
+
+        // Verified 25,840 cumulative XP curve calibrated via sim_v040_economy.py (L2@2.1m .. L22@69.6m)
+        public static readonly float[] StandardXpThresholds =
+        {
+            0f,
+            420f, 540f, 640f, 740f, 840f,
+            980f, 1080f, 1180f, 1260f, 1340f,
+            1360f, 1380f, 1400f, 1420f, 1440f,
+            1480f, 1540f, 1600f, 1660f, 1720f,
+            1820f
+        };
+
+        // Shared proximity XP per hero for 1..6 allied heroes in range (Sec. 20)
+        public static readonly float[] StandardXpShareMultipliers = { 1.00f, 0.65f, 0.45f, 0.35f, 0.28f, 0.24f };
+
+        public static float GetXpToNext(int level, LaneTuning tuning)
+        {
+            if (tuning != null && tuning.isStandardMode)
+            {
+                return level >= 1 && level < StandardXpThresholds.Length ? StandardXpThresholds[level] : 0f;
+            }
+            return level >= 1 && level < QuickXpThresholds.Length ? QuickXpThresholds[level] : 0f;
+        }
+
+        public static float ComputeRespawnSeconds(int level, LaneTuning tuning)
+        {
+            if (tuning == null || !tuning.isStandardMode)
+            {
+                float b = tuning != null ? tuning.baseRespawnSeconds : 6.5f;
+                float p = tuning != null ? tuning.respawnPerLevelSeconds : 1.4f;
+                return b + Mathf.Max(0, level - 1) * p;
+            }
+
+            // Piecewise-linear across approved anchors: L1=10s, L6=20s, L11=35s, L16=50s, L22=75s
+            int lv = Mathf.Clamp(level, 1, 22);
+            if (lv <= 6) return Mathf.Lerp(10f, 20f, (lv - 1) / 5f);
+            if (lv <= 11) return Mathf.Lerp(20f, 35f, (lv - 6) / 5f);
+            if (lv <= 16) return Mathf.Lerp(35f, 50f, (lv - 11) / 5f);
+            return Mathf.Lerp(50f, 75f, (lv - 16) / 6f);
+        }
+
+        public static int MaxAllowedAbilityRank(LaneAbilitySlot slot, int heroLevel, LaneTuning tuning)
+        {
+            if (tuning == null || !tuning.isStandardMode)
+            {
+                int ultMin = tuning != null ? tuning.ultMinLevel : 4;
+                int maxLvl = tuning != null ? tuning.maxLevel : 6;
+                int maxB = tuning != null ? tuning.maxBasicRank : 3;
+                if (slot == LaneAbilitySlot.R)
+                {
+                    if (heroLevel < ultMin) return 0;
+                    return heroLevel >= maxLvl ? 2 : 1;
+                }
+                return slot == LaneAbilitySlot.None ? 0 : maxB;
+            }
+
+            if (slot == LaneAbilitySlot.R)
+            {
+                if (heroLevel < 6) return 0;
+                return Mathf.Min(tuning.maxUltRank, 1 + (heroLevel - 6) / 5); // Unlocks at 6, 11, 16, 21
+            }
+            if (slot == LaneAbilitySlot.Q || slot == LaneAbilitySlot.W || slot == LaneAbilitySlot.E)
+            {
+                return Mathf.Clamp((heroLevel + 1) / 2, 1, tuning.maxBasicRank); // Unlocks at 1, 3, 5, 7, 9, 11
+            }
+            return 0;
+        }
+
         public static LaneTuning Create(MatchModeId mode, float referenceMoveSpeed = StandardReferenceSpeed)
         {
             var t = new LaneTuning();
@@ -83,7 +152,74 @@ namespace Moba.LaneSlice
             }
 
             ApplyReferenceMoveSpeed(t, referenceMoveSpeed);
+            ApplyStandardProgressionCurves(t);
             return t;
+        }
+
+        private static void ScaleFormulaPerRank(ref StatFormula f, float factor)
+        {
+            f = new StatFormula(f.baseValue, f.perRank * factor, f.curve, f.coeffOrMaxBonus, f.halfPoint, f.minValue, f.maxValue);
+        }
+
+        /// <summary>
+        /// Adapts per-level stat growth & 6/4 ability rank steps for Level 22 while preserving Rank 1 bases,
+        /// approved scaling curve types, and zero universal attribute bonuses.
+        /// </summary>
+        public static void ApplyStandardProgressionCurves(LaneTuning t)
+        {
+            if (t == null || !t.isStandardMode) return;
+
+            t.levelStatGrowthScale = 0.34f;
+            t.cooldownPerRankScale = 0.45f;
+            t.baseKillGold = 260;
+            t.assistPoolRatio = 0.50f;
+            t.assistWindowSeconds = 12.0f;
+            t.shutdownStepGold = 75;
+            t.shutdownMaxBonus = 450;
+            t.fountainLaserDps = 880f;
+            t.baseGateClampRadius = 35.0f;
+
+            const float basicRankScale = 0.44f;
+            const float ultRankScale = 0.45f;
+
+            // Ogre
+            ScaleFormulaPerRank(ref t.ogreQDamageFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.ogreQStunFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.ogreQOuterWidthFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.ogreWDamageFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.ogreWKnockbackFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.ogreEDamageFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.ogreEStunFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.ogreRScaleFormula, ultRankScale);
+
+            // Miravel (Luis)
+            ScaleFormulaPerRank(ref t.luisOrbHealFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.luisOrbDamageFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.luisCurseDpsFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.luisRHealAmpFormula, ultRankScale);
+            ScaleFormulaPerRank(ref t.luisRVulnFormula, ultRankScale);
+
+            // Old Man Swordsman
+            ScaleFormulaPerRank(ref t.swordsmanQDamageFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.swordsmanWBuffDurationFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.swordsmanWDebuffDurationFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.swordsmanEPercentHpFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.swordsmanRDamageFormula, ultRankScale);
+            ScaleFormulaPerRank(ref t.swordsmanRExecuteFormula, ultRankScale);
+            ScaleFormulaPerRank(ref t.swordsmanRLookbackFormula, ultRankScale);
+
+            // Chain Laser Shooter
+            ScaleFormulaPerRank(ref t.laserQDamageFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.laserWDamageFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.laserEDecoyDamageFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.laserEStunFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.laserRDurationFormula, ultRankScale);
+            t.laserWSlowPerRank *= basicRankScale;
+            t.miravelWManaPerRank *= basicRankScale;
+            t.miravelEManaPerRank *= basicRankScale;
+            t.miravelRManaPerSecPerRank *= ultRankScale;
+            t.laserQManaPerRank *= basicRankScale;
+            t.laserWManaPerRank *= basicRankScale;
         }
 
         /// <summary>

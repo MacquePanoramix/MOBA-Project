@@ -39,6 +39,7 @@ namespace Moba.LaneSlice
         CastW = 15,
         CastE = 16,
         CastR = 17,
+        Recall = 18,
 
         // RTS Multi-Unit Selection & Control Groups
         RtsSelectHero = 30,
@@ -133,6 +134,8 @@ namespace Moba.LaneSlice
                 "Ability E", "Cast E (or Ctrl+E to level up)", KeyCode.E),
             new ControlCommandMeta(ControlCommand.CastR, ControlContext.ConventionalMoba,
                 "Ultimate R", "Cast R (or Ctrl+R to level up at Lvl 4+)", KeyCode.R),
+            new ControlCommandMeta(ControlCommand.Recall, ControlContext.ConventionalMoba,
+                "Recall to Base", "Channel 10s to teleport back to your Fountain (Standard mode)", KeyCode.T),
 
             // RTS Multi-Unit
             new ControlCommandMeta(ControlCommand.RtsSelectHero, ControlContext.RtsMultiUnit,
@@ -589,6 +592,7 @@ namespace Moba.LaneSlice
                     ControlCommand.CastW,
                     ControlCommand.CastE,
                     ControlCommand.CastR,
+                    ControlCommand.Recall,
                 },
                 optional: new[]
                 {

@@ -240,6 +240,7 @@ namespace Moba.LaneSlice
             public string laneId = "Mid";
             public int waypointIndex;
             public bool empowered;
+            public bool siegeEmpowered;
             public float heroAggroTimer;
             public int forcedHeroTargetId;
             public MovementMotor motor;
@@ -2883,6 +2884,7 @@ namespace Moba.LaneSlice
                     ranged = m.ranged,
                     kind = m.kind,
                     empowered = m.empowered,
+                    siegeEmpowered = m.siegeEmpowered,
                     windingUp = m.windingUp,
                     attackWindupProgress = m.windingUp ? 1f - Mathf.Clamp01(m.attackWindup / 0.25f) : 0f,
                     speed = m.motor.Speed,
@@ -3041,6 +3043,9 @@ namespace Moba.LaneSlice
 
             snap.nextWandererHalf = nextWandererHalf ?? string.Empty;
             snap.nextWandererTime = nextWandererTimeAbs;
+            snap.blueSiegeBuffTimer = blueSiegeBuffTimer;
+            snap.redSiegeBuffTimer = redSiegeBuffTimer;
+            PopulateMajorObjectiveSnapshots(snap.majorObjectives);
 
             return snap;
         }

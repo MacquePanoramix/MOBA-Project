@@ -714,9 +714,64 @@ namespace Moba.LaneSlice
 
         private void DrawCenterBanners(HeroSnap self)
         {
+            EnsureStyles();
+            if (snap.isStandardMode && snap.majorObjectives != null && snap.majorObjectives.Count > 0 && !snap.gameOver)
+            {
+                float barW = 540f;
+                var strip = new Rect((Screen.width - barW) * 0.5f, 44f, barW, 24f);
+                DrawBox(strip, new Color(0.08f, 0.11f, 0.14f, 0.88f));
+                string oTxt = string.Empty;
+                MajorObjectiveSnap activeCap = null;
+                for (int i = 0; i < snap.majorObjectives.Count; i++)
+                {
+                    MajorObjectiveSnap mo = snap.majorObjectives[i];
+                    string nm = mo.kind == MajorObjectiveKind.Siege ? "Siege" : "Prosperity";
+                    if (mo.phase == MajorObjectivePhase.Alive)
+                        oTxt += $"<color=#ffe066>{nm}: ALIVE ({Mathf.CeilToInt(mo.monsterHp)} HP)</color>   ";
+                    else if (mo.phase == MajorObjectivePhase.Capturing)
+                    {
+                        activeCap = mo;
+                        oTxt += $"<color=#ff9c52>{nm}: CAPTURING</color>   ";
+                    }
+                    else if (mo.phase == MajorObjectivePhase.Respawning)
+                    {
+                        float rem = Mathf.Max(0f, mo.respawnTimer);
+                        oTxt += $"{nm}: {Mathf.FloorToInt(rem / 60f):00}:{Mathf.FloorToInt(rem % 60f):00}   ";
+                    }
+                    else
+                    {
+                        float openAt = mo.kind == MajorObjectiveKind.Siege ? scene.ActiveTuning.siegeInitialSpawnTime : scene.ActiveTuning.prosperityInitialSpawnTime;
+                        float rem = Mathf.Max(0f, openAt - Mathf.Max(0f, snap.matchTime));
+                        oTxt += $"{nm}: {Mathf.FloorToInt(rem / 60f):00}:{Mathf.FloorToInt(rem % 60f):00}   ";
+                    }
+                }
+                if (snap.blueSiegeBuffTimer > 0f) oTxt += $"<color=#5ec4ff>Blue Siege {snap.blueSiegeBuffTimer:0}s</color> ";
+                if (snap.redSiegeBuffTimer > 0f) oTxt += $"<color=#ff6e66>Red Siege {snap.redSiegeBuffTimer:0}s</color>";
+                GUI.Label(new Rect(strip.x + 8f, strip.y + 3f, strip.width - 16f, 20f), oTxt, compactRowLabelStyle);
+
+                if (activeCap != null)
+                {
+                    var capRect = new Rect((Screen.width - 420f) * 0.5f, 70f, 420f, 26f);
+                    DrawBox(capRect, new Color(0.10f, 0.12f, 0.15f, 0.94f));
+                    float norm = 0.5f - 0.5f * Mathf.Clamp(activeCap.captureProgress, -1f, 1f); // 0=Blue(100%), 1=Red(100%)
+                    float mag = Mathf.Clamp01(Mathf.Abs(activeCap.captureProgress));
+                    Color barCol = activeCap.contested
+                        ? new Color(1f, 0.85f, 0.25f, 0.9f)
+                        : (activeCap.captureProgress >= 0f ? new Color(0.25f, 0.65f, 1f, 0.9f) : new Color(0.95f, 0.30f, 0.28f, 0.9f));
+                    DrawBox(new Rect(capRect.x + 6f, capRect.y + 18f, (capRect.width - 12f) * mag, 5f), barCol);
+                    string holder = activeCap.contested ? "CONTESTED (FROZEN)"
+                        : (activeCap.controllingTeam == 0 ? $"BLUE {Mathf.RoundToInt(mag * 100f)}% (Secure {Mathf.RoundToInt(activeCap.secureProgress * 100f)}%)"
+                        : (activeCap.controllingTeam == 1 ? $"RED {Mathf.RoundToInt(mag * 100f)}% (Secure {Mathf.RoundToInt(activeCap.secureProgress * 100f)}%)"
+                        : $"UNOCCUPIED ({Mathf.RoundToInt(mag * 100f)}%)"));
+                    string capNm = activeCap.kind == MajorObjectiveKind.Siege ? "SIEGE" : "PROSPERITY";
+                    GUI.Label(new Rect(capRect.x + 8f, capRect.y + 2f, capRect.width - 16f, 18f), $"<b>{capNm}: {holder}</b>");
+                    _ = norm;
+                }
+            }
+
             if (!string.IsNullOrEmpty(snap.banner))
             {
-                var r = new Rect((Screen.width - 520f) * 0.5f, 52f, 520f, 34f);
+                var r = new Rect((Screen.width - 520f) * 0.5f, snap.isStandardMode ? 98f : 52f, 520f, 34f);
                 DrawBox(r, new Color(0.12f, 0.10f, 0.14f, 0.88f));
                 GUI.Label(new Rect(r.x + 12f, r.y + 6f, r.width - 24f, 24f), $"<b><size=15>{snap.banner}</size></b>");
             }
@@ -1078,6 +1133,19 @@ namespace Moba.LaneSlice
                 bool vis = w.team == localTeam || (localTeam == LaneTeam.Blue ? w.visibleToBlue : w.visibleToRed);
                 if (!vis) continue;
                 Dot(w.x, w.y, 4f, w.isSentry ? new Color(0.55f, 0.65f, 1f) : new Color(0.95f, 0.90f, 0.35f));
+            }
+            if (snap.majorObjectives != null)
+            {
+                for (int i = 0; i < snap.majorObjectives.Count; i++)
+                {
+                    MajorObjectiveSnap mo = snap.majorObjectives[i];
+                    Color oc = mo.phase == MajorObjectivePhase.Capturing
+                        ? (mo.contested ? Color.yellow : (mo.captureProgress >= 0f ? new Color(0.30f, 0.72f, 1f) : new Color(1f, 0.35f, 0.30f)))
+                        : (mo.phase == MajorObjectivePhase.Alive
+                            ? (mo.kind == MajorObjectiveKind.Siege ? new Color(1f, 0.45f, 0.2f) : new Color(0.30f, 0.95f, 0.60f))
+                            : new Color(0.55f, 0.48f, 0.70f, 0.7f));
+                    Dot(mo.x, mo.y, mo.phase == MajorObjectivePhase.Alive || mo.phase == MajorObjectivePhase.Capturing ? 7.5f : 5.5f, oc);
+                }
             }
             for (int i = 0; i < snap.orbs.Count; i++)
             {
@@ -1502,6 +1570,9 @@ namespace Moba.LaneSlice
                 pills.Add(($"<color=#dca0ff><b>CURSED x{self.curseStacks} ({self.curseTimer:0.0}s)</b></color>", new Color(0.24f, 0.08f, 0.32f, 0.92f)));
             if (self.wardTimer > 0f)
                 pills.Add(($"<color=#66ffd1><b>WARD ({self.wardTimer:0.0}s)</b></color>", new Color(0.08f, 0.24f, 0.22f, 0.92f)));
+            float mySiegeT = self.team == LaneTeam.Blue ? snap.blueSiegeBuffTimer : snap.redSiegeBuffTimer;
+            if (mySiegeT > 0f)
+                pills.Add(($"<color=#ffd055><b>SIEGE WAVES ({mySiegeT:0}s)</b></color>", new Color(0.30f, 0.18f, 0.05f, 0.92f)));
             if (self.shieldHp > 1f)
                 pills.Add(($"<color=#bde8ff><b>SHIELD {Mathf.RoundToInt(self.shieldHp)} ({self.shieldTimer:0.0}s)</b></color>", new Color(0.10f, 0.20f, 0.28f, 0.92f)));
             if (self.cowardShieldBonus > 0.5f || self.cowardShieldState > 0)

@@ -133,6 +133,9 @@ namespace Moba.LaneSlice
         WardDestroyed = 35,
         MonsterSlain = 36,
         RiverWandererNotice = 37,
+        MajorObjectiveSpawned = 38,
+        MajorObjectiveKilled = 39,
+        MajorObjectiveCaptured = 40,
     }
 
     public enum HeroResourceKind : byte
@@ -794,6 +797,23 @@ namespace Moba.LaneSlice
         public float wardChargeLanternSeconds = 120.0f;
         public float wardPlacementRange = 6.5f;
         public int wardHitsToKill = 3;
+
+        // Stage G: Major Neutral Objectives (Prosperity & Siege) Provisional Tuning
+        public float prosperityInitialSpawnTime = 600.0f;
+        public float prosperityRespawnTime = 480.0f;
+        public float siegeInitialSpawnTime = 1200.0f;
+        public float siegeRespawnTime = 600.0f;
+        public float objectiveCaptureClaim = 0.99f;
+        public float objectiveFinalSecureSeconds = 2.0f;
+        public float objectiveReversalSeconds = 18.0f;
+        public float objectiveAbandonTimeout = 180.0f;
+        public float prosperityTeamGold = 400.0f;
+        public float prosperityTeamXp = 480.0f;
+        public float siegeBuffDuration = 180.0f;
+        public float siegeMinionHpMult = 1.45f;
+        public float siegeMinionDmgMult = 1.35f;
+        public float siegeMinionSpeedMult = 1.15f;
+        public float siegeMinionStructMult = 1.25f;
     }
 
     [Serializable]
@@ -1037,6 +1057,7 @@ namespace Moba.LaneSlice
         public bool ranged;
         public MinionKind kind;
         public bool empowered;
+        public bool siegeEmpowered;
         public bool windingUp;
         public float attackWindupProgress;
         public float speed;
@@ -1061,6 +1082,42 @@ namespace Moba.LaneSlice
         VitalityBuff = 3,
         WandererBuff = 4,
         RiverWanderer = 5,
+        MajorSiege = 6,
+        MajorProsperity = 7,
+    }
+
+    public enum MajorObjectiveKind : byte
+    {
+        Siege = 0,
+        Prosperity = 1,
+    }
+
+    public enum MajorObjectivePhase : byte
+    {
+        WaitingInitialSpawn = 0,
+        Alive = 1,
+        Capturing = 2,
+        Respawning = 3,
+    }
+
+    [Serializable]
+    public sealed class MajorObjectiveSnap
+    {
+        public string id;
+        public MajorObjectiveKind kind;
+        public float x;
+        public float y;
+        public float radius;
+        public MajorObjectivePhase phase;
+        public float captureProgress; // [-1..+1]: + = Blue, - = Red
+        public float secureProgress;  // [0..1]
+        public bool contested;
+        public int controllingTeam = -1;
+        public int lastClaimTeam = -1;
+        public float respawnTimer;
+        public int monsterId;
+        public float monsterHp;
+        public float monsterMaxHp;
     }
 
     [Serializable]
@@ -1217,6 +1274,9 @@ namespace Moba.LaneSlice
         public List<MonsterSnap> monsters = new List<MonsterSnap>();
         public List<WardSnap> wards = new List<WardSnap>();
         public List<RiverShrineSnap> riverShrines = new List<RiverShrineSnap>();
+        public List<MajorObjectiveSnap> majorObjectives = new List<MajorObjectiveSnap>();
+        public float blueSiegeBuffTimer;
+        public float redSiegeBuffTimer;
         public string nextWandererHalf = string.Empty;
         public float nextWandererTime;
         public float referenceMoveSpeed = 3.8875f;

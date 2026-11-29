@@ -143,7 +143,8 @@ namespace Moba.LaneSlice
                 Vector2 sideDir = new Vector2(-fwdDir.y, fwdDir.x);
                 float heading = AngleDegrees(fwdDir);
                 bool empowered = IsEnemyBarracksDownForLane(team, laneName);
-                float hpMult = empowered ? tuning.barrackEmpoweredHpMult : 1f;
+                bool siegeEmpowered = GetSiegeBuffTimer(team) > 0f;
+                float hpMult = (empowered ? tuning.barrackEmpoweredHpMult : 1f) * (siegeEmpowered ? tuning.siegeMinionHpMult : 1f);
 
                 for (int i = 0; i < tuning.meleeCreepsPerWave; i++)
                 {
@@ -159,6 +160,7 @@ namespace Moba.LaneSlice
                         laneId = laneName,
                         waypointIndex = initialWpIdx,
                         empowered = empowered,
+                        siegeEmpowered = siegeEmpowered,
                         motor = new MovementMotor(p, heading),
                         hp = mHp,
                         maxHp = mHp,
@@ -179,6 +181,7 @@ namespace Moba.LaneSlice
                         laneId = laneName,
                         waypointIndex = initialWpIdx,
                         empowered = empowered,
+                        siegeEmpowered = siegeEmpowered,
                         motor = new MovementMotor(p, heading),
                         hp = rHp,
                         maxHp = rHp,
@@ -198,6 +201,7 @@ namespace Moba.LaneSlice
                         laneId = laneName,
                         waypointIndex = initialWpIdx,
                         empowered = empowered,
+                        siegeEmpowered = siegeEmpowered,
                         motor = new MovementMotor(p, heading),
                         hp = cHp,
                         maxHp = cHp,
@@ -585,7 +589,8 @@ namespace Moba.LaneSlice
                     map.SetMotorDestination(m.motor, dest, BlueMainAlive(), RedMainAlive());
                 }
 
-                float speed = tuning.minionSpeed * (m.kind == MinionKind.Catapult ? 0.94f : 1f) * (1f - Mathf.Clamp(m.slowAmount, 0f, 0.7f));
+                float speed = tuning.minionSpeed * (m.kind == MinionKind.Catapult ? 0.94f : 1f) *
+                    (m.siegeEmpowered ? tuning.siegeMinionSpeedMult : 1f) * (1f - Mathf.Clamp(m.slowAmount, 0f, 0.7f));
                 m.motor.Tick(dt, new MovementTuning
                 {
                     MaxSpeed = speed,
@@ -764,7 +769,9 @@ namespace Moba.LaneSlice
             float baseDmg = m.kind == MinionKind.Catapult
                 ? tuning.minionCatapultDamage
                 : (m.ranged ? tuning.minionRangedDamage : tuning.minionMeleeDamage);
-            float dmg = baseDmg * (m.empowered ? tuning.barrackEmpoweredDmgMult : 1f);
+            float structMult = (m.siegeEmpowered && m.targetKind == LaneTargetKind.Tower) ? tuning.siegeMinionStructMult : 1f;
+            float dmg = baseDmg * (m.empowered ? tuning.barrackEmpoweredDmgMult : 1f) *
+                (m.siegeEmpowered ? tuning.siegeMinionDmgMult : 1f) * structMult;
             if (m.ranged || m.kind == MinionKind.Catapult)
             {
                 LaneProjKind projKind = m.kind == MinionKind.Catapult ? LaneProjKind.CatapultBoulder : LaneProjKind.MinionBolt;

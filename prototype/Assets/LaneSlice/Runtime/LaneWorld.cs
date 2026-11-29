@@ -36,6 +36,8 @@ namespace Moba.LaneSlice
         private readonly Dictionary<int, GameObject> monsterVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, GameObject> wardVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, GameObject> shrineVisuals = new Dictionary<int, GameObject>();
+        private readonly Dictionary<string, (GameObject outer, GameObject inner, Material outerMat, Material innerMat)> majorObjVisuals =
+            new Dictionary<string, (GameObject, GameObject, Material, Material)>();
         private readonly Dictionary<int, TowerVisual> towerVisuals = new Dictionary<int, TowerVisual>();
         private readonly Dictionary<int, TreeVisual> treeVisuals = new Dictionary<int, TreeVisual>();
         private readonly HashSet<int> lastDestroyedTrees = new HashSet<int>();
@@ -355,6 +357,11 @@ namespace Moba.LaneSlice
             foreach (var kv in monsterVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in wardVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in shrineVisuals) if (kv.Value) Object.Destroy(kv.Value);
+            foreach (var kv in majorObjVisuals)
+            {
+                if (kv.Value.outer) Object.Destroy(kv.Value.outer);
+                if (kv.Value.inner) Object.Destroy(kv.Value.inner);
+            }
             minionVisuals.Clear();
             illusionVisuals.Clear();
             projVisuals.Clear();
@@ -362,6 +369,7 @@ namespace Moba.LaneSlice
             monsterVisuals.Clear();
             wardVisuals.Clear();
             shrineVisuals.Clear();
+            majorObjVisuals.Clear();
 
             for (int i = bursts.Count - 1; i >= 0; i--) RecycleBurst(bursts[i]);
             bursts.Clear();
@@ -418,6 +426,11 @@ namespace Moba.LaneSlice
             foreach (var kv in monsterVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in wardVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in shrineVisuals) if (kv.Value) Object.Destroy(kv.Value);
+            foreach (var kv in majorObjVisuals)
+            {
+                if (kv.Value.outer) Object.Destroy(kv.Value.outer);
+                if (kv.Value.inner) Object.Destroy(kv.Value.inner);
+            }
             foreach (var b in bursts) RecycleBurst(b);
             foreach (var tb in transientBeams) RecycleBeam(tb);
             for (int i = 0; i < zoneVisuals.Count; i++) if (zoneVisuals[i]) Object.Destroy(zoneVisuals[i]);
@@ -432,6 +445,7 @@ namespace Moba.LaneSlice
             monsterVisuals.Clear();
             wardVisuals.Clear();
             shrineVisuals.Clear();
+            majorObjVisuals.Clear();
             bursts.Clear();
             transientBeams.Clear();
             zoneVisuals.Clear();
@@ -595,7 +609,7 @@ namespace Moba.LaneSlice
                 vis.targetPos = ToWorld(m.x, m.y);
                 vis.targetYaw = m.headingDeg;
                 vis.simSpeed = m.speed;
-                vis.scale = m.empowered ? 1.18f : 1.0f;
+                vis.scale = m.siegeEmpowered ? 1.24f : (m.empowered ? 1.18f : 1.0f);
                 if (vis.windingUp && !m.windingUp)
                 {
                     vis.minionSwingTimer = 0.24f;
@@ -604,7 +618,8 @@ namespace Moba.LaneSlice
                 vis.attackWindupProgress = m.attackWindupProgress;
 
                 Color c = Color.white;
-                if (m.empowered) c = new Color(1.0f, 0.90f, 0.58f, 1f);
+                if (m.siegeEmpowered) c = new Color(1.0f, 0.80f, 0.28f, 1f);
+                else if (m.empowered) c = new Color(1.0f, 0.90f, 0.58f, 1f);
                 if (m.stunTimer > 0f) c = Color.Lerp(c, new Color(1f, 0.92f, 0.4f, 1f), 0.45f);
                 else if (m.slowTimer > 0f) c = Color.Lerp(c, new Color(0.55f, 0.80f, 1f, 1f), 0.35f);
                 vis.mpb.SetColor("_Color", c);
@@ -633,11 +648,17 @@ namespace Moba.LaneSlice
                     activeMonsters.Add(mon.id);
                     if (!monsterVisuals.TryGetValue(mon.id, out GameObject mGo))
                     {
-                        Color mc = mon.isRiverWanderer
-                            ? new Color(0.28f, 0.88f, 0.96f, 1f)
-                            : (mon.isBuff ? new Color(0.95f, 0.62f, 0.22f, 1f) : new Color(0.55f, 0.72f, 0.42f, 1f));
-                        float ms = mon.isBuff || mon.archetype == MonsterArchetype.HeavySolo ? 1.55f
-                            : (mon.isRiverWanderer ? 1.15f : 0.92f);
+                        Color mc = mon.archetype == MonsterArchetype.MajorSiege
+                            ? new Color(0.95f, 0.34f, 0.16f, 1f)
+                            : (mon.archetype == MonsterArchetype.MajorProsperity
+                                ? new Color(0.24f, 0.92f, 0.58f, 1f)
+                                : (mon.isRiverWanderer
+                                    ? new Color(0.28f, 0.88f, 0.96f, 1f)
+                                    : (mon.isBuff ? new Color(0.95f, 0.62f, 0.22f, 1f) : new Color(0.55f, 0.72f, 0.42f, 1f))));
+                        float ms = mon.archetype == MonsterArchetype.MajorSiege ? 2.35f
+                            : (mon.archetype == MonsterArchetype.MajorProsperity ? 2.15f
+                            : (mon.isBuff || mon.archetype == MonsterArchetype.HeavySolo ? 1.55f
+                            : (mon.isRiverWanderer ? 1.15f : 0.92f)));
                         mGo = CreateUnlitMesh($"Monster_{mon.id}", orbMesh, mc);
                         mGo.transform.localScale = new Vector3(ms, ms * 1.1f, ms);
                         monsterVisuals[mon.id] = mGo;
@@ -692,6 +713,53 @@ namespace Moba.LaneSlice
                 }
             }
             CleanupStaleGameObjects(shrineVisuals, activeShrines);
+
+            // Major Objective 99% Binary Capture Rings
+            if (snap.majorObjectives != null)
+            {
+                for (int i = 0; i < snap.majorObjectives.Count; i++)
+                {
+                    MajorObjectiveSnap mo = snap.majorObjectives[i];
+                    if (!majorObjVisuals.TryGetValue(mo.id, out var vis))
+                    {
+                        var outer = CreateUnlitMesh($"MajObj_{mo.id}_Outer", ringMesh, Color.white);
+                        var inner = CreateUnlitMesh($"MajObj_{mo.id}_Inner", ringMesh, Color.white);
+                        Material oMat = outer.GetComponent<MeshRenderer>().sharedMaterial;
+                        Material iMat = inner.GetComponent<MeshRenderer>().sharedMaterial;
+                        vis = (outer, inner, oMat, iMat);
+                        majorObjVisuals[mo.id] = vis;
+                    }
+
+                    bool show = mo.phase == MajorObjectivePhase.Capturing || mo.phase == MajorObjectivePhase.Alive;
+                    vis.outer.SetActive(show);
+                    vis.inner.SetActive(mo.phase == MajorObjectivePhase.Capturing);
+                    if (!show) continue;
+
+                    float baseScale = Mathf.Max(1f, mo.radius) * 0.5f;
+                    vis.outer.transform.position = ToWorld(mo.x, mo.y, 0.09f);
+                    vis.outer.transform.localScale = new Vector3(baseScale, 1f, baseScale);
+
+                    if (mo.phase == MajorObjectivePhase.Alive)
+                    {
+                        vis.outerMat.color = mo.kind == MajorObjectiveKind.Siege
+                            ? new Color(0.92f, 0.42f, 0.22f, 0.40f)
+                            : new Color(0.28f, 0.88f, 0.55f, 0.40f);
+                    }
+                    else
+                    {
+                        Color col = mo.contested
+                            ? new Color(1f, 0.86f, 0.20f, 0.85f + 0.12f * Mathf.Sin(Time.time * 8f))
+                            : (mo.captureProgress >= 0f
+                                ? new Color(0.25f, 0.65f, 1f, 0.82f)
+                                : new Color(0.95f, 0.30f, 0.28f, 0.82f));
+                        vis.outerMat.color = col;
+                        float innerScale = Mathf.Clamp(Mathf.Abs(mo.captureProgress), 0.05f, 1f) * baseScale;
+                        vis.inner.transform.position = ToWorld(mo.x, mo.y, 0.11f);
+                        vis.inner.transform.localScale = new Vector3(innerScale, 1f, innerScale);
+                        vis.innerMat.color = new Color(col.r, col.g, col.b, 0.65f);
+                    }
+                }
+            }
 
             // Projectiles
             var activeProjs = new HashSet<int>();
@@ -1767,6 +1835,18 @@ namespace Moba.LaneSlice
                 case LaneEventKind.RiverWandererNotice:
                     c = new Color(0.32f, 0.92f, 1f, 0.92f);
                     startS = 0.8f; endS = 2.6f; duration = 0.70f;
+                    break;
+                case LaneEventKind.MajorObjectiveSpawned:
+                    c = new Color(0.60f, 0.45f, 1f, 0.95f);
+                    startS = 1.0f; endS = 3.6f; duration = 0.85f;
+                    break;
+                case LaneEventKind.MajorObjectiveKilled:
+                    c = new Color(1f, 0.82f, 0.25f, 0.95f);
+                    startS = 0.8f; endS = 4.2f; duration = 0.75f;
+                    break;
+                case LaneEventKind.MajorObjectiveCaptured:
+                    c = ev.team == LaneTeam.Blue ? new Color(0.25f, 0.70f, 1f, 0.98f) : new Color(1f, 0.34f, 0.28f, 0.98f);
+                    startS = 1.2f; endS = 5.2f; duration = 0.95f;
                     break;
                 default:
                     c = new Color(0.90f, 0.95f, 1f, 0.72f);

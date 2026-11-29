@@ -80,9 +80,33 @@ namespace Moba.LaneSlice
             public float radius;
         }
 
+        private sealed class MajorObjectiveState
+        {
+            public string id;
+            public MajorObjectiveKind kind;
+            public Vector2 pos;
+            public float radius;
+            public float initialSpawnTime;
+            public float respawnSeconds;
+            public MajorObjectivePhase phase = MajorObjectivePhase.WaitingInitialSpawn;
+            public int monsterId;
+            public float captureProgress; // [-1..+1]: + = Blue, - = Red
+            public float secureTimer;
+            public float abandonTimer;
+            public float respawnTimer;
+            public bool contested;
+            public int controllingTeam = -1;
+            public int lastClaimTeam = -1;
+            public bool rewardGranted;
+        }
+
         private readonly List<CampState> jungleCamps = new List<CampState>();
         private readonly List<MonsterState> monsters = new List<MonsterState>();
         private readonly List<RiverShrineState> riverShrines = new List<RiverShrineState>();
+        private readonly List<MajorObjectiveState> majorObjectives = new List<MajorObjectiveState>();
+
+        private float blueSiegeBuffTimer;
+        private float redSiegeBuffTimer;
 
         private bool initialWanderersSpawned;
         private bool subsequentWandererScheduled;
@@ -99,6 +123,9 @@ namespace Moba.LaneSlice
             jungleCamps.Clear();
             monsters.Clear();
             riverShrines.Clear();
+            majorObjectives.Clear();
+            blueSiegeBuffTimer = 0f;
+            redSiegeBuffTimer = 0f;
             initialWanderersSpawned = false;
             subsequentWandererScheduled = false;
             nextWandererTimer = 0f;
@@ -137,6 +164,20 @@ namespace Moba.LaneSlice
                     ObjectiveSpecDto o = map.SylvanData.objectives[i];
                     if (o.id == "RP_N") northWandererAnchor = new Vector2(o.x, o.y);
                     else if (o.id == "RP_S") southWandererAnchor = new Vector2(o.x, o.y);
+                    else if (o.id == "O1" || o.id == "O2")
+                    {
+                        bool isSiege = o.id == "O1";
+                        majorObjectives.Add(new MajorObjectiveState
+                        {
+                            id = o.id,
+                            kind = isSiege ? MajorObjectiveKind.Siege : MajorObjectiveKind.Prosperity,
+                            pos = new Vector2(o.x, o.y),
+                            radius = o.radius > 1f ? o.radius : 7.5f,
+                            initialSpawnTime = isSiege ? tuning.siegeInitialSpawnTime : tuning.prosperityInitialSpawnTime,
+                            respawnSeconds = isSiege ? tuning.siegeRespawnTime : tuning.prosperityRespawnTime,
+                            phase = MajorObjectivePhase.WaitingInitialSpawn,
+                        });
+                    }
                 }
             }
         }
@@ -195,6 +236,7 @@ namespace Moba.LaneSlice
             TickRiverWandererSpawns(dt);
             TickRiverShrines(dt);
             TickMonsters(dt);
+            TickMajorObjectives(dt);
         }
 
         private void SpawnCampMonsters(CampState camp)
@@ -462,8 +504,12 @@ namespace Moba.LaneSlice
                 float distFromAnchor = Vector2.Distance(m.motor.Position, m.campAnchor);
                 float targetDistFromAnchor = target != null ? Vector2.Distance(target.motor.Position, m.campAnchor) : 999f;
 
+                float leashRadius = (m.archetype == MonsterArchetype.MajorSiege || m.archetype == MonsterArchetype.MajorProsperity)
+                    ? 9.5f
+                    : tuning.campLeashRadius;
+
                 // Hard leash & no Dota lane-pulling: reset if monster or hero exceeds leash radius
-                if (invalidTarget || distFromAnchor > tuning.campLeashRadius || targetDistFromAnchor > tuning.campLeashRadius + 1.2f)
+                if (invalidTarget || distFromAnchor > leashRadius || targetDistFromAnchor > leashRadius + 1.2f)
                 {
                     m.returning = true;
                     m.provoked = false;
@@ -494,10 +540,10 @@ namespace Moba.LaneSlice
                 else
                 {
                     Vector2 safeChase = map.NearestWalkable(target.motor.Position, BlueMainAlive(), RedMainAlive());
-                    if (Vector2.Distance(safeChase, m.campAnchor) > tuning.campLeashRadius)
+                    if (Vector2.Distance(safeChase, m.campAnchor) > leashRadius)
                     {
                         safeChase = map.NearestWalkable(
-                            m.campAnchor + (safeChase - m.campAnchor).normalized * (tuning.campLeashRadius - 0.5f),
+                            m.campAnchor + (safeChase - m.campAnchor).normalized * (leashRadius - 0.5f),
                             BlueMainAlive(), RedMainAlive());
                     }
                     if (!m.motor.IsMoving || Vector2.Distance(m.motor.Destination, safeChase) > 0.6f)
@@ -619,6 +665,14 @@ namespace Moba.LaneSlice
 
         private void OnMonsterKilled(MonsterState m, HeroState killer)
         {
+            if (m.archetype == MonsterArchetype.MajorSiege || m.archetype == MonsterArchetype.MajorProsperity)
+            {
+                HeroState resolvedKiller = killer ?? FindHeroById(m.lastAttackerHeroId);
+                LaneTeam claimTeam = resolvedKiller != null ? resolvedKiller.team : LaneTeam.Blue;
+                OnMajorObjectiveMonsterKilled(m, claimTeam);
+                return;
+            }
+
             if (killer != null && killer.phase != LanePhase.Dead)
             {
                 if (killer.HasPassive(ItemPassiveFlags.NaturesRemedy))
@@ -844,6 +898,339 @@ namespace Moba.LaneSlice
                 xp: xp,
                 hasSlam: false);
             return m.id;
+        }
+
+        public float GetSiegeBuffTimer(LaneTeam team) =>
+            team == LaneTeam.Blue ? blueSiegeBuffTimer : redSiegeBuffTimer;
+
+        private void OnMajorObjectiveMonsterKilled(MonsterState m, LaneTeam claimTeam)
+        {
+            for (int i = 0; i < majorObjectives.Count; i++)
+            {
+                MajorObjectiveState obj = majorObjectives[i];
+                if (obj.phase != MajorObjectivePhase.Alive || obj.monsterId != m.id) continue;
+
+                // Zero individual last-hit gold/XP bounty; respawn waits until 99% binary capture resolves
+                obj.phase = MajorObjectivePhase.Capturing;
+                obj.monsterId = 0;
+                obj.lastClaimTeam = (int)claimTeam;
+                obj.captureProgress = claimTeam == LaneTeam.Blue ? tuning.objectiveCaptureClaim : -tuning.objectiveCaptureClaim;
+                obj.secureTimer = 0f;
+                obj.abandonTimer = 0f;
+                obj.contested = false;
+                obj.rewardGranted = false;
+                obj.controllingTeam = -1;
+
+                string label = obj.kind == MajorObjectiveKind.Siege ? "Siege" : "Prosperity";
+                PushEvent(LaneEventKind.MajorObjectiveKilled, claimTeam, obj.pos, Vector2.up, obj.radius, obj.captureProgress, $"{label} Claimed (99%)");
+                bannerText = $"{claimTeam} Claimed {label} (99%) — Contest the Pit!";
+                bannerTimer = 3.2f;
+                break;
+            }
+        }
+
+        private void SpawnMajorObjectiveMonster(MajorObjectiveState obj)
+        {
+            float mins = Mathf.Max(0f, matchTime / 60f);
+            bool isSiege = obj.kind == MajorObjectiveKind.Siege;
+            float hp = isSiege ? (4200f + 120f * mins) : (2600f + 80f * mins);
+            float dmg = isSiege ? 82f : 58f;
+            float rad = isSiege ? 1.15f : 1.05f;
+            Vector2 safe = map.NearestWalkable(obj.pos, BlueMainAlive(), RedMainAlive());
+
+            var m = new MonsterState
+            {
+                id = AllocId(),
+                campId = obj.id,
+                zone = "Objective",
+                archetype = isSiege ? MonsterArchetype.MajorSiege : MonsterArchetype.MajorProsperity,
+                sizeTier = MonsterSizeTier.LargeOrBuff,
+                isBuff = false,
+                isRiverWanderer = false,
+                campAnchor = safe,
+                homePos = safe,
+                motor = new MovementMotor(safe, isSiege ? 225f : 45f),
+                hp = hp,
+                maxHp = hp,
+                attackDamage = dmg,
+                attackRange = 2.15f,
+                moveSpeed = 1.95f,
+                radius = rad,
+                goldReward = 0f,
+                xpReward = 0f,
+                hasSlam = true,
+                slamRadius = 3.4f,
+                slamCooldown = 4.5f,
+            };
+            monsters.Add(m);
+            obj.phase = MajorObjectivePhase.Alive;
+            obj.monsterId = m.id;
+            obj.captureProgress = 0f;
+            obj.secureTimer = 0f;
+            obj.abandonTimer = 0f;
+            obj.respawnTimer = 0f;
+            obj.contested = false;
+            obj.controllingTeam = -1;
+            obj.lastClaimTeam = -1;
+            obj.rewardGranted = false;
+
+            string label = isSiege ? "Siege" : "Prosperity";
+            PushEvent(LaneEventKind.MajorObjectiveSpawned, LaneTeam.Blue, obj.pos, Vector2.up, obj.radius, 0f, label);
+        }
+
+        private void TickMajorObjectives(float dt)
+        {
+            if (blueSiegeBuffTimer > 0f)
+            {
+                blueSiegeBuffTimer = Mathf.Max(0f, blueSiegeBuffTimer - dt);
+                if (blueSiegeBuffTimer <= 0f) ClearSiegeMinionBuff(LaneTeam.Blue);
+            }
+            if (redSiegeBuffTimer > 0f)
+            {
+                redSiegeBuffTimer = Mathf.Max(0f, redSiegeBuffTimer - dt);
+                if (redSiegeBuffTimer <= 0f) ClearSiegeMinionBuff(LaneTeam.Red);
+            }
+
+            if (!tuning.isStandardMode) return;
+
+            for (int i = 0; i < majorObjectives.Count; i++)
+            {
+                MajorObjectiveState obj = majorObjectives[i];
+                if (obj.phase == MajorObjectivePhase.WaitingInitialSpawn)
+                {
+                    if (matchTime >= obj.initialSpawnTime)
+                    {
+                        SpawnMajorObjectiveMonster(obj);
+                    }
+                    continue;
+                }
+
+                if (obj.phase == MajorObjectivePhase.Respawning)
+                {
+                    obj.respawnTimer -= dt;
+                    if (obj.respawnTimer <= 0f)
+                    {
+                        obj.respawnTimer = 0f;
+                        SpawnMajorObjectiveMonster(obj);
+                    }
+                    continue;
+                }
+
+                if (obj.phase != MajorObjectivePhase.Capturing) continue;
+
+                // Only living player-controlled or bot heroes inside the capture ring count (no minions, decoys, wards, dead heroes)
+                int blueCount = 0;
+                int redCount = 0;
+                float rSq = obj.radius * obj.radius;
+                for (int hi = 0; hi < heroes.Count; hi++)
+                {
+                    HeroState h = heroes[hi];
+                    if (h.phase == LanePhase.Dead || h.hp <= 0f || h.respawnTimer > 0f) continue;
+                    if ((h.motor.Position - obj.pos).sqrMagnitude <= rSq)
+                    {
+                        if (h.team == LaneTeam.Blue) blueCount++;
+                        else redCount++;
+                    }
+                }
+
+                if (blueCount > 0 && redCount > 0)
+                {
+                    // Approved binary contesting: 1vN still freezes progress completely and resets final secure
+                    obj.contested = true;
+                    obj.controllingTeam = -1;
+                    obj.secureTimer = 0f;
+                }
+                else if (blueCount == 0 && redCount == 0)
+                {
+                    obj.contested = false;
+                    obj.controllingTeam = -1;
+                    obj.secureTimer = 0f;
+                    obj.abandonTimer += dt;
+                    if (obj.abandonTimer >= tuning.objectiveAbandonTimeout)
+                    {
+                        obj.phase = MajorObjectivePhase.Respawning;
+                        obj.respawnTimer = obj.respawnSeconds;
+                        obj.captureProgress = 0f;
+                    }
+                }
+                else
+                {
+                    obj.contested = false;
+                    obj.abandonTimer = 0f;
+                    LaneTeam ctrl = blueCount > 0 ? LaneTeam.Blue : LaneTeam.Red;
+                    obj.controllingTeam = (int)ctrl;
+
+                    float targetClaim = tuning.objectiveCaptureClaim;
+                    float rate = (2f * targetClaim) / Mathf.Max(1f, tuning.objectiveReversalSeconds);
+
+                    if (ctrl == LaneTeam.Blue)
+                    {
+                        if (obj.captureProgress < targetClaim - 0.0001f)
+                        {
+                            obj.captureProgress = Mathf.Min(targetClaim, obj.captureProgress + rate * dt);
+                            obj.secureTimer = 0f;
+                        }
+                        else
+                        {
+                            obj.captureProgress = targetClaim;
+                            obj.secureTimer += dt;
+                            if (obj.secureTimer >= tuning.objectiveFinalSecureSeconds)
+                            {
+                                CompleteMajorObjectiveCapture(obj, LaneTeam.Blue);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        if (obj.captureProgress > -targetClaim + 0.0001f)
+                        {
+                            obj.captureProgress = Mathf.Max(-targetClaim, obj.captureProgress - rate * dt);
+                            obj.secureTimer = 0f;
+                        }
+                        else
+                        {
+                            obj.captureProgress = -targetClaim;
+                            obj.secureTimer += dt;
+                            if (obj.secureTimer >= tuning.objectiveFinalSecureSeconds)
+                            {
+                                CompleteMajorObjectiveCapture(obj, LaneTeam.Red);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private void CompleteMajorObjectiveCapture(MajorObjectiveState obj, LaneTeam winner)
+        {
+            if (obj.phase != MajorObjectivePhase.Capturing || obj.rewardGranted) return;
+
+            obj.rewardGranted = true;
+            obj.phase = MajorObjectivePhase.Respawning;
+            obj.respawnTimer = obj.respawnSeconds;
+            obj.captureProgress = winner == LaneTeam.Blue ? 1f : -1f;
+            obj.secureTimer = 0f;
+            obj.contested = false;
+            obj.controllingTeam = (int)winner;
+
+            if (obj.kind == MajorObjectiveKind.Prosperity)
+            {
+                for (int i = 0; i < heroes.Count; i++)
+                {
+                    if (heroes[i].team != winner) continue;
+                    heroes[i].goldExact += tuning.prosperityTeamGold;
+                    GrantHeroXp(heroes[i], tuning.prosperityTeamXp);
+                }
+                bannerText = $"{winner} Captured PROSPERITY (+{Mathf.RoundToInt(tuning.prosperityTeamGold)}g / +{Mathf.RoundToInt(tuning.prosperityTeamXp)} XP Teamwide)!";
+            }
+            else
+            {
+                if (winner == LaneTeam.Blue) blueSiegeBuffTimer = tuning.siegeBuffDuration;
+                else redSiegeBuffTimer = tuning.siegeBuffDuration;
+
+                for (int i = 0; i < minions.Count; i++)
+                {
+                    MinionState ms = minions[i];
+                    if (ms.team == winner && ms.hp > 0f && !ms.siegeEmpowered)
+                    {
+                        ms.siegeEmpowered = true;
+                        ms.maxHp *= tuning.siegeMinionHpMult;
+                        ms.hp *= tuning.siegeMinionHpMult;
+                    }
+                }
+                bannerText = $"{winner} Captured SIEGE (Allied Waves Empowered for {Mathf.RoundToInt(tuning.siegeBuffDuration)}s)!";
+            }
+
+            bannerTimer = 4.2f;
+            PushEvent(LaneEventKind.MajorObjectiveCaptured, winner, obj.pos, Vector2.up, obj.radius,
+                obj.kind == MajorObjectiveKind.Siege ? 1f : 0f, obj.kind.ToString());
+        }
+
+        private void ClearSiegeMinionBuff(LaneTeam team)
+        {
+            for (int i = 0; i < minions.Count; i++)
+            {
+                MinionState ms = minions[i];
+                if (ms.team == team && ms.siegeEmpowered)
+                {
+                    ms.siegeEmpowered = false;
+                }
+            }
+        }
+
+        private void PopulateMajorObjectiveSnapshots(List<MajorObjectiveSnap> dst)
+        {
+            dst.Clear();
+            for (int i = 0; i < majorObjectives.Count; i++)
+            {
+                MajorObjectiveState obj = majorObjectives[i];
+                MonsterState boss = obj.monsterId > 0 ? FindMonsterById(obj.monsterId) : null;
+                dst.Add(new MajorObjectiveSnap
+                {
+                    id = obj.id,
+                    kind = obj.kind,
+                    x = obj.pos.x,
+                    y = obj.pos.y,
+                    radius = obj.radius,
+                    phase = obj.phase,
+                    captureProgress = obj.captureProgress,
+                    secureProgress = tuning.objectiveFinalSecureSeconds > 0.01f
+                        ? Mathf.Clamp01(obj.secureTimer / tuning.objectiveFinalSecureSeconds)
+                        : 1f,
+                    contested = obj.contested,
+                    controllingTeam = obj.controllingTeam,
+                    lastClaimTeam = obj.lastClaimTeam,
+                    respawnTimer = Mathf.Max(0f, obj.respawnTimer),
+                    monsterId = obj.monsterId,
+                    monsterHp = boss != null ? boss.hp : 0f,
+                    monsterMaxHp = boss != null ? boss.maxHp : 0f,
+                });
+            }
+        }
+
+        public int ForceSpawnMajorObjectiveForTest(MajorObjectiveKind kind)
+        {
+            for (int i = 0; i < majorObjectives.Count; i++)
+            {
+                MajorObjectiveState obj = majorObjectives[i];
+                if (obj.kind != kind) continue;
+                if (obj.monsterId > 0)
+                {
+                    monsters.RemoveAll(m => m.id == obj.monsterId);
+                    obj.monsterId = 0;
+                }
+                SpawnMajorObjectiveMonster(obj);
+                return obj.monsterId;
+            }
+            return 0;
+        }
+
+        public void DealDirectMonsterDamageForTest(int monsterId, int attackerHeroId, float damage)
+        {
+            MonsterState m = FindMonsterById(monsterId);
+            if (m != null) DealDamageToMonster(m, damage, isMagic: false, attackerHeroId: attackerHeroId);
+        }
+
+        public void TeleportHeroForTest(int heroId, Vector2 pos)
+        {
+            HeroState h = FindHeroById(heroId);
+            if (h == null) return;
+            Vector2 safe = map.NearestWalkable(pos, BlueMainAlive(), RedMainAlive());
+            h.motor = new MovementMotor(safe, h.motor.HeadingDegrees);
+            h.prevMotorPos = safe;
+            h.motor.Stop();
+        }
+
+        public void KillHeroForTest(int heroId)
+        {
+            HeroState h = FindHeroById(heroId);
+            if (h != null && h.phase != LanePhase.Dead)
+            {
+                h.hp = 0f;
+                h.phase = LanePhase.Dead;
+                h.respawnTimer = 25f;
+                h.motor.Stop();
+            }
         }
     }
 }

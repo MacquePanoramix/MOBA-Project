@@ -189,45 +189,39 @@ namespace Moba.LaneSlice
             }
 
             string howTo =
-@"ULTIMATE FREE MOBA — Woodland Lane Prototype (" + LaneUpdater.BuildVersion + @") — HOW TO PLAY
+@"ULTIMATE FREE MOBA — Woodland Lane & The Sylvan Meridian (" + LaneUpdater.BuildVersion + @") — HOW TO PLAY
 
-1. CONTROLS (CUSTOMIZABLE IN [F10 / SETTINGS]):
-   - Right-Click ground: Move
-   - Right-Click enemy hero/minion/tower: Continuous auto-attack (unavailable on Ogre, who approaches instead)
-   - [A]: Quick-Cast Attack-Move toward cursor (acquires closest enemy near cursor or path; disabled on Ogre)
-   - [S]: Stop movement & cancelable wind-up / Miravel R Sanctum (respects committed ability casts & Ogre/Laser R channels)
-   - [Q / W / E / R]: Quick-Cast abilities toward cursor ([Ctrl + key] or click [+] to level up; Miravel & Chain Laser spend Mana)
-   - [F10] or Settings button: Personal Settings (Optional RTS Controls, Ability Video Previews toggle, customizable keybindings stored outside the install directory so updates never wipe them)
-   - Optional RTS Controls (off by default on conventional heroes; always enabled for RTS-required heroes like future Kobold King):
-       Left-Drag box selection, Shift-click/add, [F2] Hero, [F3] All Units, [Tab] Cycle, [Ctrl+1..4] Assign Group, [1..4] Recall (double-tap centers)
-   - [B]: Toggle Redesigned Fountain Shop (44 recipe-based items: searchable by name/stats/passives, 15 direct-stat filters, automatic affordable component purchasing, interactive clickable recipe build trees, direct stats separated from passives, 70% sell refund inside Fountain or while Respawning)
-   - [Item Compendium] (Lobby & Match Top Bar): Dedicated reference guide for all 44 items with progression trees, practical tips, expandable [Show Exact Math], interactive passive tabs, and live in-engine passive demonstrations sharing Hero Guide controls
-   - [C]: Toggle Interactive Hero Guide (optimized smooth ability previews, live stat sliders, expandable [Show Math] formulas)
-   - [Y]: Toggle Locked / Free Camera (Arrow keys, screen-edge, or Middle-Mouse drag to pan; [Space] centers)
-   - [F1]: Toggle controls overlay
-   - Lane Economy: Last-hitting enemy minions awards Gold + CS; being alive within 12u of an enemy minion death awards full 100% XP even without last-hitting.
+1. BATTLEFIELD MODES & FLEXIBLE ROSTERS (LOBBY):
+   - Quick Testing (Woodland Lane): Preserved fast 1v1 sandbox (Level 6, 3/3/3/2 ranks, outer tower ends match).
+   - Standard 1-Lane (196u x 64u): Full Level 22 Core-victory pacing on a compact 1-lane battlefield with 4 Safe camps + Prosperity pit + River Wanderers.
+   - Standard 2-Lane (220u x 104u): Top Solo & Bot Duo lanes, 8 Safe/Adv camps, both Siege (North) & Prosperity (South) pits, T1->T2->T3->Barracks->T4->Core chain.
+   - Sylvan Meridian V2 (6v6 Explore / Test Map): Full 3-lane hourglass battlefield (T1->T2->T3->Rax->T4->Core, 10 jungle camps, individual destructible/regrowing trees, 3-tier elevation, +10% High-Ground sight bonus, zero uphill misses).
+   - Rosters: Choose 1v1, 2v2, Bot vs Bot (Spectate with free camera & hero jump), or customize Hero/Human/Bot slots and invite 1..3+ friends via Unity Relay or Direct TCP (:47777).
 
-2. FOUR PLAYABLE HEROES, RESOURCE SYSTEM & GLOBAL ATTACK SPEED:
-   - Global Attack Speed: EffectiveAS = sqrt(1 + k × BonusAS) (unbounded diminishing returns, no hard cap; governs basic attacks, Swordsman 1st/2nd strikes, Ogre recovery speed, and Laser R proc frequency).
-   - Resource System: Miravel & Chain Laser use Mana (continuous regen inside & outside combat, bounded Resource Cost Reduction <65%); Ogre & Old Man Swordsman are Resourceless.
-   - Ogre (Resourceless): No basic attacks, CC-immune during casts. AD=damage, AGI=Wind-up speed (sqrt), Attack Speed=Recovery speed (sqrt), STR=Outer Q width / W sqrt knockback / E radius / Q&E stuns / R size multiplier (ability areas scale proportionally with R size!).
-   - Miravel (Hero Luis — Mana): Heal Power (starts 100%, grows permanently on takedowns) scales Passive ally regen & enemy regen drain (can push enemy regen NEGATIVE for real HP loss!), Mana-free Q orb heal/dmg, and R amps. INT scales radii & E curse DPS. [W] stealth + cursor decoy, [E] stealth-safe curse ward, [R] continuous Mana-drain ramping sanctum.
-   - Old Man Swordsman (Resourceless): Asymmetric Twin-Blade: 1st Light strike (faster, lower AD) procs [W] Stance Temper; 2nd Heavy strike (higher AD; AGI speeds transition) procs [E] Vital Draw (STR % Max HP magic + Heal Power heal). [Q] AGI wind-up slow arc, [R] AD dmg, STR execute, AGI dash speed, INT target memory.
-   - Chain Laser Shooter (Mana): Mana-free endless bouncing basic lasers (INT radius & stack amp). [Q] AD dmg + INT sqrt extension, [W] INT shock dmg/radius + overlapping slow, [E] animated calm single step-back deploying stun decoy, [R] upfront Mana cost, INT beam duration + AS proc rate + AGI move speed retention.
+2. STANDARD PACING, VISION & OBJECTIVES (v0.4.0):
+   - Reference Movement: 2.40 u/s deliberate baseline (speed presets in [F9] Dev Panel for testing). Leaving Fountain grants temporary Fountain Rush speed.
+   - Progression & Recall: Level 22 max (6/6/6/4 ranks at 1/3/5/7/9/11 & 6/11/16/21). [T] channels a 10s free Recall to Fountain (10% HP/s + 15% Mana/s). Base Shop supports 100% LIFO [Undo] before leaving Fountain or acting.
+   - Permanent Starter Slot: Buy a starter at -60s (Companion's Lantern, Forester's Hatchet, Pathfinder's Compass, or 301-305) before Base Gates unlock at -30s.
+   - Fog of War & Wards: [4] Observer Ward (vision) and [5] stationary Sentry Ward (true sight inside allied vision) share 2 team-independent charges (max 2 active).
+   - Major Objectives: River Wanderers roam & flee (river vision); Prosperity (South 10:00) grants team Gold+XP; Siege (North 20:00) grants empowering team wave buff. Slaying opens the 99% Killer Claim binary capture pit (2.0s secure, ~18s full reversal, frozen 1vN contest).
 
-3. ITEM & COMBAT FEEDBACK HIGHLIGHTS:
-   - 6 Approved Custom Advanced Items (Zero Mana stats): Executioner's Axe (Final Judgment), The Coward's Shield (Flight Reflex sustained retreat Arm/MR), Chalice of Life (Fountain of Life + Lingering Restoration), Draconic Blade (Shared Heat Dragonfire + Molten Edge + Adaptive Scales + Primordial Vitality), The Giant's Heart (Ancient Vitality amber deferred-damage HP bar + Giant's Might + Immovable Mountain), Banana Blade (Crescent Strike + Slippery Trickster + First Strike + Weightlessness).
-   - Provisional Mana Line (17 temporary starters/components/capstones): Mana Dew Vial, Sapphire Shard, Dewdrop Charm, Runed Sigil, Wellspring Flask, Astral Reservoir, Tidecaller Chalice, Economist's Tome.
-   - Status HUD Indicators: HEAT stacks, SCALES stacks, DEFERRED damage payout bar, FIRST STRIKE readiness, and SLIPPERY trickster speed/cooldown.
+3. CONTROLS (CUSTOMIZABLE IN [F10 / SETTINGS]):
+   - Right-Click ground: Move  |  Right-Click enemy: Auto-attack (Ogre approaches instead)
+   - [A]: Attack-Move  |  [S]: Stop  |  [Q / W / E / R]: Cast ([Ctrl+key] or [+] to level up)
+   - [4 / 5]: Observer / Sentry Ward  |  [T]: 10s Recall  |  [C]: Hero Guide  |  [B]: Shop  |  [Y]: Lock/Free Cam  |  [Space]: Center
+   - [F9]: Developer Controls Panel (1x/2x/4x Speed, FoW Reveal, +Gold/+XP, Reset CDs, Spawn Wave/Objectives — disabled automatically in connected multiplayer)
+   - [F10]: Personal Settings (saved outside install directory) & Item Compendium in Top Bar.
 
-4. MULTIPLAYER (UNITY RELAY OR DIRECT TCP):
-   - Unity Relay (Recommended): Host clicks 'Host Relay Room' -> Copy the 6-letter Room Code -> Guest clicks Paste & 'Join Code'. Zero port-forwarding or extra tools needed!
-   - Direct TCP Fallback (:47777): Click 'Host TCP' (or pass '-laneHost 0.0.0.0:47777' / '-laneJoin <host>:47777').
+4. FOUR PLAYABLE HEROES, RESOURCE SYSTEM & GLOBAL ATTACK SPEED:
+   - Global Attack Speed: EffectiveAS = sqrt(1 + 2.4 * BonusAS) (unbounded diminishing returns, no hard cap).
+   - Ogre (Resourceless): No basic attacks; CC-immune during casts; STR scales Q outer width, W knockback, E radius, stuns, and R size area multiplier.
+   - Miravel (Hero Luis — Mana): Heal Power scales Passive aura/enemy regen drain (can turn negative for real HP loss!), Q orb, and R amps; W decoy stealth, E stealth-safe curse ward, R continuous Mana sanctum.
+   - Old Man Swordsman (Resourceless): Asymmetric Twin-Blade chaining W Stance Temper -> E Vital Draw; Q slow arc; R execute dash.
+   - Chain Laser Shooter (Mana): Endless bouncing basic lasers (INT hop/stacks); Q laser pierce; W overlapping slow zones; E stun decoy step-back; R upfront-Mana beam.
 
 5. ONE-CLICK UPDATES & DIRECT DOWNLOAD FALLBACK:
-   - In the Lobby bottom bar, click 'Check for Updates'. Static-manifest checks avoid GitHub REST API rate limits and verify exact byte size + SHA-256 + ZIP integrity before installing.
-   - If your network blocks or rate-limits GitHub, click 'Open Download Page' (or 'Releases') to download the latest zip directly in your browser without using the GitHub API:
-     https://github.com/MacquePanoramix/MOBA-Project/releases/latest/download/WoodlandLane-Windows.zip
+   - In the Lobby bottom bar, click 'Check for Updates' (static manifest avoids GitHub REST API rate limits; SHA-256 + ZIP integrity verified).
+   - Direct release URL: https://github.com/MacquePanoramix/MOBA-Project/releases/latest/download/WoodlandLane-Windows.zip
 ";
             File.WriteAllText(Path.Combine(WindowsBuildDir, "HOW_TO_PLAY.txt"), howTo);
             File.WriteAllText(Path.Combine(WindowsBuildDir, "version.txt"), LaneUpdater.BuildVersion);

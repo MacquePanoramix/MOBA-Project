@@ -119,7 +119,7 @@ NavMeshSettings:
     debug:
       m_Flags: 0
   m_NavMeshData: {fileID: 0}
---- !u!1 &27208027
+--- !u!1 &134042370
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -127,8 +127,8 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 27208029}
-  - component: {fileID: 27208028}
+  - component: {fileID: 134042372}
+  - component: {fileID: 134042371}
   m_Layer: 0
   m_Name: LaneController
   m_TagString: Untagged
@@ -136,13 +136,13 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &27208028
+--- !u!114 &134042371
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 27208027}
+  m_GameObject: {fileID: 134042370}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: efa4c4f76e3da3e4691312752fe3ed96, type: 3}
@@ -150,6 +150,24 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Moba.LaneSlice.LaneScene
   tuning:
     tickHz: 30
+    matchMode: 0
+    isStandardMode: 0
+    outerTowerEndsMatch: 1
+    referenceMoveSpeed: 3.8875
+    maxBasicRank: 3
+    maxUltRank: 2
+    motorAcceleration: 26
+    motorDeceleration: 32
+    elevationVisionBonus: 0.1
+    treeRegrowthSeconds: 300
+    fountainHealPctPerSec: 0.1
+    fountainManaPctPerSec: 0.15
+    fountainDepartureBonusRatio: 0.35
+    fountainDepartureDuration: 7
+    fountainDepartureCooldown: 20
+    recallChannelSeconds: 10
+    openingPrepSeconds: 60
+    gateOpenSeconds: 30
     laneHalfLength: 24
     laneHalfWidth: 8.2
     fountainRadius: 3.2
@@ -811,13 +829,94 @@ MonoBehaviour:
     astralSurgePctManaRegen: 0.007
     tidecallerMaxMissingManaRegen: 6
     frugalFocusRefundRatio: 0.12
---- !u!4 &27208029
+    levelStatGrowthScale: 1
+    cooldownPerRankScale: 1
+    baseKillGold: 210
+    assistPoolRatio: 0.5
+    assistWindowSeconds: 12
+    shutdownStepGold: 75
+    shutdownMaxBonus: 450
+    fountainLaserDps: 880
+    baseGateClampRadius: 35
+    minionMaxHpCatapult: 560
+    minionCatapultDamage: 38
+    minionCatapultRange: 5.4
+    minionGoldCatapult: 46
+    minionXpCatapult: 82
+    catapultEveryNWaves: 4
+    towerRampPerHit: 0.25
+    towerRampMaxStacks: 4
+    towerRampResetSeconds: 4
+    barrackEmpoweredHpMult: 1.45
+    barrackEmpoweredDmgMult: 1.4
+    unitSeparationRadiusHero: 0.5
+    unitSeparationRadiusMinion: 0.38
+    unitSeparationRadiusCatapult: 0.5
+    lanternMaxCharges: 4
+    lanternChargeSeconds: 23
+    lanternTriggerGold: 14
+    lanternTriggerRadius: 11.5
+    lanternGuidingFlameGps: 0.39
+    lanternSoftCsWindow: 120
+    lanternSoftCsGrace: 3.5
+    woodlandMasteryFlatDmg: 18
+    woodlandMasteryIcd: 0.65
+    naturesRemedyOmnivamp: 0.12
+    naturesRemedyAoeScale: 0.65
+    hatchetMomentumStep: 0.05
+    hatchetMomentumMax: 4
+    hatchetDecayDelay: 75
+    hatchetDecayInterval: 45
+    hatchetLaneCsGrace: 5
+    trailblazerDuration: 18
+    trailblazerSpeedBonus: 0.15
+    campOrdinaryRespawn: 150
+    campBuffRespawn: 300
+    campLeashRadius: 8.5
+    buffDurationSeconds: 120
+    vitalityBuffFlatRegen: 8
+    vitalityBuffPctMaxHpRegen: 0.012
+    wandererBuffSpeedBonus: 0.1
+    riverWandererFirstSpawn: 240
+    riverWandererRespawn: 180
+    riverWandererNoticeLead: 30
+    riverShrineDuration: 90
+    riverShrineVisionRadius: 11.5
+    heroVisionRadius: 12.5
+    minionVisionRadius: 8
+    structureVisionRadius: 12
+    observerWardDuration: 180
+    observerWardVisionRadius: 11
+    sentryWardDuration: 120
+    sentryWardDetectRadius: 9.5
+    wardMaxCharges: 2
+    wardMaxActivePerHero: 2
+    wardChargeNormalSeconds: 180
+    wardChargeLanternSeconds: 120
+    wardPlacementRange: 6.5
+    wardHitsToKill: 3
+    prosperityInitialSpawnTime: 600
+    prosperityRespawnTime: 480
+    siegeInitialSpawnTime: 1200
+    siegeRespawnTime: 600
+    objectiveCaptureClaim: 0.99
+    objectiveFinalSecureSeconds: 2
+    objectiveReversalSeconds: 18
+    objectiveAbandonTimeout: 180
+    prosperityTeamGold: 400
+    prosperityTeamXp: 480
+    siegeBuffDuration: 180
+    siegeMinionHpMult: 1.45
+    siegeMinionDmgMult: 1.35
+    siegeMinionSpeedMult: 1.15
+    siegeMinionStructMult: 1.25
+--- !u!4 &134042372
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 27208027}
+  m_GameObject: {fileID: 134042370}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
@@ -826,7 +925,7 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1 &808350790
+--- !u!1 &524525987
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -834,8 +933,91 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 808350792}
-  - component: {fileID: 808350791}
+  - component: {fileID: 524525989}
+  - component: {fileID: 524525988}
+  m_Layer: 0
+  m_Name: Main Camera
+  m_TagString: MainCamera
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!20 &524525988
+Camera:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 524525987}
+  m_Enabled: 1
+  serializedVersion: 2
+  m_ClearFlags: 1
+  m_BackGroundColor: {r: 0.11, g: 0.14, b: 0.12, a: 1}
+  m_projectionMatrixMode: 1
+  m_GateFitMode: 2
+  m_FOVAxisMode: 0
+  m_Iso: 200
+  m_ShutterSpeed: 0.005
+  m_Aperture: 16
+  m_FocusDistance: 10
+  m_FocalLength: 50
+  m_BladeCount: 5
+  m_Curvature: {x: 2, y: 11}
+  m_BarrelClipping: 0.25
+  m_Anamorphism: 0
+  m_SensorSize: {x: 36, y: 24}
+  m_LensShift: {x: 0, y: 0}
+  m_NormalizedViewPortRect:
+    serializedVersion: 2
+    x: 0
+    y: 0
+    width: 1
+    height: 1
+  near clip plane: 0.3
+  far clip plane: 1000
+  field of view: 45
+  orthographic: 0
+  orthographic size: 5
+  m_Depth: 0
+  m_CullingMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  m_RenderingPath: -1
+  m_TargetTexture: {fileID: 0}
+  m_TargetDisplay: 0
+  m_TargetEye: 3
+  m_HDR: 1
+  m_AllowMSAA: 1
+  m_AllowDynamicResolution: 0
+  m_ForceIntoRT: 0
+  m_OcclusionCulling: 1
+  m_StereoConvergence: 10
+  m_StereoSeparation: 0.022
+--- !u!4 &524525989
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 524525987}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0.4461978, y: 0, z: 0, w: 0.89493436}
+  m_LocalPosition: {x: 0, y: 17.5, z: -13.2}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &1643907793
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1643907795}
+  - component: {fileID: 1643907794}
   m_Layer: 0
   m_Name: Directional Light
   m_TagString: Untagged
@@ -843,13 +1025,13 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!108 &808350791
+--- !u!108 &1643907794
 Light:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 808350790}
+  m_GameObject: {fileID: 1643907793}
   m_Enabled: 1
   serializedVersion: 13
   m_Type: 1
@@ -908,99 +1090,16 @@ Light:
   m_LightUnit: 1
   m_LuxAtDistance: 1
   m_EnableSpotReflector: 1
---- !u!4 &808350792
+--- !u!4 &1643907795
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 808350790}
+  m_GameObject: {fileID: 1643907793}
   serializedVersion: 2
   m_LocalRotation: {x: 0.4213894, y: -0.24774122, z: 0.12083147, w: 0.8639763}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1 &1455565035
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 1455565037}
-  - component: {fileID: 1455565036}
-  m_Layer: 0
-  m_Name: Main Camera
-  m_TagString: MainCamera
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!20 &1455565036
-Camera:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1455565035}
-  m_Enabled: 1
-  serializedVersion: 2
-  m_ClearFlags: 1
-  m_BackGroundColor: {r: 0.11, g: 0.14, b: 0.12, a: 1}
-  m_projectionMatrixMode: 1
-  m_GateFitMode: 2
-  m_FOVAxisMode: 0
-  m_Iso: 200
-  m_ShutterSpeed: 0.005
-  m_Aperture: 16
-  m_FocusDistance: 10
-  m_FocalLength: 50
-  m_BladeCount: 5
-  m_Curvature: {x: 2, y: 11}
-  m_BarrelClipping: 0.25
-  m_Anamorphism: 0
-  m_SensorSize: {x: 36, y: 24}
-  m_LensShift: {x: 0, y: 0}
-  m_NormalizedViewPortRect:
-    serializedVersion: 2
-    x: 0
-    y: 0
-    width: 1
-    height: 1
-  near clip plane: 0.3
-  far clip plane: 1000
-  field of view: 45
-  orthographic: 0
-  orthographic size: 5
-  m_Depth: 0
-  m_CullingMask:
-    serializedVersion: 2
-    m_Bits: 4294967295
-  m_RenderingPath: -1
-  m_TargetTexture: {fileID: 0}
-  m_TargetDisplay: 0
-  m_TargetEye: 3
-  m_HDR: 1
-  m_AllowMSAA: 1
-  m_AllowDynamicResolution: 0
-  m_ForceIntoRT: 0
-  m_OcclusionCulling: 1
-  m_StereoConvergence: 10
-  m_StereoSeparation: 0.022
---- !u!4 &1455565037
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1455565035}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0.4461978, y: 0, z: 0, w: 0.89493436}
-  m_LocalPosition: {x: 0, y: 17.5, z: -13.2}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -1010,6 +1109,6 @@ Transform:
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
-  - {fileID: 808350792}
-  - {fileID: 1455565037}
-  - {fileID: 27208029}
+  - {fileID: 1643907795}
+  - {fileID: 524525989}
+  - {fileID: 134042372}

@@ -153,3 +153,13 @@ Designed around Part 9 principles (clear fantasies, reusing approved components,
    - Dedicated 3-column Item Compendium accessible directly from the Main Lobby (`Item Compendium (44)`), In-Match Top Bar (`Compendium`), Hero Guide (`Items`), and Fountain Shop (`Compendium`) — never requiring a match to inspect items, recipes, math, or passives.
    - Reuses Stage A's isolated `RenderTexture` (`384x224` Forward / no MSAA / no HDR, `30 Hz` render cap, `SetRootActive(false)` outside render pass, `0 Hz` when paused/closed or on pure-stat items) with preview-only helpers on `LaneMatch` (`GrantPreviewItem`, `ClearPreviewItems`, health/mana/idle/damage/slow/displacement/heal triggers) that never mutate live matches.
    - Implements **`28`** scripted passive scenarios across all passive-bearing items (plus baseline comparison toggles for `Final Judgment`/`Wounded Strike`, `Fountain of Life`, `First Strike`, `Weightlessness`, and `Immovable Mountain`), displaying relevant scaling sliders only (`0` scaling sliders shown on fixed passives such as `Weightlessness`, `Wounded Strike`, `Lingering Restoration`, and `Primordial Vitality`).
+
+---
+
+## 8. `v0.4.0` Permanent Starter Slot & Starters (`306–308`) *(Standard Modes)*
+
+- **Dedicated Permanent Starter Slot (`HeroState.starterItemId`):** Standard modes (`Standard_OneLane`, `Standard_TwoLane`, `SylvanMeridian_6v6`) keep all `6` regular item slots untouched while adding a dedicated starter slot purchasable during pre-game (`-60s`) until Base Gates open (`-30s`) with `100%` LIFO undo inside Fountain, locking permanently at `-30s` (no sell/exchange/upgrade). (`QuickTesting_WoodlandLane` preserves regular-slot starter buying.)
+- **New `v0.4.0` Provisional Role Starters (`IsApproved = false`, tested by `LaneJungleVisionObjectiveChecks` & `LaneBotAndDevToolChecks`):**
+  - `306` **Companion's Lantern** (`350g`): `+70 HP, +0.20 MS`; **Guiding Flame** + **Guiding Light** (`~70%` clean solo income via charge-shared allied last-hit assists, suppressed on dual-Lantern carriers or excessive personal CS `> 3.5 / 2m`) + shared **Woodland Mastery** / **Nature's Remedy**.
+  - `307` **Forester's Hatchet** (`350g`): `+12 AD, +2.0 HP/s`; **Bountiful Harvest** Safe-camp farming momentum (`+5%..+20%` stackable monster efficiency) + lane minion anti-poaching safeguard + shared **Woodland Mastery** / **Nature's Remedy**.
+  - `308` **Pathfinder's Compass** (`350g`): `+0.30 MS, +15 AH`; **Trailblazer** river/gank mobility + Advanced jungle & river affinity + lane safeguard + shared **Woodland Mastery** / **Nature's Remedy**.

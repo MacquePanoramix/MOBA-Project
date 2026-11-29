@@ -1138,8 +1138,8 @@ namespace Moba.LaneSlice
             }
             else if (kind == LaneTargetKind.Tower && !isMagic)
             {
-                TowerState tower = GetEnemyTower(attacker.team);
-                if (tower.id == targetId)
+                TowerState tower = FindTowerById(targetId) ?? GetEnemyTower(attacker.team);
+                if (tower != null && tower.id == targetId)
                 {
                     DealDamageToTower(tower, dmg, attacker.id, attacker.team);
                 }

@@ -211,6 +211,8 @@ namespace Moba.LaneSlice
             public int targetId;
             public float fireCooldown;
             public bool aggroLockedOnHero;
+            public int lastHeroTargetId;
+            public float rampResetTimer;
         }
 
         private sealed class MinionState
@@ -218,6 +220,12 @@ namespace Moba.LaneSlice
             public int id;
             public LaneTeam team;
             public bool ranged;
+            public MinionKind kind = MinionKind.Melee;
+            public string laneId = "Mid";
+            public int waypointIndex;
+            public bool empowered;
+            public float heroAggroTimer;
+            public int forcedHeroTargetId;
             public MovementMotor motor;
             public float hp;
             public float maxHp;
@@ -495,6 +503,134 @@ namespace Moba.LaneSlice
                     });
                 }
             }
+            UpdateStructureProgressionLocks();
+        }
+
+        private float GetStructureRadius(TowerState t)
+        {
+            if (t == null) return tuning.towerRadius;
+            if (t.structureKind == LaneStructureKind.Core) return 2.60f;
+            if (t.structureKind == LaneStructureKind.Barracks) return 1.45f;
+            return tuning.towerRadius;
+        }
+
+        private TowerState FindNearestEnemyStructure(LaneTeam selfTeam, Vector2 fromPos, float maxEdgeDist = float.MaxValue, bool onlyVulnerable = true)
+        {
+            TowerState best = null;
+            float bestDist = maxEdgeDist;
+            for (int i = 0; i < towers.Count; i++)
+            {
+                TowerState tw = towers[i];
+                if (tw.team == selfTeam || !tw.alive) continue;
+                if (onlyVulnerable && tw.invulnerable) continue;
+                float edgeDist = Mathf.Max(0f, Vector2.Distance(fromPos, tw.pos) - GetStructureRadius(tw));
+                if (edgeDist < bestDist)
+                {
+                    bestDist = edgeDist;
+                    best = tw;
+                }
+            }
+            return best;
+        }
+
+        private void UpdateStructureProgressionLocks()
+        {
+            if (!tuning.isStandardMode || towers.Count <= 2)
+            {
+                for (int i = 0; i < towers.Count; i++) towers[i].invulnerable = false;
+                return;
+            }
+
+            foreach (LaneTeam team in new[] { LaneTeam.Blue, LaneTeam.Red })
+            {
+                bool anyBarracksDown = false;
+                int barracksCount = 0;
+                int coreTowersAlive = 0;
+
+                for (int i = 0; i < towers.Count; i++)
+                {
+                    TowerState s = towers[i];
+                    if (s.team != team) continue;
+                    if (s.structureKind == LaneStructureKind.Barracks)
+                    {
+                        barracksCount++;
+                        if (!s.alive) anyBarracksDown = true;
+                    }
+                    else if (s.structureKind == LaneStructureKind.CoreTower && s.alive)
+                    {
+                        coreTowersAlive++;
+                    }
+                }
+
+                // T1 -> T2 -> T3 -> Barracks per lane; any Barracks down unlocks T4s; both T4s down unlocks Core
+                for (int i = 0; i < towers.Count; i++)
+                {
+                    TowerState s = towers[i];
+                    if (s.team != team) continue;
+                    if (!s.alive)
+                    {
+                        s.invulnerable = false;
+                        continue;
+                    }
+                    if (s.structureKind == LaneStructureKind.OuterTower)
+                    {
+                        s.invulnerable = false;
+                    }
+                    else if (s.structureKind == LaneStructureKind.InnerTower)
+                    {
+                        s.invulnerable = IsLaneStructureAlive(team, s.laneId, LaneStructureKind.OuterTower);
+                    }
+                    else if (s.structureKind == LaneStructureKind.BaseTower)
+                    {
+                        s.invulnerable = IsLaneStructureAlive(team, s.laneId, LaneStructureKind.OuterTower) ||
+                                         IsLaneStructureAlive(team, s.laneId, LaneStructureKind.InnerTower);
+                    }
+                    else if (s.structureKind == LaneStructureKind.Barracks)
+                    {
+                        s.invulnerable = IsLaneStructureAlive(team, s.laneId, LaneStructureKind.OuterTower) ||
+                                         IsLaneStructureAlive(team, s.laneId, LaneStructureKind.InnerTower) ||
+                                         IsLaneStructureAlive(team, s.laneId, LaneStructureKind.BaseTower);
+                    }
+                    else if (s.structureKind == LaneStructureKind.CoreTower)
+                    {
+                        s.invulnerable = barracksCount > 0 ? !anyBarracksDown : false;
+                    }
+                    else if (s.structureKind == LaneStructureKind.Core)
+                    {
+                        s.invulnerable = (barracksCount > 0 && !anyBarracksDown) || coreTowersAlive > 0;
+                    }
+                }
+            }
+        }
+
+        private bool IsLaneStructureAlive(LaneTeam team, string laneId, LaneStructureKind kind)
+        {
+            for (int i = 0; i < towers.Count; i++)
+            {
+                TowerState tw = towers[i];
+                if (tw.team == team && tw.structureKind == kind && tw.laneId == laneId && tw.alive) return true;
+            }
+            return false;
+        }
+
+        private bool IsEnemyBarracksDownForLane(LaneTeam minionTeam, string laneId)
+        {
+            LaneTeam enemyTeam = minionTeam == LaneTeam.Blue ? LaneTeam.Red : LaneTeam.Blue;
+            for (int i = 0; i < towers.Count; i++)
+            {
+                TowerState tw = towers[i];
+                if (tw.team == enemyTeam && tw.structureKind == LaneStructureKind.Barracks && tw.laneId == laneId)
+                {
+                    return !tw.alive;
+                }
+            }
+            return false;
+        }
+
+        public void TriggerPreviewStructureDamage(int towerId, float rawDamage, LaneTeam attackerTeam)
+        {
+            TowerState tw = FindTowerById(towerId);
+            if (tw != null) DealDamageToTower(tw, rawDamage, 0, attackerTeam);
         }
 
         private bool BlueMainAlive() => towers.Count > 0 && towers[0].alive;
@@ -1353,6 +1489,7 @@ namespace Moba.LaneSlice
                 TickHeroes(dt);
                 TickIllusions(dt);
                 TickMinions(dt);
+                ResolveUnitBodyBlocking();
                 TickTowers(dt);
                 TickProjectiles(dt);
             }
@@ -1451,10 +1588,10 @@ namespace Moba.LaneSlice
                 }
             }
 
-            TowerState enemyTower = GetEnemyTower(h.team);
-            if (enemyTower.alive)
+            TowerState enemyTower = FindNearestEnemyStructure(h.team, searchCenter, radius + 3.0f, onlyVulnerable: true);
+            if (enemyTower != null && enemyTower.alive)
             {
-                float effectiveDist = Mathf.Max(0f, Vector2.Distance(enemyTower.pos, searchCenter) - tuning.towerRadius);
+                float effectiveDist = Mathf.Max(0f, Vector2.Distance(enemyTower.pos, searchCenter) - GetStructureRadius(enemyTower));
                 if (effectiveDist * effectiveDist < bestDistSq)
                 {
                     kind = LaneTargetKind.Tower;
@@ -1478,8 +1615,8 @@ namespace Moba.LaneSlice
             switch (kind)
             {
                 case LaneTargetKind.Hero:
-                    HeroState enemy = GetEnemyHero(selfTeam);
-                    if (enemy.id == id && IsHostileHeroTargetable(enemy))
+                    HeroState enemy = FindHeroById(id);
+                    if (enemy != null && enemy.team != selfTeam && IsHostileHeroTargetable(enemy))
                     {
                         pos = enemy.motor.Position;
                         radius = 0.52f;
@@ -1510,14 +1647,16 @@ namespace Moba.LaneSlice
                     return false;
 
                 case LaneTargetKind.Tower:
-                    TowerState tower = GetEnemyTower(selfTeam);
-                    if (tower.alive && tower.id == id)
+                {
+                    TowerState tower = FindTowerById(id);
+                    if (tower != null && tower.alive && tower.team != selfTeam)
                     {
                         pos = tower.pos;
-                        radius = tuning.towerRadius;
+                        radius = GetStructureRadius(tower);
                         return true;
                     }
                     return false;
+                }
             }
             return false;
         }
@@ -1951,6 +2090,11 @@ namespace Moba.LaneSlice
                 CancelRecall(target);
             }
             RecordEnemyHeroDamage(target, attackerHeroId, attackerTeam);
+            if (tuning.isStandardMode && !isDoT && !isDeferredPayout && attackerHeroId > 0 && attackerTeam != target.team && rawDamage > 0f)
+            {
+                HeroState aggroAtk = FindHeroById(attackerHeroId);
+                if (aggroAtk != null) AlertNearbyMinionsOnHeroAttack(aggroAtk, target.team);
+            }
 
             if (attacker != null)
             {
@@ -2074,8 +2218,12 @@ namespace Moba.LaneSlice
 
             if (m.hp <= 0f)
             {
-                float gold = m.ranged ? tuning.minionGoldRanged : tuning.minionGoldMelee;
-                float xp = m.ranged ? tuning.minionXpRanged : tuning.minionXpMelee;
+                float gold = m.kind == MinionKind.Catapult
+                    ? tuning.minionGoldCatapult
+                    : (m.ranged ? tuning.minionGoldRanged : tuning.minionGoldMelee);
+                float xp = m.kind == MinionKind.Catapult
+                    ? tuning.minionXpCatapult
+                    : (m.ranged ? tuning.minionXpRanged : tuning.minionXpMelee);
 
                 // Gold & CS strictly require a hero last hit
                 HeroState killerHero = attackerHeroId > 0 && attackerTeam != m.team ? FindHeroById(attackerHeroId) : null;
@@ -2104,6 +2252,7 @@ namespace Moba.LaneSlice
                 {
                     map.NavGrid.SetDynamicStructureActive(tower.navStructureId, false);
                 }
+                UpdateStructureProgressionLocks();
                 if (tuning.outerTowerEndsMatch || tower.structureKind == LaneStructureKind.Core)
                 {
                     winnerTeam = (int)attackerTeam;
@@ -2562,6 +2711,12 @@ namespace Moba.LaneSlice
                     id = m.id,
                     team = m.team,
                     ranged = m.ranged,
+                    kind = m.kind,
+                    empowered = m.empowered,
+                    windingUp = m.windingUp,
+                    attackWindupProgress = m.windingUp ? 1f - Mathf.Clamp01(m.attackWindup / 0.25f) : 0f,
+                    speed = m.motor.Speed,
+                    laneId = m.laneId,
                     x = m.motor.Position.x,
                     y = m.motor.Position.y,
                     headingDeg = m.motor.HeadingDegrees,

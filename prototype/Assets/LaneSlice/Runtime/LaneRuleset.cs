@@ -118,6 +118,10 @@ namespace Moba.LaneSlice
             t.waveInterval = 45f;
             t.meleeCreepsPerWave = 3;
             t.rangedCreepsPerWave = 2;
+            t.catapultEveryNWaves = 4;
+            t.towerRampPerHit = 0.25f;
+            t.towerRampMaxStacks = 4;
+            t.towerRampResetSeconds = 4.0f;
 
             t.startingGold = 350;
             t.passiveGoldPerSecond = 0.62f;

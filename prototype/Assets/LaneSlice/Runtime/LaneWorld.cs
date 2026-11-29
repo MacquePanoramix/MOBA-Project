@@ -90,7 +90,12 @@ namespace Moba.LaneSlice
             public MeshRenderer mr;
             public MeshRenderer[] renderers;
             public HeroRig rig;
+            public MinionRig minionRig;
             public LaneHeroId heroId;
+            public MinionKind minionKind;
+            public bool windingUp;
+            public float attackWindupProgress;
+            public float minionSwingTimer;
             public MaterialPropertyBlock mpb;
             public Vector3 targetPos;
             public float targetYaw;
@@ -287,6 +292,7 @@ namespace Moba.LaneSlice
             ownedMaterials.Clear();
             ownedClips.Clear();
             heroRigMeshCache.Clear();
+            minionRigMeshCache.Clear();
         }
 
         private static AudioClip BuildToneClip(string name, float freqStart, float freqEnd, float seconds, bool isImpactNoise)
@@ -546,27 +552,52 @@ namespace Moba.LaneSlice
             }
             CleanupStaleVisuals(illusionVisuals, activeIlls);
 
-            // Minions
+            // Minions (articulated animated MinionRig supporting Melee, Ranged, Catapult)
             var activeMinions = new HashSet<int>();
             for (int i = 0; i < snap.minions.Count; i++)
             {
                 MinionSnap m = snap.minions[i];
                 activeMinions.Add(m.id);
-                if (!minionVisuals.TryGetValue(m.id, out EntityVisual vis))
+                if (!minionVisuals.TryGetValue(m.id, out EntityVisual vis) || vis.minionKind != m.kind)
                 {
-                    vis = CreateEntityVisual($"Minion_{m.id}", m.ranged ? rangedMinionMesh : meleeMinionMesh);
+                    if (vis != null && vis.go) Object.Destroy(vis.go);
+                    MinionRig mRig = BuildMinionRig(m.kind, m.team, $"Minion_{m.kind}_{m.id}", root, vertexMat);
+                    vis = new EntityVisual
+                    {
+                        go = mRig.root.gameObject,
+                        minionRig = mRig,
+                        minionKind = m.kind,
+                        renderers = mRig.renderers,
+                        mpb = new MaterialPropertyBlock(),
+                    };
                     minionVisuals[m.id] = vis;
                 }
                 vis.go.SetActive(true);
                 vis.targetPos = ToWorld(m.x, m.y);
                 vis.targetYaw = m.headingDeg;
-                Color c = m.team == LaneTeam.Blue ? new Color(0.62f, 0.84f, 1f, 1f) : new Color(1f, 0.64f, 0.60f, 1f);
+                vis.simSpeed = m.speed;
+                vis.scale = m.empowered ? 1.18f : 1.0f;
+                if (vis.windingUp && !m.windingUp)
+                {
+                    vis.minionSwingTimer = 0.24f;
+                }
+                vis.windingUp = m.windingUp;
+                vis.attackWindupProgress = m.attackWindupProgress;
+
+                Color c = Color.white;
+                if (m.empowered) c = new Color(1.0f, 0.90f, 0.58f, 1f);
+                if (m.stunTimer > 0f) c = Color.Lerp(c, new Color(1f, 0.92f, 0.4f, 1f), 0.45f);
+                else if (m.slowTimer > 0f) c = Color.Lerp(c, new Color(0.55f, 0.80f, 1f, 1f), 0.35f);
                 vis.mpb.SetColor("_Color", c);
-                vis.mr.SetPropertyBlock(vis.mpb);
+                if (vis.renderers != null)
+                {
+                    for (int r = 0; r < vis.renderers.Length; r++) vis.renderers[r].SetPropertyBlock(vis.mpb);
+                }
                 if (!vis.initialized)
                 {
                     vis.go.transform.position = vis.targetPos;
                     vis.go.transform.rotation = Quaternion.Euler(0f, vis.targetYaw, 0f);
+                    vis.go.transform.localScale = Vector3.one * vis.scale;
                     vis.initialized = true;
                 }
             }
@@ -582,13 +613,18 @@ namespace Moba.LaneSlice
                 {
                     Color c = p.kind == LaneProjKind.TowerShell
                         ? new Color(1f, 0.72f, 0.25f, 1f)
-                        : (p.team == LaneTeam.Blue ? new Color(0.45f, 0.92f, 1f, 1f) : new Color(1f, 0.52f, 0.42f, 1f));
+                        : (p.kind == LaneProjKind.CatapultBoulder
+                            ? new Color(0.85f, 0.74f, 0.48f, 1f)
+                            : (p.team == LaneTeam.Blue ? new Color(0.45f, 0.92f, 1f, 1f) : new Color(1f, 0.52f, 0.42f, 1f)));
                     go = CreateUnlitMesh($"Proj_{p.id}", projectileMesh, c);
-                    float s = p.kind == LaneProjKind.TowerShell ? 1.55f : (p.kind == LaneProjKind.LuisBolt ? 1.05f : 0.72f);
+                    float s = p.kind == LaneProjKind.TowerShell ? 1.55f
+                        : (p.kind == LaneProjKind.CatapultBoulder ? 1.38f
+                        : (p.kind == LaneProjKind.LuisBolt ? 1.05f : 0.72f));
                     go.transform.localScale = Vector3.one * s;
                     projVisuals[p.id] = go;
                 }
-                go.transform.position = ToWorld(p.x, p.y, 0.85f);
+                float arcLift = p.kind == LaneProjKind.CatapultBoulder ? 1.25f : 0.85f;
+                go.transform.position = ToWorld(p.x, p.y, arcLift);
             }
             var rmProj = new List<int>();
             foreach (var kv in projVisuals) if (!activeProjs.Contains(kv.Key)) rmProj.Add(kv.Key);
@@ -783,6 +819,7 @@ namespace Moba.LaneSlice
 
             foreach (var kv in heroVisuals) AnimateHeroRig(kv.Value, dt);
             foreach (var kv in illusionVisuals) AnimateHeroRig(kv.Value, dt);
+            foreach (var kv in minionVisuals) AnimateMinionRig(kv.Value, dt);
 
             for (int i = bursts.Count - 1; i >= 0; i--)
             {
@@ -1105,6 +1142,66 @@ namespace Moba.LaneSlice
             tel.wardRing.SetActive(showWard);
             tel.curseRing.SetActive(showCurse);
             tel.shieldRing.SetActive(showShield);
+        }
+
+        private static void AnimateMinionRig(EntityVisual v, float dt)
+        {
+            if (v.minionRig == null || !v.go.activeSelf) return;
+            v.minionSwingTimer = Mathf.Max(0f, v.minionSwingTimer - dt);
+            MinionRig r = v.minionRig;
+
+            bool walking = v.simSpeed > 0.15f && !v.windingUp;
+            float strideAngle = 0f;
+            float bobY = 0f;
+            if (walking)
+            {
+                v.walkCycle += dt * (4.5f + v.simSpeed * 2.4f);
+                if (v.minionKind == MinionKind.Catapult)
+                {
+                    strideAngle = (v.walkCycle * 90f) % 360f;
+                }
+                else
+                {
+                    strideAngle = Mathf.Sin(v.walkCycle) * 28f;
+                    bobY = Mathf.Abs(Mathf.Sin(v.walkCycle)) * 0.04f;
+                }
+            }
+            else
+            {
+                v.walkCycle = 0f;
+            }
+
+            if (r.leftLegPivot)
+            {
+                r.leftLegPivot.localRotation = Quaternion.Euler(v.minionKind == MinionKind.Catapult ? strideAngle : strideAngle, 0f, 0f);
+            }
+            if (r.rightLegPivot)
+            {
+                r.rightLegPivot.localRotation = Quaternion.Euler(v.minionKind == MinionKind.Catapult ? strideAngle : -strideAngle, 0f, 0f);
+            }
+            if (r.bodyPivot)
+            {
+                Vector3 bp = r.bodyPivot.localPosition;
+                r.bodyPivot.localPosition = new Vector3(bp.x, (v.minionKind == MinionKind.Catapult ? 0f : 0.22f) + bobY, bp.z);
+            }
+            if (r.armPivot)
+            {
+                float armX = 0f;
+                if (v.windingUp)
+                {
+                    armX = v.minionKind == MinionKind.Catapult
+                        ? Mathf.Lerp(0f, -52f, v.attackWindupProgress)
+                        : Mathf.Lerp(0f, -45f, v.attackWindupProgress);
+                }
+                else if (v.minionSwingTimer > 0f)
+                {
+                    float swingF = v.minionSwingTimer / 0.24f;
+                    armX = v.minionKind == MinionKind.Catapult
+                        ? Mathf.Lerp(0f, 68f, swingF)
+                        : Mathf.Lerp(0f, 58f, swingF);
+                }
+                r.armPivot.localRotation = Quaternion.Euler(armX, 0f, 0f);
+            }
         }
 
         private void AnimateHeroRig(EntityVisual v, float dt)

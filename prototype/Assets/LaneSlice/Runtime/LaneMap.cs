@@ -191,6 +191,10 @@ namespace Moba.LaneSlice
             if (navGrid != null)
             {
                 if (!navGrid.TryFindRoute(motor.Position, dest, gridRouteScratch)) return false;
+                if (gridRouteScratch.Count >= 2 && (gridRouteScratch[0] - motor.Position).sqrMagnitude <= 0.04f)
+                {
+                    gridRouteScratch.RemoveAt(0);
+                }
                 return motor.TrySetRoute(gridRouteScratch, gridRouteScratch[gridRouteScratch.Count - 1]);
             }
             return motor.TrySetDestination(CourseFor(blueTowerAlive, redTowerAlive), dest);

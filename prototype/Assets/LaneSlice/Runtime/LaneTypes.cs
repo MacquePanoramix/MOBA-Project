@@ -79,6 +79,14 @@ namespace Moba.LaneSlice
         LuisBolt = 0,
         MinionBolt = 1,
         TowerShell = 2,
+        CatapultBoulder = 3,
+    }
+
+    public enum MinionKind : byte
+    {
+        Melee = 0,
+        Ranged = 1,
+        Catapult = 2,
     }
 
     public enum LaneEventKind : byte
@@ -712,6 +720,22 @@ namespace Moba.LaneSlice
         public int shutdownMaxBonus = 450;
         public float fountainLaserDps = 880f;
         public float baseGateClampRadius = 35.0f;
+
+        // Stage E: Catapults, Ramping Towers, Barracks Empowerment & Physical Unit Body-Blocking
+        public float minionMaxHpCatapult = 560f;
+        public float minionCatapultDamage = 38f;
+        public float minionCatapultRange = 5.4f;
+        public float minionGoldCatapult = 46f;
+        public float minionXpCatapult = 82f;
+        public int catapultEveryNWaves = 4;
+        public float towerRampPerHit = 0.25f;
+        public int towerRampMaxStacks = 4;
+        public float towerRampResetSeconds = 4.0f;
+        public float barrackEmpoweredHpMult = 1.45f;
+        public float barrackEmpoweredDmgMult = 1.40f;
+        public float unitSeparationRadiusHero = 0.50f;
+        public float unitSeparationRadiusMinion = 0.38f;
+        public float unitSeparationRadiusCatapult = 0.50f;
     }
 
     [Serializable]
@@ -939,6 +963,12 @@ namespace Moba.LaneSlice
         public int id;
         public LaneTeam team;
         public bool ranged;
+        public MinionKind kind;
+        public bool empowered;
+        public bool windingUp;
+        public float attackWindupProgress;
+        public float speed;
+        public string laneId;
         public float x;
         public float y;
         public float headingDeg;

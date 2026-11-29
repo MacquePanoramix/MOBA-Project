@@ -256,6 +256,136 @@ namespace Moba.LaneSlice
             return rig;
         }
 
+        private sealed class MinionRig
+        {
+            public Transform root;
+            public Transform bodyPivot;
+            public Transform armPivot;
+            public Transform leftLegPivot;
+            public Transform rightLegPivot;
+            public MeshRenderer[] renderers;
+        }
+
+        private sealed class MinionRigMeshSet
+        {
+            public Mesh bodyMesh;
+            public Mesh armMesh;
+            public Mesh legMesh;
+        }
+
+        private readonly Dictionary<(MinionKind, LaneTeam), MinionRigMeshSet> minionRigMeshCache =
+            new Dictionary<(MinionKind, LaneTeam), MinionRigMeshSet>();
+
+        private MinionRigMeshSet GetOrBuildMinionRigMeshes(MinionKind kind, LaneTeam team)
+        {
+            var key = (kind, team);
+            if (minionRigMeshCache.TryGetValue(key, out MinionRigMeshSet cached)) return cached;
+
+            var set = new MinionRigMeshSet();
+            void Reg(Mesh m) { if (m != null) ownedMeshes.Add(m); }
+
+            Color teamMain = team == LaneTeam.Blue ? new Color(0.28f, 0.56f, 0.88f) : new Color(0.86f, 0.30f, 0.26f);
+            Color teamTrim = team == LaneTeam.Blue ? new Color(0.55f, 0.88f, 1.0f) : new Color(1.0f, 0.65f, 0.45f);
+            Color wood = new Color(0.45f, 0.31f, 0.18f);
+            Color stone = new Color(0.52f, 0.54f, 0.58f);
+
+            if (kind == MinionKind.Catapult)
+            {
+                var bodyGeo = new DuelGeometry();
+                bodyGeo.Column(new Vector3(0f, 0.14f, 0f), 0.30f, new Vector2(0.44f, 0.62f), new Vector2(0.38f, 0.52f), 6, wood);
+                bodyGeo.Column(new Vector3(0f, 0.44f, 0.08f), 0.18f, new Vector2(0.26f, 0.36f), new Vector2(0.20f, 0.28f), 6, teamMain);
+                set.bodyMesh = bodyGeo.Bake($"CatapultBody_{team}");
+
+                var armGeo = new DuelGeometry();
+                armGeo.Beam(Vector3.zero, new Vector3(0f, 0.52f, -0.45f), 0.06f, 0.05f, wood, 6);
+                armGeo.Column(new Vector3(0f, 0.46f, -0.48f), 0.16f, new Vector2(0.18f, 0.18f), new Vector2(0.14f, 0.14f), 8, stone);
+                set.armMesh = armGeo.Bake($"CatapultArm_{team}");
+
+                var wheelGeo = new DuelGeometry();
+                wheelGeo.Beam(new Vector3(-0.08f, 0f, 0f), new Vector3(0.08f, 0f, 0f), 0.20f, 0.20f, teamMain * 0.7f, 8);
+                set.legMesh = wheelGeo.Bake($"CatapultWheel_{team}");
+            }
+            else if (kind == MinionKind.Ranged)
+            {
+                var bodyGeo = new DuelGeometry();
+                bodyGeo.Column(Vector3.zero, 0.68f, new Vector2(0.22f, 0.22f), new Vector2(0.16f, 0.16f), 6, teamMain);
+                bodyGeo.Column(new Vector3(0f, 0.68f, 0.02f), 0.22f, new Vector2(0.13f, 0.13f), new Vector2(0.08f, 0.08f), 6, teamTrim);
+                set.bodyMesh = bodyGeo.Bake($"RangedBody_{team}");
+
+                var armGeo = new DuelGeometry();
+                armGeo.Beam(Vector3.zero, new Vector3(0.02f, 0.42f, 0.28f), 0.03f, 0.03f, wood, 5);
+                armGeo.Column(new Vector3(0.02f, 0.42f, 0.28f), 0.14f, new Vector2(0.08f, 0.08f), new Vector2(0.03f, 0.03f), 6, teamTrim);
+                set.armMesh = armGeo.Bake($"RangedStaff_{team}");
+
+                var legGeo = new DuelGeometry();
+                legGeo.Column(new Vector3(0f, -0.24f, 0f), 0.24f, new Vector2(0.06f, 0.06f), new Vector2(0.05f, 0.05f), 5, teamMain * 0.75f);
+                set.legMesh = legGeo.Bake($"RangedLeg_{team}");
+            }
+            else
+            {
+                var bodyGeo = new DuelGeometry();
+                bodyGeo.Column(Vector3.zero, 0.58f, new Vector2(0.27f, 0.24f), new Vector2(0.21f, 0.19f), 6, teamMain);
+                bodyGeo.Column(new Vector3(0f, 0.58f, 0.02f), 0.20f, new Vector2(0.14f, 0.14f), new Vector2(0.11f, 0.11f), 6, teamTrim);
+                set.bodyMesh = bodyGeo.Bake($"MeleeBody_{team}");
+
+                var armGeo = new DuelGeometry();
+                armGeo.Beam(Vector3.zero, new Vector3(0.03f, -0.14f, 0.34f), 0.04f, 0.03f, stone, 5);
+                set.armMesh = armGeo.Bake($"MeleeSword_{team}");
+
+                var legGeo = new DuelGeometry();
+                legGeo.Column(new Vector3(0f, -0.24f, 0f), 0.24f, new Vector2(0.07f, 0.07f), new Vector2(0.06f, 0.06f), 5, teamMain * 0.72f);
+                set.legMesh = legGeo.Bake($"MeleeLeg_{team}");
+            }
+
+            Reg(set.bodyMesh); Reg(set.armMesh); Reg(set.legMesh);
+            minionRigMeshCache[key] = set;
+            return set;
+        }
+
+        private MinionRig BuildMinionRig(MinionKind kind, LaneTeam team, string name, Transform parent, Material sharedMat)
+        {
+            MinionRigMeshSet set = GetOrBuildMinionRigMeshes(kind, team);
+            var rootObj = new GameObject(name);
+            rootObj.transform.SetParent(parent, false);
+            var renderers = new List<MeshRenderer>(4);
+
+            Transform NewPivot(string pivotName, Transform p, Vector3 localPos)
+            {
+                var g = new GameObject(pivotName);
+                g.transform.SetParent(p, false);
+                g.transform.localPosition = localPos;
+                return g.transform;
+            }
+            void AddPart(string partName, Transform p, Vector3 localPos, Mesh mesh)
+            {
+                if (mesh == null) return;
+                var g = new GameObject(partName);
+                g.transform.SetParent(p, false);
+                g.transform.localPosition = localPos;
+                g.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var mr = g.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = sharedMat;
+                renderers.Add(mr);
+            }
+
+            var rig = new MinionRig { root = rootObj.transform };
+            float legY = kind == MinionKind.Catapult ? 0.20f : 0.24f;
+            float legX = kind == MinionKind.Catapult ? 0.44f : 0.11f;
+            rig.leftLegPivot = NewPivot("LeftLeg", rig.root, new Vector3(-legX, legY, 0f));
+            rig.rightLegPivot = NewPivot("RightLeg", rig.root, new Vector3(legX, legY, 0f));
+            AddPart("LegL", rig.leftLegPivot, Vector3.zero, set.legMesh);
+            AddPart("LegR", rig.rightLegPivot, Vector3.zero, set.legMesh);
+
+            rig.bodyPivot = NewPivot("Body", rig.root, new Vector3(0f, kind == MinionKind.Catapult ? 0f : 0.22f, 0f));
+            AddPart("Torso", rig.bodyPivot, Vector3.zero, set.bodyMesh);
+
+            Vector3 armPos = kind == MinionKind.Catapult ? new Vector3(0f, 0.42f, 0.05f) : new Vector3(0.24f, 0.40f, 0.05f);
+            rig.armPivot = NewPivot("WeaponArm", rig.bodyPivot, armPos);
+            AddPart("Weapon", rig.armPivot, Vector3.zero, set.armMesh);
+            rig.renderers = renderers.ToArray();
+            return rig;
+        }
+
         private static Mesh BuildMinionMesh(bool ranged)
         {
             var g = new DuelGeometry();

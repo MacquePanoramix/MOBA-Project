@@ -28,6 +28,7 @@ namespace Moba.LaneSlice
         private readonly BotBrainKind brainKind;
         private readonly BotDifficulty difficulty;
         private readonly BotPersonality personality;
+        private readonly BotSkillProfile skill;
         private readonly BotTeamCommBus teamComms;
         private readonly BotMemory memory = new BotMemory();
         private readonly LaneBotMacro macro = new LaneBotMacro();
@@ -39,6 +40,8 @@ namespace Moba.LaneSlice
         private float decideAccum = 99f;
         private float comboStepAccum;
         private float wardCheckAccum;
+        private float reactionDelayRemaining;
+        private int lastThreatSignature;
         private bool retreatingToFountain;
         private bool hasLastMove;
         private Vector2 lastMoveSent;
@@ -101,6 +104,7 @@ namespace Moba.LaneSlice
             this.brainKind = brainKind;
             this.difficulty = difficulty;
             this.personality = personality ?? BotPersonality.Neutral;
+            this.skill = LaneBotDifficulty.GetProfile(this.difficulty);
             this.teamComms = teamComms;
 
             diagnostics.actorHeroId = actorHeroId;
@@ -300,10 +304,35 @@ namespace Moba.LaneSlice
 
             decideAccum += dt;
             wardCheckAccum += dt;
-            if (decideAccum < 0.20f) return;
+            UpdateReactionTimer(view, self, nearestEnemy, dt);
+            float interval = Mathf.Max(0.08f, skill.tacticalIntervalSec);
+            if (decideAccum < interval) return;
             decideAccum = 0f;
 
             ExecuteV050Decision(match, view, self, selfPos, inFountain, nearestEnemy);
+        }
+
+        private void UpdateReactionTimer(TeamPerceptionView view, HeroSnap self, HeroSnap nearestEnemy, float dt)
+        {
+            int sig = 0;
+            if (nearestEnemy != null)
+            {
+                sig = nearestEnemy.id * 37 + (int)nearestEnemy.activeSlot * 7 + (int)nearestEnemy.phase;
+            }
+            for (int i = 0; i < view.VisibleMonsters.Count; i++)
+            {
+                if (view.VisibleMonsters[i].slamWindup) { sig ^= 0x4001; break; }
+            }
+            if (sig != 0 && sig != lastThreatSignature)
+            {
+                float sampled = LaneBotDifficulty.SampleReactionDelay(skill, personality.seed + self.id, view.Tick);
+                reactionDelayRemaining = Mathf.Max(reactionDelayRemaining, sampled);
+            }
+            lastThreatSignature = sig;
+            if (reactionDelayRemaining > 0f)
+            {
+                reactionDelayRemaining = Mathf.Max(0f, reactionDelayRemaining - dt);
+            }
         }
 
         private void ExecuteV050Decision(
@@ -496,15 +525,29 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            // Jungle farm / invade using BotCampMemory anchors + visible monsters
+            // Jungle farm / invade using BotCampMemory anchors + visible monsters + Stage 5 slam avoidance
             if (BotRoleUtil.IsJungler(role) &&
                 (currentDecision.goal == BotMacroGoalKind.Farm ||
                  currentDecision.goal == BotMacroGoalKind.Invade ||
                  currentDecision.goal == BotMacroGoalKind.Roam))
             {
-                MonsterSnap nearMon = FindClosestVisibleMonster(view, selfPos, 14f);
+                if (reactionDelayRemaining <= 0f &&
+                    LaneBotMechanics.HasNearbySlamTelegraph(view, selfPos, out Vector2 slamEscape) &&
+                    LaneBotDifficulty.DeterministicUnitFloat(personality.seed + self.id, view.Tick / 3, 29) <= skill.dodgeConsistency)
+                {
+                    Vector2 safeSlamStep = match.Map.ClampInsideLane(slamEscape);
+                    if (match.Map.IsWalkable(safeSlamStep))
+                    {
+                        diagnostics.dodgesAttempted++;
+                        diagnostics.tacticalAction = "DodgeMonsterSlam";
+                        SendMoveIfNeeded(match, self, safeSlamStep);
+                        return;
+                    }
+                }
+                MonsterSnap nearMon = LaneBotMechanics.SelectBestJungleTarget(view, self, selfPos, 14f);
                 if (nearMon != null)
                 {
+                    diagnostics.tacticalAction = "JungleClear";
                     EngageMonster(match, self, nearMon);
                     return;
                 }
@@ -531,6 +574,27 @@ namespace Moba.LaneSlice
                 }
             }
 
+            // Stage 5: Legitimate windup & Swordsman Hit-2 preservation
+            if (LaneBotMechanics.ShouldPreserveActiveAnimation(self, skill, hpPct, urgentDodge: false))
+            {
+                diagnostics.windupsPreserved++;
+                diagnostics.tacticalAction = "PreserveWindup";
+                return;
+            }
+
+            // Stage 5: Local danger evaluation & intelligent dodging (respects legal reaction delay & trade-offs)
+            if (reactionDelayRemaining <= 0f &&
+                LaneBotMechanics.TryFindBestDodgeMove(
+                    match, view, self, enemy, enemyTower, view.OwnFountainPos, skill,
+                    personality.seed + self.id, out Vector2 dodgeDest, out _) &&
+                !LaneBotMechanics.ShouldPreserveActiveAnimation(self, skill, hpPct, urgentDodge: true))
+            {
+                diagnostics.dodgesAttempted++;
+                diagnostics.tacticalAction = "DodgeDanger";
+                SendMoveIfNeeded(match, self, dodgeDest);
+                return;
+            }
+
             // Gank / Defend / Protect / Regroup travel when objective is distant and no visible enemy is right here
             if (!enemyVisible &&
                 (currentDecision.goal == BotMacroGoalKind.Gank ||
@@ -540,7 +604,10 @@ namespace Moba.LaneSlice
                  currentDecision.goal == BotMacroGoalKind.Regroup) &&
                 Vector2.Distance(selfPos, currentDecision.targetPos) > 7.5f)
             {
-                SendMoveIfNeeded(match, self, currentDecision.targetPos);
+                Vector2 movePt = LaneBotMechanics.TryComputeBarricadeDetour(match, view, self.id, selfPos, currentDecision.targetPos, out Vector2 detourTravel)
+                    ? detourTravel
+                    : currentDecision.targetPos;
+                SendMoveIfNeeded(match, self, movePt);
                 return;
             }
 
@@ -568,7 +635,45 @@ namespace Moba.LaneSlice
                 ? currentDecision.targetPos
                 : GetRoleAdvancePoint(match, view, role, selfPos);
 
-            DispatchHeroKit(match, view, self, enemy, enemyTower, view.OwnFountainPos, selfPos, enemyPos, enemyVisible, enemyDist, allowTowerDive, advanceFallback, suppressLastHit);
+            BotTacticalOutput tac = LaneBotTactics.ExecuteTacticalStep(
+                match, view, memory, self, enemy, enemyTower, currentDecision, skill, personality, suppressLastHit, advanceFallback);
+            diagnostics.fightStance = tac.stance;
+            diagnostics.tacticalAction = tac.actionLabel ?? string.Empty;
+            if (tac.isSkillshot) diagnostics.skillshotsCast++;
+
+            switch (tac.cmdKind)
+            {
+                case BotTacticalCmdKind.NonMoveOrder:
+                    SendNonMoveOrder(match, tac.order);
+                    break;
+                case BotTacticalCmdKind.AttackOrder:
+                    if (tac.order.kind == LaneOrderKind.AttackMinion) diagnostics.lastHitAttempts++;
+                    SendAttackOrderIfNeeded(match, self, tac.order);
+                    break;
+                case BotTacticalCmdKind.Move:
+                {
+                    Vector2 dest = LaneBotMechanics.TryComputeBarricadeDetour(match, view, self.id, selfPos, tac.moveDest, out Vector2 detour)
+                        ? detour
+                        : tac.moveDest;
+                    SendMoveIfNeeded(match, self, dest);
+                    break;
+                }
+                case BotTacticalCmdKind.AttackMove:
+                {
+                    Vector2 dest = LaneBotMechanics.TryComputeBarricadeDetour(match, view, self.id, selfPos, tac.moveDest, out Vector2 detour)
+                        ? detour
+                        : tac.moveDest;
+                    if (detour != tac.moveDest && LaneBotMechanics.IsPointNearFailedEnemyBarricade(view, self.id, selfPos, 1.4f))
+                    {
+                        SendMoveIfNeeded(match, self, detour);
+                    }
+                    else
+                    {
+                        SendAttackMoveIfNeeded(match, self, dest);
+                    }
+                    break;
+                }
+            }
         }
 
         private void TickLegacyV04(
@@ -754,17 +859,20 @@ namespace Moba.LaneSlice
                 TimingCheckSnap chk = view.TeamTimingChecks[i];
                 if (chk.actorHeroId != self.id || chk.id == lastHandledTimingCheckId) continue;
 
-                uint hash = (uint)(chk.id * 73856093 ^ self.id * 19349663);
+                uint hash = (uint)(chk.id * 73856093 ^ self.id * 19349663 ^ personality.seed * 83492791);
                 float roll = (hash % 100u) / 100f;
+                float passRate = brainKind == BotBrainKind.V050 ? skill.timingCheckPassRate : 0.75f;
                 float norm = chk.duration > 0.001f ? chk.elapsed / chk.duration : 0f;
-                float targetNorm = roll < 0.75f
-                    ? Mathf.Lerp(chk.sweetStart + 0.06f, chk.sweetEnd - 0.04f, ((hash >> 8) % 100u) / 100f)
-                    : Mathf.Max(0.18f, chk.sweetStart - 0.12f);
+                float targetNorm = roll < passRate
+                    ? Mathf.Lerp(chk.sweetStart + 0.05f, chk.sweetEnd - 0.04f, ((hash >> 8) % 100u) / 100f)
+                    : Mathf.Max(0.16f, chk.sweetStart - 0.14f);
 
                 if (norm >= targetNorm)
                 {
                     lastHandledTimingCheckId = chk.id;
                     TimingChecksIssuedCount++;
+                    diagnostics.timingChecksTotal++;
+                    if (norm >= chk.sweetStart && norm <= chk.sweetEnd) diagnostics.timingChecksPassed++;
                     LastOrderIssued = LaneOrderKind.TimingCheck;
                     match.EnqueueOrApplyOrder(new LaneOrder
                     {

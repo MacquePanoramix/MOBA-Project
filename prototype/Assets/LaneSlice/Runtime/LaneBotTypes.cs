@@ -75,6 +75,14 @@ namespace Moba.LaneSlice
         BombSpecialist = 5,
     }
 
+    public enum BotFightStance : byte
+    {
+        Disengage = 0,
+        PokeAndKite = 1,
+        ShortTrade = 2,
+        AllInCommit = 3,
+    }
+
     [Serializable]
     public struct BotPersonality
     {
@@ -245,5 +253,11 @@ namespace Moba.LaneSlice
         public int lastDecisionTick;
         public int lastHitAttempts;
         public int dodgesAttempted;
+        public BotFightStance fightStance;
+        public string tacticalAction = string.Empty;
+        public int skillshotsCast;
+        public int windupsPreserved;
+        public int timingChecksPassed;
+        public int timingChecksTotal;
     }
 }

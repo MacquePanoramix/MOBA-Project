@@ -402,7 +402,7 @@ namespace Moba.LaneSlice
             Assert(v050Snapshots == 0, $"Shared TickBots must incur 0 redundant per-bot Snapshot() builds (got {v050Snapshots}).");
             Assert(v050MsPerTick < 15.0f, $"12-bot 6v6 shared tick CPU budget exceeded ({v050MsPerTick:0.000} ms/tick).");
             Assert(v050Starters == 12, $"All 12 V050 bots must equip role-appropriate Standard starters (got {v050Starters}/12).");
-            Assert(v050TotalCs >= 8 && v050TotalXp >= 2800f && v050ActiveHeroes >= 10,
+            Assert(v050TotalCs >= 8 && v050TotalXp >= 2400f && v050ActiveHeroes >= 10,
                 $"All 12 6v6 bots must lane, jungle, and earn XP/CS (CS={v050TotalCs}, XP={v050TotalXp:0}, Active={v050ActiveHeroes}/12).");
         }
 

@@ -451,6 +451,9 @@ namespace Moba.LaneSlice
                 case LaneHeroId.LaserShooter:
                     BuildLaserShooterGuide(g, t, live);
                     break;
+                case LaneHeroId.AllPassive:
+                    BuildAllPassiveGuide(g, t, live);
+                    break;
             }
 
             for (int i = 0; i < g.Cards.Count; i++)
@@ -1194,6 +1197,146 @@ namespace Moba.LaneSlice
                 float movePct = t.laserRMoveRatioFormula.Evaluate(r, live.agility) * 100f;
                 float iv = t.laserRProcInterval / Mathf.Max(0.4f, live.attackSpeed);
                 ult.LiveLine = $"<color={ColLive}>Now ({RankTag(live.rankR)}): {F(procDmg, "0.0")} dmg every {F(iv, "0.00")}s • {F(dur, "0.00")}s beam • {F(movePct, "0.0")}% MS</color>";
+            }
+            g.Cards.Add(ult);
+        }
+
+        private static void BuildAllPassiveGuide(HeroGuideData g, LaneTuning t, HeroSnap live)
+        {
+            g.IdentitySummary = "Resourceless melee fighter with zero active spells: builds independent Q/W/E/R passive momentum to enter the Awakened State.";
+            g.BaseStatsLine = $"HP <b>640</b> (+44/lvl)  •  <color={ColLive}>Resourceless</color> (No Mana)  •  <color={ColAd}>AD <b>56</b> (+4.2/lvl)</color>  •  Arm <b>15</b>  •  MR <b>14</b>  •  Move <b>{F(t.allPassiveSpeed, "0.00")}</b>";
+            if (live != null)
+            {
+                float awRes = t.allPassiveAwakenResistFormula.Evaluate(1, live.strength);
+                float awDur = t.allPassiveAwakenDurationFormula.Evaluate(1, live.intelligence);
+                float awLs = t.allPassiveAwakenLifestealBase * live.healPower * 100f;
+                g.LiveStatsLine = $"<color={ColLive}>Live (Lvl {live.level}): AD {F(live.attackDamage)} • EffAS {F(live.attackSpeed, "0.00")}x • MS {F(live.moveSpeed, "0.00")} • HPwr {F(live.healPower * 100f)}% • STR {F(live.strength)} • AGI {F(live.agility)} • INT {F(live.intelligence)} • Awaken +{F(awRes, "0")} Arm/MR, {F(awLs, "0.0")}% LS, {F(awDur, "0.1")}s CDn</color>";
+            }
+
+            var passive = new AbilityCardData
+            {
+                Slot = LaneAbilitySlot.None,
+                KeyBadge = "MAIN PASSIVE",
+                Name = "Awakening",
+                MetaRight = $"Resourceless • Trigger: All 4 Buffs Active • +{F(t.allPassiveAwakenAmp * 100f)}% Effect Strength",
+                PlainDescription = "Whenever Q, W, E and R passive buffs are active simultaneously, enter the Awakened State. While all four overlap, the Awakening countdown pauses cleanly; when any drops, it counts down (re-pausing if all four overlap again). Grants Lifesteal on basic attacks, Armor/MR, Tenacity, and +50% effect strength to active secondary buffs without multiplying durations or thresholds. Death clears all stacks and buffs.",
+                PracticalTip = "Prepare E stacks beforehand, start Q/W in PvP, and secure a kill or assist for R to sustain Awakening through extended teamfights.",
+            };
+            AddFact(passive, "State Control", "Pauses while Q+W+E+R overlap; zero hard cap/ICD", ColCc);
+            AddFact(passive, "Countdown", $"{F(t.allPassiveAwakenDurationFormula.baseValue, "0.0")}s (+INT)", ColInt);
+            AddFact(passive, "Basic Lifesteal", $"{F(t.allPassiveAwakenLifestealBase * 100f)}% at 100% HPwr (basics only)", ColHeal);
+            AddFact(passive, "Defenses", $"{F(t.allPassiveAwakenResistFormula.baseValue)} Arm/MR (+STR) • {F(t.allPassiveAwakenTenacity * 100f)}% Tenacity", ColStr);
+            AddScalingRow(passive, "Heal Power", ColHeal, "Basic-attack Lifesteal while Awakened", "Linear", $"{F(t.allPassiveAwakenLifestealBase * 100f)}% × HealPower (no double HPwr)");
+            AddScalingRow(passive, "STR", ColStr, "Bonus Armor & Magic Resistance", "Bounded diminishing", FormatFormula(t.allPassiveAwakenResistFormula, "STR", " Arm/MR", maxRanks: 1));
+            AddScalingRow(passive, "INT", ColInt, "Awakening drop countdown duration", "Linear", FormatFormula(t.allPassiveAwakenDurationFormula, "INT", "s", maxRanks: 1));
+            passive.MathLines.Add($"Armor & MR = {FormatExactMath(t.allPassiveAwakenResistFormula, "STR", maxRanks: 1)} | Fixed Tenacity = {F(t.allPassiveAwakenTenacity * 100f)}%");
+            passive.MathLines.Add($"Lifesteal = {F(t.allPassiveAwakenLifestealBase * 100f)}% × HealPower (basics vs hero/min/mon only) | Active Strength Amp = +{F(t.allPassiveAwakenAmp * 100f)}% (non-recursive)");
+            if (live != null)
+            {
+                string st = live.passiveAwakened
+                    ? (live.passiveAwakenMaintained ? "AWAKENED (PAUSED)" : $"AWAKENED ({F(live.passiveAwakenTimer, "0.1")}s left)")
+                    : "Inactive";
+                passive.LiveLine = $"<color={ColLive}>Now: {st} • Max CDn {F(t.allPassiveAwakenDurationFormula.Evaluate(1, live.intelligence), "0.1")}s</color>";
+            }
+            g.Cards.Add(passive);
+
+            var q = new AbilityCardData
+            {
+                Slot = LaneAbilitySlot.Q,
+                KeyBadge = "Q (PASSIVE)",
+                Name = "Combat Frenzy",
+                MetaRight = $"Hero Basic Hits Only • {t.allPassiveQThreshold} Stacks",
+                PlainDescription = $"Basic attacks vs enemy heroes grant 1 stack (minions/monsters/towers do not). Reaching {t.allPassiveQThreshold} stacks activates temporary Bonus Attack Speed and refreshes on re-trigger; unused stacks decay 1 every {F(t.allPassiveStackDecayInterval, "0.1")}s after {F(t.allPassiveStackGraceSeconds, "0.0")}s idle.",
+                PracticalTip = "No direct AGI scaling: faster attacks naturally stack and refresh Q sooner. Build Attack Speed and INT for high buff uptime.",
+            };
+            AddFact(q, "Attack Speed", FormatRankProgressionOnly(t.allPassiveQAsFormula, "", asPercent: true) + " (rank only, zero AGI)", ColAgi);
+            AddFact(q, "Duration", $"{F(t.allPassiveQDurationFormula.baseValue, "0.0")}s (+INT)", ColInt);
+            AddFact(q, "Threshold / Decay", $"{t.allPassiveQThreshold} stacks • 1/{F(t.allPassiveStackDecayInterval, "0.1")}s after {F(t.allPassiveStackGraceSeconds, "0.0")}s", ColMuted);
+            AddScalingRow(q, "Ability Rank", ColAgi, "Raw Bonus Attack Speed (→ Global EffAS)", "Rank-only", FormatRankProgressionOnly(t.allPassiveQAsFormula, "", asPercent: true));
+            AddScalingRow(q, "INT", ColInt, "Buff duration", "Linear", FormatFormula(t.allPassiveQDurationFormula, "INT", "s"));
+            q.MathLines.Add($"BonusAS = {FormatRankProgressionOnly(t.allPassiveQAsFormula, "", asPercent: true)} (×{F(1f + t.allPassiveAwakenAmp, "0.##")} Awakened, BEFORE Global EffAS) | Duration = {FormatExactMath(t.allPassiveQDurationFormula, "INT", "s")}");
+            if (live != null)
+            {
+                int r = Mathf.Max(1, live.rankQ);
+                float asVal = t.allPassiveQAsFormula.Evaluate(r, 0f) * (live.passiveAwakened ? 1f + t.allPassiveAwakenAmp : 1f) * 100f;
+                float dur = t.allPassiveQDurationFormula.Evaluate(r, live.intelligence);
+                q.LiveLine = $"<color={ColLive}>Now ({RankTag(live.rankQ)}): +{F(asVal, "0")}% BonusAS • {F(dur, "0.1")}s • Stacks {live.passiveQStacks}/{t.allPassiveQThreshold}</color>";
+            }
+            g.Cards.Add(q);
+
+            var w = new AbilityCardData
+            {
+                Slot = LaneAbilitySlot.W,
+                KeyBadge = "W (PASSIVE)",
+                Name = "Retaliatory Ember",
+                MetaRight = $"PvP Damage (1/{F(t.allPassiveWStackInterval, "0.0")}s Cap) • {t.allPassiveWThreshold} Stacks",
+                PlainDescription = $"Taking enemy hero damage (including shield-absorbed and DoTs; excluding dodge/invuln/creeps/towers) grants at most 1 stack per {F(t.allPassiveWStackInterval, "0.0")}s. Reaching {t.allPassiveWThreshold} stacks ignites a Burning Aura dealing magic ability damage every {F(t.allPassiveWTickInterval, "0.1")}s to heroes, minions, and monsters (zero structure damage).",
+                PracticalTip = "Shields do NOT block W stacks, and the burning aura helps clear jungle camps and waves once lit in a skirmish.",
+            };
+            AddFact(w, "Magic DPS", FormatRankProgressionOnly(t.allPassiveWDpsFormula) + " + INT", ColMagic);
+            AddFact(w, "Aura Radius", $"{F(t.allPassiveWRadiusFormula.baseValue, "0.00")}u (+STR)", ColStr);
+            AddFact(w, "Duration", $"{F(t.allPassiveWDurationFormula.baseValue, "0.0")}s (+INT)", ColInt);
+            AddScalingRow(w, "INT", ColInt, "Burning Aura magic DPS", "Linear", FormatFormula(t.allPassiveWDpsFormula, "INT", "/s"));
+            AddScalingRow(w, "STR", ColStr, "Burning Aura radius", "Bounded diminishing", FormatFormula(t.allPassiveWRadiusFormula, "STR", "u"));
+            AddScalingRow(w, "INT", ColInt, "Burning Aura duration", "Linear", FormatFormula(t.allPassiveWDurationFormula, "INT", "s"));
+            w.MathLines.Add($"DPS = {FormatExactMath(t.allPassiveWDpsFormula, "INT", "/s")} | Radius = {FormatExactMath(t.allPassiveWRadiusFormula, "STR", "u")} | Duration = {FormatExactMath(t.allPassiveWDurationFormula, "INT", "s")}");
+            if (live != null)
+            {
+                int r = Mathf.Max(1, live.rankW);
+                float amp = live.passiveAwakened ? (1f + t.allPassiveAwakenAmp) : 1f;
+                float dps = t.allPassiveWDpsFormula.Evaluate(r, live.intelligence) * amp;
+                float rad = t.allPassiveWRadiusFormula.Evaluate(r, live.strength) * amp;
+                w.LiveLine = $"<color={ColLive}>Now ({RankTag(live.rankW)}): {F(dps, "0.0")} DPS • {F(rad, "0.2")}u • Stacks {live.passiveWStacks}/{t.allPassiveWThreshold}</color>";
+            }
+            g.Cards.Add(w);
+
+            var e = new AbilityCardData
+            {
+                Slot = LaneAbilitySlot.E,
+                KeyBadge = "E (PASSIVE)",
+                Name = "Grounded Coil",
+                MetaRight = $"Stationary {F(t.allPassiveEStackInterval, "0.0")}s/Stack • {t.allPassiveEThreshold} Stacks",
+                PlainDescription = $"Each continuous full second standing still (including standing basic attacks and turning) grants 1 E stack; moving or forced displacement resets the incomplete second without wiping saved stacks. {t.allPassiveEThreshold} stacks grant ability Move Speed exempt from the item MS diminishing-return curve.",
+                PracticalTip = "Pause in a bush or behind waves for 3s to bank E speed before rotating, flanking, or chasing through Awakening.",
+            };
+            AddFact(e, "Ability Move Speed", FormatRankProgressionOnly(t.allPassiveEMsFormula, "u/s", maxRanks: 3) + " (+AGI, no item DR)", ColAgi);
+            AddFact(e, "Duration", $"{F(t.allPassiveEDurationFormula.baseValue, "0.0")}s (+INT)", ColInt);
+            AddFact(e, "Interruption", "Displacement resets partial second, keeps stacks", ColMuted);
+            AddScalingRow(e, "AGI", ColAgi, "Flat Ability Move Speed (exempt from item DR)", "Bounded diminishing", FormatFormula(t.allPassiveEMsFormula, "AGI", "u/s"));
+            AddScalingRow(e, "INT", ColInt, "Speed buff duration", "Linear", FormatFormula(t.allPassiveEDurationFormula, "INT", "s"));
+            e.MathLines.Add($"AbilityMS = {FormatExactMath(t.allPassiveEMsFormula, "AGI", "u/s")} (×{F(1f + t.allPassiveAwakenAmp, "0.##")} Awakened, added after Item MS DR) | Duration = {FormatExactMath(t.allPassiveEDurationFormula, "INT", "s")}");
+            if (live != null)
+            {
+                int r = Mathf.Max(1, live.rankE);
+                float amp = live.passiveAwakened ? (1f + t.allPassiveAwakenAmp) : 1f;
+                float ms = t.allPassiveEMsFormula.Evaluate(r, live.agility) * amp;
+                float dur = t.allPassiveEDurationFormula.Evaluate(r, live.intelligence);
+                e.LiveLine = $"<color={ColLive}>Now ({RankTag(live.rankE)}): +{F(ms, "0.2")}u/s • {F(dur, "0.1")}s • Stacks {live.passiveEStacks}/{t.allPassiveEThreshold}</color>";
+            }
+            g.Cards.Add(e);
+
+            var ult = new AbilityCardData
+            {
+                Slot = LaneAbilitySlot.R,
+                KeyBadge = "R (PASSIVE)",
+                Name = "Executioner's Surge",
+                MetaRight = $"Lvl {t.ultMinLevel}+ • Hero Kills & Assists",
+                PlainDescription = "Participating in an enemy hero takedown (kill or assist) grants temporary flat Attack Damage. Further takedowns refresh the duration without stacking the AD bonus.",
+                PracticalTip = "Any W tick or basic attack assist triggers R without stealing kills — focus on keeping teamfight momentum to unlock Awakening.",
+            };
+            AddFact(ult, "Bonus AD", FormatRankProgressionOnly(t.allPassiveRAdFormula, maxRanks: 2) + " + STR", ColAd);
+            AddFact(ult, "Duration", $"{F(t.allPassiveRDurationFormula.baseValue, "0.0")}s (+INT)", ColInt);
+            AddFact(ult, "Refreshes", "Kills & assists refresh duration (no stack cap issues)", ColCc);
+            AddScalingRow(ult, "STR", ColStr, "Flat Attack Damage bonus", "Linear", FormatFormula(t.allPassiveRAdFormula, "STR", " AD", maxRanks: 2));
+            AddScalingRow(ult, "INT", ColInt, "Takedown AD buff duration", "Linear", FormatFormula(t.allPassiveRDurationFormula, "INT", "s", maxRanks: 2));
+            ult.MathLines.Add($"BonusAD = {FormatExactMath(t.allPassiveRAdFormula, "STR", maxRanks: 2)} (×{F(1f + t.allPassiveAwakenAmp, "0.##")} Awakened) | Duration = {FormatExactMath(t.allPassiveRDurationFormula, "INT", "s", maxRanks: 2)}");
+            if (live != null)
+            {
+                int r = Mathf.Max(1, live.rankR);
+                float amp = live.passiveAwakened ? (1f + t.allPassiveAwakenAmp) : 1f;
+                float ad = t.allPassiveRAdFormula.Evaluate(r, live.strength) * amp;
+                float dur = t.allPassiveRDurationFormula.Evaluate(r, live.intelligence);
+                ult.LiveLine = $"<color={ColLive}>Now ({RankTag(live.rankR)}): +{F(ad, "0.0")} AD • {F(dur, "0.1")}s on takedown</color>";
             }
             g.Cards.Add(ult);
         }

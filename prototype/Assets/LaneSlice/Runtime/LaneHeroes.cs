@@ -30,6 +30,7 @@ namespace Moba.LaneSlice
                 case LaneHeroId.Miravel: return tuning.luisBasicRange;
                 case LaneHeroId.Swordsman: return tuning.swordsmanBasicRange;
                 case LaneHeroId.LaserShooter: return tuning.laserBasicRange;
+                case LaneHeroId.AllPassive: return tuning.allPassiveBasicRange;
                 default: return 2.2f; // Ogre cannot basic attack
             }
         }
@@ -71,6 +72,12 @@ namespace Moba.LaneSlice
                     baseArmor = 8f; baseMr = 10f; baseRegen = 1.3f;
                     baseSpeed = tuning.laserSpeed; turnRate = tuning.laserTurnRate;
                     armorPerLvl = 1.05f; mrPerLvl = 0.90f; regenPerLvl = 0.22f; asPerLvl = 0.022f;
+                    break;
+                case LaneHeroId.AllPassive:
+                    baseHp = 640f; hpPerLvl = 44f; baseAd = 56f; adPerLvl = 4.2f;
+                    baseArmor = 15f; baseMr = 14f; baseRegen = 1.6f;
+                    baseSpeed = tuning.allPassiveSpeed; turnRate = tuning.allPassiveTurnRate;
+                    armorPerLvl = 1.70f; mrPerLvl = 1.25f; regenPerLvl = 0.34f; asPerLvl = 0.022f;
                     break;
                 default: // Old Man Swordsman
                     baseHp = 615f; hpPerLvl = 40f; baseAd = 54f; adPerLvl = 4.0f;
@@ -208,19 +215,53 @@ namespace Moba.LaneSlice
             float giantsMightAd = h.HasPassive(ItemPassiveFlags.GiantsMight)
                 ? h.maxHp * tuning.giantsMightAdPerMaxHp
                 : 0f;
-            h.attackDamage = Mathf.Max(1f, baseAd + adPerLvl * adEffLvl + itemAd + ovAd + giantsMightAd);
-            h.bonusAttackSpeed = Mathf.Max(0f, natAs + itemAs + ovAs);
+            h.healPower = Mathf.Max(0.1f, 1f + itemHeal + ovHeal + h.takedownHealBonus);
+            h.lifesteal = Mathf.Max(0f, h.testLifesteal);
+            h.tenacity = Mathf.Clamp(h.testTenacity, 0f, 0.75f);
+            h.abilityFlatMoveSpeed = h.testAbilityFlatMs;
+
+            float passiveQAs = 0f;
+            float passiveRAd = 0f;
+            float awakenRes = 0f;
+            if (h.heroId == LaneHeroId.AllPassive)
+            {
+                float amp = h.passiveAwakened ? (1f + tuning.allPassiveAwakenAmp) : 1f;
+                if (h.passiveQBuffTimer > 0f && h.rankQ > 0)
+                {
+                    passiveQAs = tuning.allPassiveQAsFormula.Evaluate(h.rankQ, 0f) * amp;
+                }
+                if (h.passiveEBuffTimer > 0f && h.rankE > 0)
+                {
+                    h.abilityFlatMoveSpeed += tuning.allPassiveEMsFormula.Evaluate(h.rankE, h.agility) * amp;
+                }
+                if (h.passiveRBuffTimer > 0f && h.rankR > 0)
+                {
+                    passiveRAd = tuning.allPassiveRAdFormula.Evaluate(h.rankR, h.strength) * amp;
+                }
+                h.passiveWActiveRadius = (h.passiveWBuffTimer > 0f && h.rankW > 0)
+                    ? tuning.allPassiveWRadiusFormula.Evaluate(h.rankW, h.strength) * amp
+                    : 0f;
+                if (h.passiveAwakened)
+                {
+                    awakenRes = tuning.allPassiveAwakenResistFormula.Evaluate(1, h.strength);
+                    h.tenacity = Mathf.Clamp(h.tenacity + tuning.allPassiveAwakenTenacity, 0f, 0.75f);
+                    h.lifesteal += tuning.allPassiveAwakenLifestealBase * h.healPower;
+                }
+                h.passiveAwakenMaxDuration = tuning.allPassiveAwakenDurationFormula.Evaluate(1, h.intelligence);
+            }
+
+            h.attackDamage = Mathf.Max(1f, baseAd + adPerLvl * adEffLvl + itemAd + ovAd + giantsMightAd + passiveRAd);
+            h.bonusAttackSpeed = Mathf.Max(0f, natAs + itemAs + ovAs + passiveQAs);
             // v0.2.8 Global unbounded diminishing Attack Speed: EffectiveAS = sqrt(1 + k * BonusAS)
             h.attackSpeed = LaneTuning.EffectiveAttackSpeed(h.bonusAttackSpeed, tuning.attackSpeedCurveK);
             h.abilityHaste = Mathf.Max(0f, itemAh + ovAh);
             h.cooldownReduction = h.abilityHaste / (100f + h.abilityHaste);
-            h.armor = baseArmor + natArmor + itemArmor + swordBonus - swordShred - moltenShred + h.cowardShieldBonus;
-            h.magicResist = baseMr + natMr + itemMr + swordBonus - swordShred - moltenShred + h.cowardShieldBonus;
+            h.armor = baseArmor + natArmor + itemArmor + swordBonus - swordShred - moltenShred + h.cowardShieldBonus + awakenRes;
+            h.magicResist = baseMr + natMr + itemMr + swordBonus - swordShred - moltenShred + h.cowardShieldBonus + awakenRes;
             float vitalityRegen = h.vitalityBuffTimer > 0f
                 ? tuning.vitalityBuffFlatRegen + h.maxHp * tuning.vitalityBuffPctMaxHpRegen
                 : 0f;
             h.regenRate = baseRegen + natRegen + itemRegen + vitalityRegen;
-            h.healPower = Mathf.Max(0.1f, 1f + itemHeal + ovHeal + h.takedownHealBonus);
             h.itemAlliedAuraRegen = itemAuraRegen;
             float buffSpeedMult = 1f;
             if (h.wandererBuffTimer > 0f && h.lastHeroDamageAge >= 4.0f && h.lastCombatDealtHeroAge >= 4.0f)
@@ -287,7 +328,7 @@ namespace Moba.LaneSlice
                 h.ogreWindupSpeed = 1f;
                 h.ogreRecoverSpeed = 1f;
                 h.ogreAnimSpeed = 1f;
-                h.scale = 1f;
+                h.scale = (h.heroId == LaneHeroId.AllPassive && h.passiveAwakened) ? 1.12f : 1f;
             }
 
             if (preserveHpRatio)
@@ -304,6 +345,10 @@ namespace Moba.LaneSlice
                 TickSingleHero(h, dt);
                 if (h.phase != LanePhase.Dead)
                 {
+                    if (h.heroId == LaneHeroId.AllPassive)
+                    {
+                        TickAllPassiveHero(h, dt);
+                    }
                     if (h.hasCowardsShield)
                     {
                         UpdateCowardsShield(h, dt);
@@ -751,6 +796,10 @@ namespace Moba.LaneSlice
                 // bypassing Grievous Wounds, resistances, shields, and E Ward; grants Miravel kill credit if lethal.
                 h.netRegenRate = netRegen;
                 h.hp = Mathf.Max(0f, h.hp + netRegen * dt);
+                if (h.heroId == LaneHeroId.AllPassive && h.rankW > 0 && drainSource != null && drainSource.team != h.team && h.invulnerableTimer <= 0f)
+                {
+                    OnAllPassiveHeroTookPvpDamage(h);
+                }
                 if (h.hp <= 0f)
                 {
                     int srcId = drainSource != null ? drainSource.id : 0;
@@ -1057,6 +1106,7 @@ namespace Moba.LaneSlice
             {
                 case LaneHeroId.Miravel: return tuning.luisBasicWindup;
                 case LaneHeroId.LaserShooter: return tuning.laserBasicWindup;
+                case LaneHeroId.AllPassive: return tuning.allPassiveBasicWindup;
                 default: return tuning.swordsmanHit1Windup;
             }
         }
@@ -1148,6 +1198,25 @@ namespace Moba.LaneSlice
                 FireChainLaserAttack(h, h.attackTargetKind, h.attackTargetId, tPos, damageScale: 1f, isUltProc: false);
                 h.phase = LanePhase.Recover;
                 h.phaseDuration = tuning.laserBasicRecover / asMult;
+                h.phaseTimer = h.phaseDuration;
+                return;
+            }
+
+            if (h.heroId == LaneHeroId.AllPassive)
+            {
+                h.basicSwingAlt = (h.basicSwingAlt + 1) & 1;
+                HeroState hitHero = h.attackTargetKind == LaneTargetKind.Hero ? FindHeroById(h.attackTargetId) : null;
+                bool validPvpHit = hitHero != null && hitHero.team != h.team &&
+                    hitHero.phase != LanePhase.Dead && hitHero.phase != LanePhase.ExecuteDash &&
+                    hitHero.invulnerableTimer <= 0f;
+                ApplyBasicStrikeToTarget(h, h.attackTargetKind, h.attackTargetId, h.attackDamage);
+                if (validPvpHit)
+                {
+                    OnAllPassiveBasicHitEnemyHero(h);
+                }
+                PushEvent(LaneEventKind.AllPassiveBasicPunch, h.team, h.motor.Position, h.aimDir, 0.95f, h.attackDamage, string.Empty);
+                h.phase = LanePhase.Recover;
+                h.phaseDuration = tuning.allPassiveBasicRecover / asMult;
                 h.phaseTimer = h.phaseDuration;
                 return;
             }
@@ -1348,6 +1417,7 @@ namespace Moba.LaneSlice
 
         private void TryCastAbility(HeroState h, LaneAbilitySlot slot, Vector2 cursorPoint)
         {
+            if (h.heroId == LaneHeroId.AllPassive) return;
             int rank = slot == LaneAbilitySlot.Q ? h.rankQ :
                        slot == LaneAbilitySlot.W ? h.rankW :
                        slot == LaneAbilitySlot.E ? h.rankE : h.rankR;
@@ -2187,6 +2257,247 @@ namespace Moba.LaneSlice
             if (d > radius) return false;
             if (d < 0.35f) return true;
             return Vector2.Dot(delta / d, fwd) >= minDot;
+        }
+
+        private void OnAllPassiveBasicHitEnemyHero(HeroState h)
+        {
+            if (h == null || h.heroId != LaneHeroId.AllPassive || h.phase == LanePhase.Dead || h.rankQ <= 0) return;
+            h.passiveQStacks++;
+            h.passiveQGraceTimer = tuning.allPassiveStackGraceSeconds;
+            h.passiveQDecayAccum = 0f;
+            if (h.passiveQStacks >= tuning.allPassiveQThreshold)
+            {
+                h.passiveQStacks -= tuning.allPassiveQThreshold;
+                float qDur = tuning.allPassiveQDurationFormula.Evaluate(h.rankQ, h.intelligence);
+                h.passiveQBuffTimer = qDur;
+                PushEvent(LaneEventKind.PassiveBuffActivate, h.team, h.motor.Position, Vector2.up, 1.25f, qDur, "Q AS BUFF!");
+                EvaluateAllPassiveAwakeningImmediate(h);
+                RecalcHeroStats(h, preserveHpRatio: true);
+            }
+        }
+
+        private void OnAllPassiveHeroTookPvpDamage(HeroState target)
+        {
+            if (target == null || target.heroId != LaneHeroId.AllPassive || target.phase == LanePhase.Dead || target.rankW <= 0) return;
+            target.passiveWGraceTimer = tuning.allPassiveStackGraceSeconds;
+            target.passiveWDecayAccum = 0f;
+            if (target.passiveWIntervalCd > 0f) return;
+
+            target.passiveWIntervalCd = tuning.allPassiveWStackInterval;
+            target.passiveWStacks++;
+            if (target.passiveWStacks >= tuning.allPassiveWThreshold)
+            {
+                target.passiveWStacks -= tuning.allPassiveWThreshold;
+                float wDur = tuning.allPassiveWDurationFormula.Evaluate(target.rankW, target.intelligence);
+                target.passiveWBuffTimer = wDur;
+                PushEvent(LaneEventKind.PassiveBuffActivate, target.team, target.motor.Position, Vector2.up, 1.35f, wDur, "W BURN AURA!");
+                EvaluateAllPassiveAwakeningImmediate(target);
+                RecalcHeroStats(target, preserveHpRatio: true);
+            }
+        }
+
+        private void EvaluateAllPassiveAwakeningImmediate(HeroState h)
+        {
+            EvaluateAllPassiveAwakening(h, 0f, allowCountdownStep: false, out _);
+        }
+
+        private void EvaluateAllPassiveAwakening(HeroState h, float dt, bool allowCountdownStep, out bool awakenStateChanged)
+        {
+            awakenStateChanged = false;
+            bool allFour = h.passiveQBuffTimer > 0f &&
+                           h.passiveWBuffTimer > 0f &&
+                           h.passiveEBuffTimer > 0f &&
+                           h.passiveRBuffTimer > 0f;
+            float maxDur = tuning.allPassiveAwakenDurationFormula.Evaluate(1, h.intelligence);
+            h.passiveAwakenMaxDuration = maxDur;
+            if (allFour)
+            {
+                if (!h.passiveAwakened)
+                {
+                    h.passiveAwakened = true;
+                    awakenStateChanged = true;
+                    PushEvent(LaneEventKind.PassiveAwakening, h.team, h.motor.Position, Vector2.up, 2.2f, maxDur, "AWAKENED!");
+                }
+                h.passiveAwakenMaintained = true;
+                h.passiveAwakenTimer = maxDur;
+            }
+            else if (h.passiveAwakened)
+            {
+                h.passiveAwakenMaintained = false;
+                if (allowCountdownStep)
+                {
+                    h.passiveAwakenTimer = Mathf.Max(0f, h.passiveAwakenTimer - dt);
+                    if (h.passiveAwakenTimer <= 0f)
+                    {
+                        h.passiveAwakened = false;
+                        awakenStateChanged = true;
+                    }
+                }
+            }
+            else
+            {
+                h.passiveAwakenMaintained = false;
+                h.passiveAwakenTimer = 0f;
+            }
+        }
+
+        private void TickPassiveStackDecay(ref int stacks, ref float graceTimer, ref float decayAccum, float dt, bool pauseGrace)
+        {
+            if (stacks <= 0)
+            {
+                graceTimer = 0f;
+                decayAccum = 0f;
+                return;
+            }
+            if (pauseGrace) return;
+            float rem = dt;
+            if (graceTimer > 0f)
+            {
+                float consumed = Mathf.Min(graceTimer, rem);
+                graceTimer -= consumed;
+                rem -= consumed;
+                if (rem <= 0f) return;
+            }
+            float step = Mathf.Max(0.1f, tuning.allPassiveStackDecayInterval);
+            decayAccum += rem;
+            while (decayAccum >= step && stacks > 0)
+            {
+                decayAccum -= step;
+                stacks--;
+            }
+        }
+
+        private void TickAllPassiveHero(HeroState h, float dt)
+        {
+            h.passiveWIntervalCd = Mathf.Max(0f, h.passiveWIntervalCd - dt);
+            bool statsChanged = false;
+
+            if (h.passiveQBuffTimer > 0f)
+            {
+                h.passiveQBuffTimer = Mathf.Max(0f, h.passiveQBuffTimer - dt);
+                if (h.passiveQBuffTimer <= 0f) statsChanged = true;
+            }
+            if (h.passiveWBuffTimer > 0f)
+            {
+                h.passiveWBuffTimer = Mathf.Max(0f, h.passiveWBuffTimer - dt);
+                if (h.passiveWBuffTimer <= 0f)
+                {
+                    h.passiveWTickAccum = 0f;
+                    h.passiveWActiveRadius = 0f;
+                    statsChanged = true;
+                }
+            }
+            if (h.passiveEBuffTimer > 0f)
+            {
+                h.passiveEBuffTimer = Mathf.Max(0f, h.passiveEBuffTimer - dt);
+                if (h.passiveEBuffTimer <= 0f) statsChanged = true;
+            }
+            if (h.passiveRBuffTimer > 0f)
+            {
+                h.passiveRBuffTimer = Mathf.Max(0f, h.passiveRBuffTimer - dt);
+                if (h.passiveRBuffTimer <= 0f) statsChanged = true;
+            }
+
+            // E: Stationary Momentum — standing basic attacks & turning qualify; any position shift resets partial second
+            float moved = Vector2.Distance(h.motor.Position, h.prevMotorPos);
+            bool stationaryThisTick = moved <= 0.01f;
+            if (h.rankE > 0)
+            {
+                if (!stationaryThisTick)
+                {
+                    h.passiveEStationaryAccum = 0f;
+                }
+                else
+                {
+                    float eInterval = Mathf.Max(0.1f, tuning.allPassiveEStackInterval);
+                    h.passiveEStationaryAccum += dt;
+                    while (h.passiveEStationaryAccum >= eInterval)
+                    {
+                        h.passiveEStationaryAccum -= eInterval;
+                        h.passiveEStacks++;
+                        h.passiveEGraceTimer = tuning.allPassiveStackGraceSeconds;
+                        h.passiveEDecayAccum = 0f;
+                        if (h.passiveEStacks >= tuning.allPassiveEThreshold)
+                        {
+                            h.passiveEStacks -= tuning.allPassiveEThreshold;
+                            float eDur = tuning.allPassiveEDurationFormula.Evaluate(h.rankE, h.intelligence);
+                            h.passiveEBuffTimer = eDur;
+                            statsChanged = true;
+                            PushEvent(LaneEventKind.PassiveBuffActivate, h.team, h.motor.Position, Vector2.up, 1.3f, eDur, "E SPEED BUFF!");
+                        }
+                    }
+                }
+            }
+            else
+            {
+                h.passiveEStationaryAccum = 0f;
+            }
+
+            TickPassiveStackDecay(ref h.passiveQStacks, ref h.passiveQGraceTimer, ref h.passiveQDecayAccum, dt, pauseGrace: false);
+            TickPassiveStackDecay(ref h.passiveWStacks, ref h.passiveWGraceTimer, ref h.passiveWDecayAccum, dt, pauseGrace: false);
+            TickPassiveStackDecay(ref h.passiveEStacks, ref h.passiveEGraceTimer, ref h.passiveEDecayAccum, dt, pauseGrace: stationaryThisTick && h.rankE > 0);
+
+            EvaluateAllPassiveAwakening(h, dt, allowCountdownStep: true, out bool awakenChanged);
+            if (awakenChanged) statsChanged = true;
+
+            if (statsChanged)
+            {
+                RecalcHeroStats(h, preserveHpRatio: true);
+            }
+
+            // W Burning Aura: 0.5s magical ability-damage pulse (heroes, minions, monsters; zero structure damage; zero lifesteal)
+            if (h.passiveWBuffTimer > 0f && h.rankW > 0)
+            {
+                float tickStep = Mathf.Max(0.1f, tuning.allPassiveWTickInterval);
+                h.passiveWTickAccum += dt;
+                while (h.passiveWTickAccum >= tickStep)
+                {
+                    h.passiveWTickAccum -= tickStep;
+                    float amp = h.passiveAwakened ? (1f + tuning.allPassiveAwakenAmp) : 1f;
+                    float dps = tuning.allPassiveWDpsFormula.Evaluate(h.rankW, h.intelligence) * amp;
+                    float radius = tuning.allPassiveWRadiusFormula.Evaluate(h.rankW, h.strength) * amp;
+                    h.passiveWActiveRadius = radius;
+                    float tickDmg = dps * tickStep;
+                    Vector2 origin = h.motor.Position;
+                    float rSq = radius * radius;
+
+                    for (int hi = 0; hi < heroes.Count; hi++)
+                    {
+                        HeroState enemy = heroes[hi];
+                        if (enemy.team == h.team || enemy.phase == LanePhase.Dead || enemy.phase == LanePhase.ExecuteDash) continue;
+                        if ((enemy.motor.Position - origin).sqrMagnitude <= rSq)
+                        {
+                            DealDamageToHero(enemy, tickDmg, isMagic: true, isTrueDamage: false, h.id, h.team,
+                                triggerMiravelWard: true, flags: DamageFlags.DamageOverTime);
+                        }
+                    }
+                    for (int ii = 0; ii < illusions.Count; ii++)
+                    {
+                        IllusionState ill = illusions[ii];
+                        if (ill.team != h.team && ill.hp > 0f && (ill.motor.Position - origin).sqrMagnitude <= rSq)
+                        {
+                            DealDamageToIllusion(ill, tickDmg, isMagic: true, h.id, h.team);
+                        }
+                    }
+                    for (int mi = 0; mi < minions.Count; mi++)
+                    {
+                        MinionState min = minions[mi];
+                        if (min.team != h.team && min.hp > 0f && (min.motor.Position - origin).sqrMagnitude <= rSq)
+                        {
+                            DealDamageToMinion(min, tickDmg, isMagic: true, h.id, h.team, isOnHit: false);
+                        }
+                    }
+                    for (int mni = 0; mni < monsters.Count; mni++)
+                    {
+                        MonsterState mon = monsters[mni];
+                        if (mon.hp > 0f && (mon.motor.Position - origin).sqrMagnitude <= (radius + mon.radius) * (radius + mon.radius))
+                        {
+                            DealDamageToMonster(mon, tickDmg, isMagic: true, h.id, isAoe: true, isOnHit: false);
+                        }
+                    }
+                    PushEvent(LaneEventKind.PassiveBurnPulse, h.team, origin, Vector2.up, radius, tickDmg, string.Empty);
+                }
+            }
         }
     }
 }

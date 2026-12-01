@@ -88,6 +88,10 @@ namespace Moba.LaneSlice
             public GameObject wardRing;
             public GameObject curseRing;
             public GameObject shieldRing;
+            public GameObject passiveBurnRing;
+            public Material passiveBurnMat;
+            public GameObject passiveAwakenRing;
+            public Material passiveAwakenMat;
             public readonly List<Material> ownedMats = new List<Material>();
         }
 
@@ -360,6 +364,8 @@ namespace Moba.LaneSlice
                 if (t.wardRing) t.wardRing.SetActive(false);
                 if (t.curseRing) t.curseRing.SetActive(false);
                 if (t.shieldRing) t.shieldRing.SetActive(false);
+                if (t.passiveBurnRing) t.passiveBurnRing.SetActive(false);
+                if (t.passiveAwakenRing) t.passiveAwakenRing.SetActive(false);
             }
             foreach (var kv in minionVisuals) if (kv.Value.go) Object.Destroy(kv.Value.go);
             foreach (var kv in illusionVisuals) if (kv.Value.go) Object.Destroy(kv.Value.go);
@@ -1181,11 +1187,14 @@ namespace Moba.LaneSlice
                 tel.wardRing = MakeTel($"WardRing_{h.id}", ringMesh, new Color(0.28f, 0.96f, 0.88f, 0.76f), out _);
                 tel.curseRing = MakeTel($"CurseRing_{h.id}", ringMesh, new Color(0.84f, 0.28f, 1f, 0.78f), out _);
                 tel.shieldRing = MakeTel($"ShieldRing_{h.id}", ringMesh, new Color(0.76f, 0.92f, 1f, 0.84f), out _);
+                tel.passiveBurnRing = MakeTel($"PassiveBurnRing_{h.id}", ringMesh, new Color(1f, 0.45f, 0.14f, 0.42f), out tel.passiveBurnMat);
+                tel.passiveAwakenRing = MakeTel($"PassiveAwakenRing_{h.id}", ringMesh, new Color(1f, 0.88f, 0.28f, 0.78f), out tel.passiveAwakenMat);
                 heroTelegraphs[h.id] = tel;
             }
 
             bool showBeam = false, showBeamOuter = false, showLaserBeam = false, showOgreW = false, showSwordQ = false, showRing = false;
             bool showAura = false, showDrain = false, showWard = false, showCurse = false, showShield = false, showCoward = false;
+            bool showPassiveBurn = false, showPassiveAwaken = false;
 
             if (visibleToLocal && tuning != null)
             {
@@ -1315,6 +1324,35 @@ namespace Moba.LaneSlice
                     tel.shieldRing.transform.position = ToWorld(h.x, h.y, 0.06f);
                     tel.shieldRing.transform.localScale = Vector3.one * 1.04f;
                 }
+
+                showPassiveBurn = h.heroId == LaneHeroId.AllPassive && h.passiveWBuffTimer > 0f && h.passiveWActiveRadius > 0.1f;
+                if (showPassiveBurn)
+                {
+                    float pulse = 1f + (h.passiveAwakened ? 0.06f : 0.03f) * Mathf.Sin(Time.time * 9f);
+                    float r = h.passiveWActiveRadius * pulse;
+                    tel.passiveBurnRing.transform.position = ToWorld(h.x, h.y, 0.045f);
+                    tel.passiveBurnRing.transform.localScale = new Vector3(r, 1f, r);
+                    if (tel.passiveBurnMat != null)
+                    {
+                        tel.passiveBurnMat.color = h.passiveAwakened
+                            ? new Color(1f, 0.36f, 0.10f, 0.62f)
+                            : new Color(1f, 0.56f, 0.18f, 0.36f);
+                    }
+                }
+
+                showPassiveAwaken = h.heroId == LaneHeroId.AllPassive && h.passiveAwakened;
+                if (showPassiveAwaken)
+                {
+                    float s = h.passiveAwakenMaintained ? 1.28f : (1.18f + 0.10f * Mathf.Sin(Time.time * 10f));
+                    tel.passiveAwakenRing.transform.position = ToWorld(h.x, h.y, 0.095f);
+                    tel.passiveAwakenRing.transform.localScale = new Vector3(s, 1f, s);
+                    if (tel.passiveAwakenMat != null)
+                    {
+                        tel.passiveAwakenMat.color = h.passiveAwakenMaintained
+                            ? new Color(1f, 0.90f, 0.28f, 0.88f)
+                            : new Color(1f, 0.68f, 0.22f, 0.68f);
+                    }
+                }
             }
 
             tel.beam.SetActive(showBeam);
@@ -1329,6 +1367,8 @@ namespace Moba.LaneSlice
             tel.wardRing.SetActive(showWard);
             tel.curseRing.SetActive(showCurse);
             tel.shieldRing.SetActive(showShield);
+            tel.passiveBurnRing.SetActive(showPassiveBurn);
+            tel.passiveAwakenRing.SetActive(showPassiveAwaken);
         }
 
         private static void AnimateMinionRig(EntityVisual v, float dt)
@@ -1612,6 +1652,37 @@ namespace Moba.LaneSlice
                     leftArmEuler = new Vector3(8f, 18f, 0f);
                 }
             }
+            else if (v.heroId == LaneHeroId.AllPassive)
+            {
+                bool useRight = (v.lastBasicAlt & 1) == 0;
+                if (v.phase == LanePhase.Windup)
+                {
+                    if (useRight)
+                    {
+                        rightArmEuler = new Vector3(-28f * p, -18f * p, 0f);
+                        bodyEuler = new Vector3(6f * p, -20f * p, 0f);
+                    }
+                    else
+                    {
+                        leftArmEuler = new Vector3(-28f * p, 18f * p, 0f);
+                        bodyEuler = new Vector3(6f * p, 20f * p, 0f);
+                    }
+                }
+                else if (v.basicPunchTimer > 0f)
+                {
+                    float s = v.basicPunchTimer / 0.24f;
+                    if (useRight)
+                    {
+                        rightArmEuler = new Vector3(Mathf.Lerp(-24f, 68f, 1f - s), 14f * (1f - s), 0f);
+                        bodyEuler = new Vector3(12f * (1f - s), 24f * (1f - s), 0f);
+                    }
+                    else
+                    {
+                        leftArmEuler = new Vector3(Mathf.Lerp(-24f, 68f, 1f - s), -14f * (1f - s), 0f);
+                        bodyEuler = new Vector3(12f * (1f - s), -24f * (1f - s), 0f);
+                    }
+                }
+            }
 
             float blend = 1f - Mathf.Exp(-20f * dt);
             if (r.bodyPivot)
@@ -1630,6 +1701,7 @@ namespace Moba.LaneSlice
             if (heroId == LaneHeroId.Ogre) return new Vector3(0f, 0.66f, 0f);
             if (heroId == LaneHeroId.Swordsman) return new Vector3(0f, 0.50f, 0f);
             if (heroId == LaneHeroId.LaserShooter) return new Vector3(0f, 0.54f, 0f);
+            if (heroId == LaneHeroId.AllPassive) return new Vector3(0f, 0.56f, 0f);
             return Vector3.zero;
         }
 
@@ -1848,6 +1920,24 @@ namespace Moba.LaneSlice
                 case LaneEventKind.FountainLaser:
                     c = new Color(1f, 0.20f, 0.18f, 0.96f);
                     startS = 0.45f; endS = 1.9f; duration = 0.35f;
+                    break;
+                case LaneEventKind.AllPassiveBasicPunch:
+                    c = new Color(1f, 0.72f, 0.24f, 0.88f);
+                    startS = 0.45f; endS = 1.15f; duration = 0.24f;
+                    if (sfxSource && sfxSwordLight) sfxSource.PlayOneShot(sfxSwordLight, 0.55f);
+                    break;
+                case LaneEventKind.PassiveBuffActivate:
+                    c = new Color(0.45f, 0.96f, 1f, 0.86f);
+                    startS = 0.65f; endS = 1.55f; rise = 0.7f; duration = 0.40f;
+                    break;
+                case LaneEventKind.PassiveBurnPulse:
+                    c = new Color(1f, 0.44f, 0.12f, 0.46f);
+                    startS = Mathf.Max(0.8f, ev.radius * 0.75f); endS = Mathf.Max(1.2f, ev.radius); duration = 0.36f;
+                    break;
+                case LaneEventKind.PassiveAwakening:
+                    c = new Color(1f, 0.90f, 0.22f, 0.98f);
+                    startS = 0.8f; endS = 2.6f; rise = 1.2f; duration = 0.65f;
+                    TriggerShake(0.16f, 0.16f);
                     break;
                 case LaneEventKind.WardPlaced:
                     c = new Color(0.95f, 0.88f, 0.35f, 0.90f);

@@ -259,6 +259,10 @@ namespace Moba.LaneSlice
             ScaleFormulaPerRank(ref t.laserEDecoyDamageFormula, basicRankScale);
             ScaleFormulaPerRank(ref t.laserEStunFormula, basicRankScale);
             ScaleFormulaPerRank(ref t.laserRDurationFormula, ultRankScale);
+            ScaleFormulaPerRank(ref t.allPassiveQAsFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.allPassiveWDpsFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.allPassiveEMsFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.allPassiveRAdFormula, ultRankScale);
             t.laserWSlowPerRank *= basicRankScale;
             t.miravelWManaPerRank *= basicRankScale;
             t.miravelEManaPerRank *= basicRankScale;
@@ -284,6 +288,14 @@ namespace Moba.LaneSlice
             t.laserSpeed = (float)Math.Round(2.47f * ratio, 2);
             t.ogreSpeed = (float)Math.Round(2.32f * ratio, 2);
             t.swordsmanSpeed = (float)Math.Round(2.13f * ratio, 2);
+            t.allPassiveSpeed = (float)Math.Round(2.28f * ratio, 2);
+            float msScaleFromQt = clamped / QuickTestingMeanSpeed;
+            t.allPassiveEMsFormula = new StatFormula(
+                0.82f * msScaleFromQt,
+                0.14f * msScaleFromQt * (t.isStandardMode ? 0.44f : 1f),
+                ScalingCurve.Diminishing,
+                0.80f * msScaleFromQt,
+                55f);
 
             // Selective movement-dependent mechanics (Sec. 16):
             // - Motor accel/decel adjust proportionally so stopping distance stays snappy (~0.10-0.12s to peak/stop)

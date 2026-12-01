@@ -782,13 +782,18 @@ namespace Moba.LaneSlice
                     if (vamp > 0.05f) HealHero(attacker, vamp, HealSourceKind.AbilityOrItem);
                 }
 
-                if (isOnHit && m.hp > 0f)
+                if (isOnHit)
                 {
-                    if (attacker.HasPassive(ItemPassiveFlags.DragonfireAndMoltenEdge))
+                    if (!isMagic && attacker.lifesteal > 0f && actualDmg > 0f)
+                    {
+                        float lsHeal = actualDmg * attacker.lifesteal;
+                        if (lsHeal > 0.05f) HealHero(attacker, lsHeal, HealSourceKind.AbilityOrItem, applyHealPower: false);
+                    }
+                    if (m.hp > 0f && attacker.HasPassive(ItemPassiveFlags.DragonfireAndMoltenEdge))
                     {
                         AddOrRefreshHeat(m.heatEntries, attacker.id);
                     }
-                    if (attacker.HasPassive(ItemPassiveFlags.CrescentStrike))
+                    if (m.hp > 0f && attacker.HasPassive(ItemPassiveFlags.CrescentStrike))
                     {
                         TriggerBananaCrescent(attacker, LaneTargetKind.Monster, m.id, m.motor.Position);
                     }

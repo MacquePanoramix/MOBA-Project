@@ -452,6 +452,7 @@ namespace Moba.LaneSlice
         private static readonly HeroControlProfile MiravelProfile;
         private static readonly HeroControlProfile SwordsmanProfile;
         private static readonly HeroControlProfile LaserProfile;
+        private static readonly HeroControlProfile AllPassiveProfile;
 
         private static readonly HeroControlProfile KoboldKingPreview;
         private static readonly HeroControlProfile AirplaneFighterPreview;
@@ -486,6 +487,13 @@ namespace Moba.LaneSlice
                 .WithIdentity("LaserShooter", "Chain Laser Shooter", "Click-to-Move • Chain Laser Basics • Mobile [R]")
                 .WithNote(ControlCommand.Stop, "Stops movement (even during mobile [R] beam) and cancels basic wind-ups without interrupting committed [Q] or [R] beam.")
                 .WithNote(ControlCommand.RtsSelectAllUnits, "[E] Laser Decoy stays stationary and non-controllable even when RTS is enabled.");
+
+            AllPassiveProfile = conventionalBase
+                .WithIdentity("AllPassive", "All-Passive Hero", "Click-to-Move • Conventional Melee • All-Passive Momentum")
+                .WithNote(ControlCommand.CastQ, "Passive-only ability (cannot be activated; use Ctrl+Q or + to level).")
+                .WithNote(ControlCommand.CastW, "Passive-only ability (cannot be activated; use Ctrl+W or + to level).")
+                .WithNote(ControlCommand.CastE, "Passive-only ability (cannot be activated; use Ctrl+E or + to level).")
+                .WithNote(ControlCommand.CastR, "Passive-only ability (cannot be activated; use Ctrl+R or + to level).");
 
             KoboldKingPreview = conventionalBase
                 .WithIdentity("KoboldKing", "Kobold King (Future)", "Click-to-Move + Required RTS Servant Control")
@@ -631,6 +639,7 @@ namespace Moba.LaneSlice
                 case LaneHeroId.Miravel: return MiravelProfile;
                 case LaneHeroId.Swordsman: return SwordsmanProfile;
                 case LaneHeroId.LaserShooter: return LaserProfile;
+                case LaneHeroId.AllPassive: return AllPassiveProfile;
                 default: return MiravelProfile;
             }
         }

@@ -185,6 +185,7 @@ namespace Moba.LaneSlice
                     if (hk == "miravel" || hk == "luis") localPick = LaneHeroId.Miravel;
                     else if (hk == "swordsman" || hk == "sword") localPick = LaneHeroId.Swordsman;
                     else if (hk == "laser" || hk == "lasershooter") localPick = LaneHeroId.LaserShooter;
+                    else if (hk == "allpassive" || hk == "passive") localPick = LaneHeroId.AllPassive;
                     else localPick = LaneHeroId.Ogre;
                     if (lobbyRoster.Count > 0) lobbyRoster[0].heroId = localPick;
                 }
@@ -288,7 +289,7 @@ namespace Moba.LaneSlice
         public void CycleRosterSlotHero(int slotIdx)
         {
             if (slotIdx < 0 || slotIdx >= lobbyRoster.Count) return;
-            lobbyRoster[slotIdx].heroId = (LaneHeroId)(((int)lobbyRoster[slotIdx].heroId + 1) % 4);
+            lobbyRoster[slotIdx].heroId = (LaneHeroId)(((int)lobbyRoster[slotIdx].heroId + 1) % 5);
             if (slotIdx == 0 && lobbyRoster[0].control == RosterControlKind.Human) localPick = lobbyRoster[0].heroId;
         }
 

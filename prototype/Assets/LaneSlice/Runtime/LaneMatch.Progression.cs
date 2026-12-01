@@ -145,6 +145,14 @@ namespace Moba.LaneSlice
                 participant.takedownHealBonus += tuning.luisTakedownHealPowerGain;
                 RecalcHeroStats(participant, preserveHpRatio: true);
             }
+            else if (participant.heroId == LaneHeroId.AllPassive && participant.phase != LanePhase.Dead && participant.rankR > 0)
+            {
+                float rDur = tuning.allPassiveRDurationFormula.Evaluate(participant.rankR, participant.intelligence);
+                participant.passiveRBuffTimer = rDur;
+                PushEvent(LaneEventKind.PassiveBuffActivate, participant.team, participant.motor.Position, Vector2.up, 1.4f, rDur, "R PASSIVE +AD!");
+                EvaluateAllPassiveAwakeningImmediate(participant);
+                RecalcHeroStats(participant, preserveHpRatio: true);
+            }
         }
 
         private void RecordEnemyHeroDamage(HeroState victim, int attackerHeroId, LaneTeam attackerTeam)
@@ -169,6 +177,17 @@ namespace Moba.LaneSlice
                     killer.goldExact += tuning.heroKillGold;
                     GrantHeroXp(killer, tuning.heroKillXp);
                     OnHeroTakedownParticipant(killer, victim, isKill: true);
+                }
+                foreach (var kv in victim.recentEnemyDamagers)
+                {
+                    if (matchTime - kv.Value > tuning.assistWindowSeconds) continue;
+                    if (creditedKiller && killer != null && kv.Key == killer.id) continue;
+                    HeroState a = FindHeroById(kv.Key);
+                    if (a != null && a.team != victim.team)
+                    {
+                        a.assists++;
+                        OnHeroTakedownParticipant(a, victim, isKill: false);
+                    }
                 }
                 string legacyName = killer != null ? LaneNames.ShortName(killer.heroId) : "Tower";
                 string legacyMsg = $"{legacyName} SLAIN {LaneNames.ShortName(victim.heroId)}!";

@@ -118,6 +118,36 @@ namespace Moba.LaneSlice
                 rGeo.Column(new Vector3(0.01f, -0.04f, 0.12f), 0.06f, new Vector2(0.055f, 0.055f), new Vector2(0.055f, 0.055f), 6, sash);
                 set.rightArmMesh = rGeo.Bake("SwordRightBladeLight");
             }
+            else if (heroId == LaneHeroId.AllPassive)
+            {
+                Color plate = new Color(0.26f, 0.25f, 0.30f);
+                Color bronze = new Color(0.76f, 0.56f, 0.24f);
+                Color auraCore = new Color(1.0f, 0.78f, 0.26f);
+                Color wrap = new Color(0.46f, 0.22f, 0.16f);
+
+                var legGeo = new DuelGeometry();
+                legGeo.Column(new Vector3(0f, -0.58f, 0f), 0.58f, new Vector2(0.16f, 0.17f), new Vector2(0.13f, 0.14f), 7, plate);
+                legGeo.Column(new Vector3(0f, -0.18f, 0.02f), 0.10f, new Vector2(0.15f, 0.15f), new Vector2(0.15f, 0.15f), 7, bronze);
+                set.legMesh = legGeo.Bake("AllPassiveLeg");
+
+                var bodyGeo = new DuelGeometry();
+                bodyGeo.Column(Vector3.zero, 0.72f, new Vector2(0.36f, 0.30f), new Vector2(0.32f, 0.27f), 8, plate);
+                bodyGeo.Column(new Vector3(0f, 0.36f, 0.24f), 0.20f, new Vector2(0.12f, 0.08f), new Vector2(0.10f, 0.07f), 8, auraCore);
+                bodyGeo.Column(new Vector3(0f, 0.10f, 0f), 0.14f, new Vector2(0.35f, 0.29f), new Vector2(0.35f, 0.29f), 8, wrap);
+                bodyGeo.Column(new Vector3(0f, 0.72f, 0.03f), 0.32f, new Vector2(0.19f, 0.19f), new Vector2(0.17f, 0.17f), 8, bronze);
+                bodyGeo.Column(new Vector3(0f, 0.96f, 0.02f), 0.10f, new Vector2(0.14f, 0.18f), new Vector2(0.06f, 0.08f), 8, auraCore);
+                set.torsoMesh = bodyGeo.Bake("AllPassiveTorso");
+
+                var lGeo = new DuelGeometry();
+                lGeo.Beam(Vector3.zero, new Vector3(-0.04f, -0.30f, 0.22f), 0.10f, 0.11f, wrap, 7);
+                lGeo.Column(new Vector3(-0.04f, -0.36f, 0.28f), 0.22f, new Vector2(0.15f, 0.17f), new Vector2(0.14f, 0.15f), 7, bronze);
+                set.leftArmMesh = lGeo.Bake("AllPassiveLeftGauntlet");
+
+                var rGeo = new DuelGeometry();
+                rGeo.Beam(Vector3.zero, new Vector3(0.04f, -0.30f, 0.22f), 0.10f, 0.11f, wrap, 7);
+                rGeo.Column(new Vector3(0.04f, -0.36f, 0.28f), 0.22f, new Vector2(0.15f, 0.17f), new Vector2(0.14f, 0.15f), 7, bronze);
+                set.rightArmMesh = rGeo.Bake("AllPassiveRightGauntlet");
+            }
             else
             {
                 Color coat = new Color(0.16f, 0.24f, 0.38f);
@@ -234,6 +264,22 @@ namespace Moba.LaneSlice
 
                 rig.rightArmPivot = NewPivot("RightArmPivot", rig.bodyPivot, new Vector3(0.32f, 0.44f, 0.06f));
                 AddPart("RightBlade", rig.rightArmPivot, Vector3.zero, meshes.rightArmMesh);
+            }
+            else if (heroId == LaneHeroId.AllPassive)
+            {
+                rig.leftLegPivot = NewPivot("LeftLegPivot", go.transform, new Vector3(-0.18f, 0.58f, 0f));
+                rig.rightLegPivot = NewPivot("RightLegPivot", go.transform, new Vector3(0.18f, 0.58f, 0f));
+                AddPart("LeftLeg", rig.leftLegPivot, Vector3.zero, meshes.legMesh);
+                AddPart("RightLeg", rig.rightLegPivot, Vector3.zero, meshes.legMesh);
+
+                rig.bodyPivot = NewPivot("BodyPivot", go.transform, new Vector3(0f, 0.56f, 0f));
+                AddPart("TorsoCore", rig.bodyPivot, Vector3.zero, meshes.torsoMesh);
+
+                rig.leftArmPivot = NewPivot("LeftArmPivot", rig.bodyPivot, new Vector3(-0.37f, 0.52f, 0.06f));
+                AddPart("LeftGauntlet", rig.leftArmPivot, Vector3.zero, meshes.leftArmMesh);
+
+                rig.rightArmPivot = NewPivot("RightArmPivot", rig.bodyPivot, new Vector3(0.37f, 0.52f, 0.06f));
+                AddPart("RightGauntlet", rig.rightArmPivot, Vector3.zero, meshes.rightArmMesh);
             }
             else
             {

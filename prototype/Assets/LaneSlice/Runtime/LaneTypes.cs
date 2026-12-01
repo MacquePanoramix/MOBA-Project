@@ -16,6 +16,7 @@ namespace Moba.LaneSlice
         Miravel = 1,
         Swordsman = 2,
         LaserShooter = 3,
+        AllPassive = 4,
     }
 
     public enum LaneOrderKind : byte
@@ -142,6 +143,10 @@ namespace Moba.LaneSlice
         MajorObjectiveSpawned = 38,
         MajorObjectiveKilled = 39,
         MajorObjectiveCaptured = 40,
+        PassiveBuffActivate = 41,
+        PassiveBurnPulse = 42,
+        PassiveAwakening = 43,
+        AllPassiveBasicPunch = 44,
     }
 
     public enum HeroResourceKind : byte
@@ -325,6 +330,7 @@ namespace Moba.LaneSlice
                 case LaneHeroId.Miravel: return "Miravel";
                 case LaneHeroId.Swordsman: return "Swordsman";
                 case LaneHeroId.LaserShooter: return "Laser";
+                case LaneHeroId.AllPassive: return "All-Passive";
                 default: return hero.ToString();
             }
         }
@@ -337,6 +343,7 @@ namespace Moba.LaneSlice
                 case LaneHeroId.Miravel: return "Miravel (Hero Luís)";
                 case LaneHeroId.Swordsman: return "Old Man Swordsman";
                 case LaneHeroId.LaserShooter: return "Chain Laser Shooter";
+                case LaneHeroId.AllPassive: return "All-Passive Hero";
                 default: return hero.ToString();
             }
         }
@@ -353,6 +360,8 @@ namespace Moba.LaneSlice
                     return "Twin-Blade (Light 1st->W Resist Stacks, Heavy 2nd->E %HP Heal) • Q Slow Arc • R Execute Dash";
                 case LaneHeroId.LaserShooter:
                     return "Ranged Laser • Unlimited Bounces + Stacks • Q INT-Speed Beam • W Bounded/Sqrt Overlapping Slow • E Step-Back Decoy • R Moving Beam";
+                case LaneHeroId.AllPassive:
+                    return "Resourceless Melee Fighter • 4 Passive Buffs → Awakened State";
                 default:
                     return string.Empty;
             }
@@ -829,6 +838,40 @@ namespace Moba.LaneSlice
         public float siegeMinionDmgMult = 1.35f;
         public float siegeMinionSpeedMult = 1.15f;
         public float siegeMinionStructMult = 1.25f;
+
+        // Hero 5: All-Passive Hero (Provisional Experimental Values — zero AGI scaling on Q AS; ability MS exempt from item DR curve)
+        public float allPassiveSpeed = 3.70f;
+        public float allPassiveTurnRate = 540f;
+        public float allPassiveBasicRange = 1.90f;
+        public float allPassiveBasicWindup = 0.24f;
+        public float allPassiveBasicRecover = 0.56f;
+        public float allPassiveStackGraceSeconds = 5.0f;
+        public float allPassiveStackDecayInterval = 1.5f;
+
+        public int allPassiveQThreshold = 4;
+        public StatFormula allPassiveQAsFormula = new StatFormula(0.35f, 0.15f, ScalingCurve.Linear, 0f, 0f);
+        public StatFormula allPassiveQDurationFormula = new StatFormula(5.5f, 0f, ScalingCurve.Linear, 0.04f, 0f);
+
+        public int allPassiveWThreshold = 3;
+        public float allPassiveWStackInterval = 1.0f;
+        public float allPassiveWTickInterval = 0.5f;
+        public StatFormula allPassiveWDpsFormula = new StatFormula(28f, 12f, ScalingCurve.Linear, 0.45f, 0f);
+        public StatFormula allPassiveWRadiusFormula = new StatFormula(2.80f, 0f, ScalingCurve.Diminishing, 1.80f, 65f);
+        public StatFormula allPassiveWDurationFormula = new StatFormula(6.0f, 0f, ScalingCurve.Linear, 0.045f, 0f);
+
+        public int allPassiveEThreshold = 3;
+        public float allPassiveEStackInterval = 1.0f;
+        public StatFormula allPassiveEMsFormula = new StatFormula(0.82f, 0.14f, ScalingCurve.Diminishing, 0.80f, 55f);
+        public StatFormula allPassiveEDurationFormula = new StatFormula(6.5f, 0f, ScalingCurve.Linear, 0.05f, 0f);
+
+        public StatFormula allPassiveRAdFormula = new StatFormula(26f, 16f, ScalingCurve.Linear, 0.40f, 0f);
+        public StatFormula allPassiveRDurationFormula = new StatFormula(12.0f, 0f, ScalingCurve.Linear, 0.08f, 0f);
+
+        public float allPassiveAwakenLifestealBase = 0.15f;
+        public StatFormula allPassiveAwakenResistFormula = new StatFormula(15f, 0f, ScalingCurve.Diminishing, 45f, 60f);
+        public float allPassiveAwakenTenacity = 0.25f;
+        public float allPassiveAwakenAmp = 0.50f;
+        public StatFormula allPassiveAwakenDurationFormula = new StatFormula(6.0f, 0f, ScalingCurve.Linear, 0.06f, 0f);
     }
 
     [Serializable]
@@ -1040,6 +1083,23 @@ namespace Moba.LaneSlice
         public int activeWardCount;
         public bool visibleToBlue = true;
         public bool visibleToRed = true;
+
+        // v0.5.0 Stage 2 Hero 5 (All-Passive Hero) & Shared Defense Telemetry
+        public int passiveQStacks;
+        public int passiveWStacks;
+        public int passiveEStacks;
+        public float passiveQBuffTimer;
+        public float passiveWBuffTimer;
+        public float passiveEBuffTimer;
+        public float passiveRBuffTimer;
+        public float passiveWActiveRadius;
+        public float passiveEStationaryProgress;
+        public bool passiveAwakened;
+        public bool passiveAwakenMaintained;
+        public float passiveAwakenTimer;
+        public float passiveAwakenMaxDuration;
+        public float lifesteal;
+        public float tenacity;
     }
 
     [Serializable]

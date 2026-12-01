@@ -314,6 +314,38 @@ namespace Moba.LaneSlice
                         Add(PreviewStatField.ResourceCostReduction);
                     }
                     break;
+                case LaneHeroId.AllPassive:
+                    if (slot == LaneAbilitySlot.None)
+                    {
+                        Add(PreviewStatField.Strength);
+                        Add(PreviewStatField.Intelligence);
+                        Add(PreviewStatField.HealPower);
+                        Add(PreviewStatField.AttackDamage);
+                        Add(PreviewStatField.AttackSpeed);
+                    }
+                    else if (slot == LaneAbilitySlot.Q)
+                    {
+                        Add(PreviewStatField.Intelligence);
+                        Add(PreviewStatField.AttackSpeed);
+                        Add(PreviewStatField.AttackDamage);
+                    }
+                    else if (slot == LaneAbilitySlot.W)
+                    {
+                        Add(PreviewStatField.Intelligence);
+                        Add(PreviewStatField.Strength);
+                    }
+                    else if (slot == LaneAbilitySlot.E)
+                    {
+                        Add(PreviewStatField.Agility);
+                        Add(PreviewStatField.Intelligence);
+                    }
+                    else if (slot == LaneAbilitySlot.R)
+                    {
+                        Add(PreviewStatField.Strength);
+                        Add(PreviewStatField.Intelligence);
+                        Add(PreviewStatField.AttackDamage);
+                    }
+                    break;
             }
             RelevantSliderCache[(hero, slot)] = list;
             return list;
@@ -742,6 +774,7 @@ namespace Moba.LaneSlice
                 case LaneHeroId.Miravel: BuildMiravelScript(); break;
                 case LaneHeroId.Swordsman: BuildSwordsmanScript(); break;
                 case LaneHeroId.LaserShooter: BuildLaserScript(); break;
+                case LaneHeroId.AllPassive: BuildAllPassiveScript(); break;
             }
         }
 
@@ -974,6 +1007,63 @@ namespace Moba.LaneSlice
                     ScenarioCaption = "Overdrive Prism Beam (INT dur, AS proc cadence, AGI move %): sustained moving beam fires independent chain procs.";
                     At(0.20f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.CastR, point = new Vector2(4.0f, 0.2f) }));
                     At(0.90f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.Move, point = new Vector2(-2.2f, 1.4f) }));
+                    break;
+            }
+        }
+
+        private void BuildAllPassiveScript()
+        {
+            switch (SelectedSlot)
+            {
+                case LaneAbilitySlot.None:
+                    loopDuration = 6.2f;
+                    sim.ConfigurePreviewHero(LaneTeam.Blue, new Vector2(-1.4f, 0f), 90f);
+                    redHeroId = sim.ConfigurePreviewHero(LaneTeam.Red, new Vector2(0.2f, 0f), 270f);
+                    sim.SetHeroHpForTest(redHeroId, 5000f);
+                    int targetId = sim.AddExtraHeroForTest(LaneTeam.Red, LaneHeroId.Miravel, new Vector2(-0.2f, 0.9f));
+                    sim.SetHeroHpForTest(targetId, 10f);
+                    ScenarioCaption = "Awakening (STR Arm/MR, HPwr Lifesteal, INT Countdown): overlapping Q+W+E+R pauses countdown and +50% amplifies active buffs.";
+                    // Stand 3.1s for E while hitting redHeroId for Q -> take PvP hits for W -> W aura finishes targetId for R -> Awakening!
+                    At(0.05f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.AttackHero, targetId = redHeroId }));
+                    At(0.10f, () => sim.ApplyDamageFromAttackerIdForTest(LaneTeam.Blue, redHeroId, 20f, false, LaneTeam.Red));
+                    At(1.15f, () => sim.ApplyDamageFromAttackerIdForTest(LaneTeam.Blue, redHeroId, 20f, false, LaneTeam.Red));
+                    At(2.20f, () => sim.ApplyDamageFromAttackerIdForTest(LaneTeam.Blue, redHeroId, 20f, false, LaneTeam.Red));
+                    break;
+
+                case LaneAbilitySlot.Q:
+                    loopDuration = 4.6f;
+                    sim.ConfigurePreviewHero(LaneTeam.Blue, new Vector2(-1.2f, 0f), 90f);
+                    redHeroId = sim.ConfigurePreviewHero(LaneTeam.Red, new Vector2(0.5f, 0f), 270f);
+                    ScenarioCaption = "Combat Frenzy [Q] (Rank BonusAS -> Global EffAS, INT duration): 4 basic hits vs enemy hero activate Bonus AS.";
+                    At(0.15f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.AttackHero, targetId = redHeroId }));
+                    break;
+
+                case LaneAbilitySlot.W:
+                    loopDuration = 4.8f;
+                    sim.ConfigurePreviewHero(LaneTeam.Blue, new Vector2(-1.2f, 0f), 90f);
+                    redHeroId = sim.ConfigurePreviewHero(LaneTeam.Red, new Vector2(0.8f, 0f), 270f);
+                    sim.SpawnPreviewDummyMinion(LaneTeam.Red, new Vector2(-1.2f, 2.0f), maxHp: 700f);
+                    ScenarioCaption = "Retaliatory Ember [W] (INT DPS & Dur, STR Radius): 3 PvP damage intervals (1/s max) ignite a magic burning aura.";
+                    At(0.15f, () => sim.ApplyDamageFromAttackerIdForTest(LaneTeam.Blue, redHeroId, 18f, false, LaneTeam.Red));
+                    At(1.25f, () => sim.ApplyDamageFromAttackerIdForTest(LaneTeam.Blue, redHeroId, 18f, false, LaneTeam.Red));
+                    At(2.35f, () => sim.ApplyDamageFromAttackerIdForTest(LaneTeam.Blue, redHeroId, 18f, false, LaneTeam.Red));
+                    break;
+
+                case LaneAbilitySlot.E:
+                    loopDuration = 5.0f;
+                    sim.ConfigurePreviewHero(LaneTeam.Blue, new Vector2(-3.2f, 0f), 90f);
+                    redHeroId = sim.ConfigurePreviewHero(LaneTeam.Red, new Vector2(3.6f, 0f), 270f);
+                    ScenarioCaption = "Grounded Coil [E] (AGI Ability MS exempt from item DR, INT duration): standing still 3s surges movement speed.";
+                    At(3.15f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.Move, point = new Vector2(2.6f, 0f) }));
+                    break;
+
+                case LaneAbilitySlot.R:
+                    loopDuration = 4.2f;
+                    sim.ConfigurePreviewHero(LaneTeam.Blue, new Vector2(-1.2f, 0f), 90f);
+                    redHeroId = sim.ConfigurePreviewHero(LaneTeam.Red, new Vector2(0.4f, 0f), 270f);
+                    sim.SetHeroHpForTest(redHeroId, 30f);
+                    ScenarioCaption = "Executioner's Surge [R] (STR Flat AD, INT duration): hero takedown (kill or assist) empowers basic attacks.";
+                    At(0.20f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.AttackHero, targetId = redHeroId }));
                     break;
             }
         }

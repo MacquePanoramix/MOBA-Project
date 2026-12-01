@@ -202,6 +202,32 @@ namespace Moba.LaneSlice
             public float abilityFlatMoveSpeed;
             public float abilityPctMoveSpeed;
             public bool wasWandererOoc;
+            public float testAbilityFlatMs;
+            public float testTenacity;
+            public float testLifesteal;
+
+            // Hero 5 (All-Passive Hero) Passive Stacks, Buffs & Awakening State
+            public int passiveQStacks;
+            public int passiveWStacks;
+            public int passiveEStacks;
+            public float passiveQGraceTimer;
+            public float passiveQDecayAccum;
+            public float passiveQBuffTimer;
+            public float passiveWGraceTimer;
+            public float passiveWDecayAccum;
+            public float passiveWBuffTimer;
+            public float passiveWIntervalCd;
+            public float passiveWTickAccum;
+            public float passiveWActiveRadius;
+            public float passiveEGraceTimer;
+            public float passiveEDecayAccum;
+            public float passiveEBuffTimer;
+            public float passiveEStationaryAccum;
+            public float passiveRBuffTimer;
+            public bool passiveAwakened;
+            public bool passiveAwakenMaintained;
+            public float passiveAwakenTimer;
+            public float passiveAwakenMaxDuration;
 
             // Stage F Starter Slot, Lantern/Hatchet/Compass, Jungle Buffs & Shared Wards
             public int starterItemId;
@@ -2246,6 +2272,11 @@ namespace Moba.LaneSlice
             float heading = target.motor.HeadingDegrees;
             target.motor = new MovementMotor(moved, heading);
             target.prevMotorPos = moved;
+            if (target.heroId == LaneHeroId.AllPassive)
+            {
+                // Forced displacement interrupts the current incomplete stationary second while preserving existing E stacks
+                target.passiveEStationaryAccum = 0f;
+            }
 
             // Resolve open question: does displacement break Swordsman's second Twin-Blade strike if knocked out of reach?
             if (tuning.swordsmanDisplaceCancelsSecondHit &&
@@ -2481,6 +2512,7 @@ namespace Moba.LaneSlice
             }
 
             // 3. Shield absorption prior to Ancient Vitality deferral split (conserves overflow exactly)
+            float preShieldPostRes = postRes;
             if (target.shieldHp > 0f && postRes > 0f)
             {
                 float absorbed = Mathf.Min(target.shieldHp, postRes);
@@ -2517,6 +2549,10 @@ namespace Moba.LaneSlice
                 CancelRecall(target);
             }
             RecordEnemyHeroDamage(target, attackerHeroId, attackerTeam);
+            if (target.heroId == LaneHeroId.AllPassive && target.rankW > 0 && attacker != null && attacker.team != target.team && !isDeferredPayout && preShieldPostRes > 0f)
+            {
+                OnAllPassiveHeroTookPvpDamage(target);
+            }
             if (tuning.isStandardMode && !isDoT && !isDeferredPayout && attackerHeroId > 0 && attackerTeam != target.team && rawDamage > 0f)
             {
                 HeroState aggroAtk = FindHeroById(attackerHeroId);
@@ -2594,9 +2630,9 @@ namespace Moba.LaneSlice
                 }
 
                 // Shared hero-lifesteal on basic attacks (basics vs enemy heroes, excludes omnivamp/DoTs/deferred)
-                if (isBasicOrMinion && !isDeferredPayout && !isDoT && attacker.lifesteal > 0f && immediateLoss > 0f)
+                if (isBasicOrMinion && !isDeferredPayout && !isDoT && attacker.lifesteal > 0f && preShieldPostRes > 0f)
                 {
-                    float lsHeal = immediateLoss * attacker.lifesteal;
+                    float lsHeal = preShieldPostRes * attacker.lifesteal;
                     if (lsHeal > 0.05f) HealHero(attacker, lsHeal, HealSourceKind.AbilityOrItem, applyHealPower: false);
                 }
 
@@ -2655,6 +2691,11 @@ namespace Moba.LaneSlice
 
             if (isOnHit && attacker != null)
             {
+                if (!isMagic && attacker.lifesteal > 0f && dmg > 0f)
+                {
+                    float lsHeal = Mathf.Min(m.hp + dmg, dmg) * attacker.lifesteal;
+                    if (lsHeal > 0.05f) HealHero(attacker, lsHeal, HealSourceKind.AbilityOrItem, applyHealPower: false);
+                }
                 if (attacker.HasPassive(ItemPassiveFlags.DragonfireAndMoltenEdge) && m.hp > 0f)
                 {
                     AddOrRefreshHeat(m.heatEntries, attacker.id);
@@ -2862,6 +2903,28 @@ namespace Moba.LaneSlice
             victim.abilityPctMoveSpeed = 0f;
             victim.lifesteal = 0f;
             victim.tenacity = 0f;
+            victim.scale = 1f;
+            victim.passiveQStacks = 0;
+            victim.passiveWStacks = 0;
+            victim.passiveEStacks = 0;
+            victim.passiveQGraceTimer = 0f;
+            victim.passiveQDecayAccum = 0f;
+            victim.passiveQBuffTimer = 0f;
+            victim.passiveWGraceTimer = 0f;
+            victim.passiveWDecayAccum = 0f;
+            victim.passiveWBuffTimer = 0f;
+            victim.passiveWIntervalCd = 0f;
+            victim.passiveWTickAccum = 0f;
+            victim.passiveWActiveRadius = 0f;
+            victim.passiveEGraceTimer = 0f;
+            victim.passiveEDecayAccum = 0f;
+            victim.passiveEBuffTimer = 0f;
+            victim.passiveEStationaryAccum = 0f;
+            victim.passiveRBuffTimer = 0f;
+            victim.passiveAwakened = false;
+            victim.passiveAwakenMaintained = false;
+            victim.passiveAwakenTimer = 0f;
+            victim.passiveAwakenMaxDuration = 0f;
             victim.slipperyBonus = 0f;
             victim.deferredDamage.Clear();
             victim.deferredHeals.Clear();
@@ -3140,6 +3203,21 @@ namespace Moba.LaneSlice
                     activeWardCount = CountActiveWards(h.id),
                     visibleToBlue = IsHeroVisibleToTeam(h, LaneTeam.Blue),
                     visibleToRed = IsHeroVisibleToTeam(h, LaneTeam.Red),
+                    passiveQStacks = h.passiveQStacks,
+                    passiveWStacks = h.passiveWStacks,
+                    passiveEStacks = h.passiveEStacks,
+                    passiveQBuffTimer = h.passiveQBuffTimer,
+                    passiveWBuffTimer = h.passiveWBuffTimer,
+                    passiveEBuffTimer = h.passiveEBuffTimer,
+                    passiveRBuffTimer = h.passiveRBuffTimer,
+                    passiveWActiveRadius = h.passiveWActiveRadius,
+                    passiveEStationaryProgress = Mathf.Clamp01(h.passiveEStationaryAccum / Mathf.Max(0.1f, tuning.allPassiveEStackInterval)),
+                    passiveAwakened = h.passiveAwakened,
+                    passiveAwakenMaintained = h.passiveAwakenMaintained,
+                    passiveAwakenTimer = h.passiveAwakenTimer,
+                    passiveAwakenMaxDuration = h.passiveAwakenMaxDuration > 0f ? h.passiveAwakenMaxDuration : tuning.allPassiveAwakenDurationFormula.Evaluate(1, h.intelligence),
+                    lifesteal = h.lifesteal,
+                    tenacity = h.tenacity,
                 };
                 for (int r = 0; r < h.rQueue.Count; r++)
                 {
@@ -3467,9 +3545,9 @@ namespace Moba.LaneSlice
         {
             HeroState h = FindHeroById(actorHeroId);
             if (h == null) return;
-            h.abilityFlatMoveSpeed = abilityFlatMs;
-            h.tenacity = Mathf.Clamp(tenacity, 0f, 0.75f);
-            h.lifesteal = Mathf.Max(0f, lifesteal);
+            h.testAbilityFlatMs = abilityFlatMs;
+            h.testTenacity = Mathf.Clamp(tenacity, 0f, 0.75f);
+            h.testLifesteal = Mathf.Max(0f, lifesteal);
             if (shieldHp > 0f) { h.shieldHp = shieldHp; h.shieldTimer = Mathf.Max(0.1f, shieldTimer); }
             h.invulnerableTimer = invulnTimer;
             h.rootTimer = rootTimer;

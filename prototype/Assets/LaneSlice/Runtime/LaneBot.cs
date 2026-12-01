@@ -14,6 +14,7 @@ namespace Moba.LaneSlice
         private static readonly int[] MiravelBuild = { LaneItemIds.ManaDewVial, LaneItemIds.TidecallerChalice, LaneItemIds.ChaliceOfLife, LaneItemIds.CowardsShield };
         private static readonly int[] SwordsmanBuild = { LaneItemIds.MinersHatchet, LaneItemIds.DraconicBlade, LaneItemIds.ExecutionersAxe, LaneItemIds.BlightedThorn };
         private static readonly int[] LaserBuild = { LaneItemIds.ManaDewVial, LaneItemIds.BananaBlade, LaneItemIds.AstralReservoir, LaneItemIds.ExecutionersAxe };
+        private static readonly int[] AllPassiveBuild = { LaneItemIds.BrawlersBuckler, LaneItemIds.DraconicBlade, LaneItemIds.GiantsHeart, LaneItemIds.ChaliceOfLife };
 
         private readonly LaneTeam team;
         private readonly int actorHeroId;
@@ -200,6 +201,9 @@ namespace Moba.LaneSlice
                     break;
                 case LaneHeroId.LaserShooter:
                     TickLaserShooter(match, snap, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, enemyIsOneShotDive);
+                    break;
+                case LaneHeroId.AllPassive:
+                    TickAllPassive(match, snap, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, enemyIsOneShotDive);
                     break;
             }
         }
@@ -465,6 +469,52 @@ namespace Moba.LaneSlice
             SendAttackMoveIfNeeded(match, self, advance);
         }
 
+        private void TickAllPassive(LaneMatch match, LaneSnapshot snap, HeroSnap self, HeroSnap enemy, TowerSnap enemyTower, Vector2 ownFountain,
+            Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive)
+        {
+            bool enemyUnderUnsafeTower = !allowTowerDive && IsUnsafeTowerZone(snap, self, enemyTower, enemyPos);
+
+            if (!enemyVisible || enemyUnderUnsafeTower || enemyDist > 3.2f)
+            {
+                MinionSnap lowMinion = FindLowestEnemyMinion(snap, selfPos, 5.2f);
+                if (lowMinion != null)
+                {
+                    Vector2 mPos = new Vector2(lowMinion.x, lowMinion.y);
+                    if (!IsUnsafeTowerZone(snap, self, enemyTower, mPos))
+                    {
+                        SendAttackOrderIfNeeded(match, self, new LaneOrder
+                        {
+                            team = team,
+                            actorHeroId = self.id,
+                            kind = LaneOrderKind.AttackMinion,
+                            targetId = lowMinion.id,
+                            point = mPos,
+                        });
+                        return;
+                    }
+                }
+            }
+
+            if (enemyVisible && !enemyUnderUnsafeTower && enemyDist <= 5.2f)
+            {
+                SendAttackOrderIfNeeded(match, self, new LaneOrder
+                {
+                    team = team,
+                    actorHeroId = self.id,
+                    kind = LaneOrderKind.AttackHero,
+                    targetId = enemy.id,
+                    point = enemyPos,
+                });
+                return;
+            }
+
+            Vector2 advance = (enemyVisible && !enemyUnderUnsafeTower && enemyDist < 9.5f)
+                ? enemyPos
+                : GetDefaultAdvancePoint(match, snap, selfPos);
+            advance = ClampSafeOutsideEnemyTower(snap, self, enemyTower, ownFountain, advance, allowTowerDive);
+            SendAttackMoveIfNeeded(match, self, advance);
+        }
+
         private void TickLaserShooter(LaneMatch match, LaneSnapshot snap, HeroSnap self, HeroSnap enemy, TowerSnap enemyTower, Vector2 ownFountain,
             Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive)
         {
@@ -645,7 +695,8 @@ namespace Moba.LaneSlice
         {
             int[] order = self.heroId == LaneHeroId.Ogre ? OgreBuild
                 : (self.heroId == LaneHeroId.Miravel ? MiravelBuild
-                : (self.heroId == LaneHeroId.Swordsman ? SwordsmanBuild : LaserBuild));
+                : (self.heroId == LaneHeroId.Swordsman ? SwordsmanBuild
+                : (self.heroId == LaneHeroId.AllPassive ? AllPassiveBuild : LaserBuild)));
 
             int nextPurchaseId = SelectNextBotPurchaseId(order, self.items, self.gold);
             if (nextPurchaseId > 0)

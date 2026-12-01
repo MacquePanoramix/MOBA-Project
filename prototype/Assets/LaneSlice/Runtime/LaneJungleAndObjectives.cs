@@ -70,6 +70,7 @@ namespace Moba.LaneSlice
             public float slamWindupDuration = 0.85f;
             public Vector2 slamCenter;
             public float slamRadius = 2.35f;
+            public bool bombFarmExploded;
 
             // Per-hero Woodland Mastery ICD & Draconic Blade Heat
             public readonly Dictionary<int, float> woodlandMasteryIcdByHero = new Dictionary<int, float>();
@@ -814,6 +815,13 @@ namespace Moba.LaneSlice
                 LaneTeam claimTeam = resolvedKiller != null ? resolvedKiller.team : LaneTeam.Blue;
                 OnMajorObjectiveMonsterKilled(m, claimTeam);
                 return;
+            }
+
+            // Ordinary / Buff / River Wanderer monsters killed by Bomb Planter trigger Farming Explosions
+            if (killer != null && killer.heroId == LaneHeroId.BombPlanter && !m.bombFarmExploded)
+            {
+                m.bombFarmExploded = true;
+                EnqueueBombFarmingExplosion(killer, m.motor.Position, m.id);
             }
 
             if (killer != null && killer.phase != LanePhase.Dead)

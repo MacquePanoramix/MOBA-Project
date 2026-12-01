@@ -75,6 +75,7 @@ namespace Moba.LaneSlice
         private static readonly string[] DefaultExampleNames = { "Ability Demo" };
 
         private LaneMap sharedPreviewMap;
+        private LaneMap sharedBombWallPreviewMap;
         private LaneMatch sim;
         private LaneWorld world;
         private Camera previewCam;
@@ -346,6 +347,39 @@ namespace Moba.LaneSlice
                         Add(PreviewStatField.AttackDamage);
                     }
                     break;
+                case LaneHeroId.BombPlanter:
+                    if (slot == LaneAbilitySlot.None)
+                    {
+                        Add(PreviewStatField.AttackDamage);
+                        Add(PreviewStatField.Intelligence);
+                        Add(PreviewStatField.AttackSpeed);
+                    }
+                    else if (slot == LaneAbilitySlot.Q)
+                    {
+                        Add(PreviewStatField.Strength);
+                        Add(PreviewStatField.Agility);
+                        Add(PreviewStatField.AbilityHaste);
+                    }
+                    else if (slot == LaneAbilitySlot.W)
+                    {
+                        Add(PreviewStatField.Agility);
+                        Add(PreviewStatField.Intelligence);
+                        Add(PreviewStatField.AbilityHaste);
+                    }
+                    else if (slot == LaneAbilitySlot.E)
+                    {
+                        Add(PreviewStatField.Intelligence);
+                        Add(PreviewStatField.MaxHp);
+                        Add(PreviewStatField.AbilityHaste);
+                        Add(PreviewStatField.MaxMana);
+                    }
+                    else if (slot == LaneAbilitySlot.R)
+                    {
+                        Add(PreviewStatField.Strength);
+                        Add(PreviewStatField.AbilityHaste);
+                        Add(PreviewStatField.MaxMana);
+                    }
+                    break;
             }
             RelevantSliderCache[(hero, slot)] = list;
             return list;
@@ -450,12 +484,25 @@ namespace Moba.LaneSlice
 
             previewTuning.attackSpeedCurveK = baseTuning.attackSpeedCurveK;
             previewTuning.ogreImmuneDuringRecovery = baseTuning.ogreImmuneDuringRecovery;
+            previewTuning.bombDelaySeconds = baseTuning.bombDelaySeconds;
 
             elapsedInLoop = 0f;
             simAccum = 0f;
             renderDirty = true;
             timelineCursor = 0;
             timeline.Clear();
+
+            bool useBombWallMap = Mode == PreviewMode.HeroAbility &&
+                                  SelectedHero == LaneHeroId.BombPlanter &&
+                                  SelectedSlot == LaneAbilitySlot.W;
+            if (useBombWallMap && sharedBombWallPreviewMap == null)
+            {
+                sharedBombWallPreviewMap = BuildBombWallPreviewMap(previewTuning);
+            }
+            if (enableRenderVisuals && world != null)
+            {
+                world.SetPreviewWallVisual(useBombWallMap, new Vector2(1.4f, 0f), new Vector2(2.6f, 8.0f));
+            }
 
             if (Mode == PreviewMode.ItemPassive)
             {
@@ -471,7 +518,8 @@ namespace Moba.LaneSlice
                 {
                     redHero = LaneHeroId.Miravel;
                 }
-                sim = new LaneMatch(SelectedHero, redHero, previewTuning, sharedPreviewMap);
+                LaneMap activeMap = useBombWallMap ? sharedBombWallPreviewMap : sharedPreviewMap;
+                sim = new LaneMatch(SelectedHero, redHero, previewTuning, activeMap);
                 sim.DisableTowersForPreview();
                 sim.SetPreviewStatOverrides(LaneTeam.Blue, Overrides);
                 BuildScenarioScript();
@@ -775,6 +823,7 @@ namespace Moba.LaneSlice
                 case LaneHeroId.Swordsman: BuildSwordsmanScript(); break;
                 case LaneHeroId.LaserShooter: BuildLaserScript(); break;
                 case LaneHeroId.AllPassive: BuildAllPassiveScript(); break;
+                case LaneHeroId.BombPlanter: BuildBombPlanterScript(); break;
             }
         }
 
@@ -1064,6 +1113,114 @@ namespace Moba.LaneSlice
                     sim.SetHeroHpForTest(redHeroId, 30f);
                     ScenarioCaption = "Executioner's Surge [R] (STR Flat AD, INT duration): hero takedown (kill or assist) empowers basic attacks.";
                     At(0.20f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.AttackHero, targetId = redHeroId }));
+                    break;
+            }
+        }
+
+        private static LaneMap BuildBombWallPreviewMap(LaneTuning wallTuning)
+        {
+            var data = new SylvanMapData
+            {
+                bounds = new MapBoundsDto { xMin = -14f, xMax = 14f, yMin = -10f, yMax = 10f },
+                floorBoundary = new[]
+                {
+                    new Vec2Dto { x = -13f, y = -9f },
+                    new Vec2Dto { x = 13f, y = -9f },
+                    new Vec2Dto { x = 13f, y = 9f },
+                    new Vec2Dto { x = -13f, y = 9f },
+                },
+                walls = new[]
+                {
+                    new WallPolyDto
+                    {
+                        id = "PREVIEW_WALL",
+                        pts = new[]
+                        {
+                            new Vec2Dto { x = 0.1f, y = -4.0f },
+                            new Vec2Dto { x = 2.7f, y = -4.0f },
+                            new Vec2Dto { x = 2.7f, y = 4.0f },
+                            new Vec2Dto { x = 0.1f, y = 4.0f },
+                        },
+                    },
+                },
+                trees = Array.Empty<TreeSpecDto>(),
+                bushes = Array.Empty<BushPolyDto>(),
+                towers = Array.Empty<TowerSpecDto>(),
+                lanes = Array.Empty<LanePolylineDto>(),
+                camps = Array.Empty<CampSpecDto>(),
+                objectives = Array.Empty<ObjectiveSpecDto>(),
+                bases = new[]
+                {
+                    new BaseSpecDto { team = "Blue", fountain = new Vec2Dto { x = -10f, y = 0f }, core = new Vec2Dto { x = -11f, y = 0f }, barracks = Array.Empty<Vec2Dto>() },
+                    new BaseSpecDto { team = "Red", fountain = new Vec2Dto { x = 10f, y = 0f }, core = new Vec2Dto { x = 11f, y = 0f }, barracks = Array.Empty<Vec2Dto>() },
+                },
+            };
+            return new LaneMap(data, wallTuning);
+        }
+
+        private void BuildBombPlanterScript()
+        {
+            switch (SelectedSlot)
+            {
+                case LaneAbilitySlot.None:
+                    loopDuration = 4.4f;
+                    previewTuning.bombDelaySeconds = 1.8f;
+                    sim.ConfigurePreviewHero(LaneTeam.Blue, new Vector2(-2.2f, 0f), 90f);
+                    redHeroId = sim.ConfigurePreviewHero(LaneTeam.Red, new Vector2(-0.5f, 0f), 270f);
+                    sim.SpawnPreviewDummyMinion(LaneTeam.Red, new Vector2(1.4f, 0.8f), maxHp: 22f);
+                    sim.SpawnPreviewDummyMinion(LaneTeam.Red, new Vector2(2.6f, 0.8f), maxHp: 35f);
+                    ScenarioCaption = "Delayed Bombs & Chain Farming (Linear AD, Bounded INT): hero hits plant 0-dmg bombs; creep kills chain-explode.";
+                    At(0.15f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.AttackHero, targetId = redHeroId }));
+                    At(0.95f, () =>
+                    {
+                        var sn = sim.Snapshot();
+                        if (sn.minions.Count > 0)
+                        {
+                            sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.AttackMinion, targetId = sn.minions[0].id });
+                        }
+                    });
+                    break;
+
+                case LaneAbilitySlot.Q:
+                    loopDuration = 3.6f;
+                    sim.ConfigurePreviewHero(LaneTeam.Blue, new Vector2(-1.0f, 0f), 90f);
+                    redHeroId = sim.ConfigurePreviewHero(LaneTeam.Red, new Vector2(0.8f, 0f), 270f);
+                    ScenarioCaption = "Mutual Displacement [Q] (STR enemy push + dmg, AGI self push): pushes off adjacent enemy in opposite directions.";
+                    At(0.30f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.CastQ, point = new Vector2(0.8f, 0f) }));
+                    break;
+
+                case LaneAbilitySlot.W:
+                    loopDuration = 4.8f;
+                    sim.ConfigurePreviewHero(LaneTeam.Blue, new Vector2(-1.4f, 0f), 90f);
+                    sim.SetHeroManaForTest(LaneTeam.Blue, 0f);
+                    redHeroId = sim.ConfigurePreviewHero(LaneTeam.Red, new Vector2(4.2f, 0.6f), 270f);
+                    ScenarioCaption = "Wall Traversal [W] (0 Mana Free, AGI thickness/speed, INT time): hops wall into restricted corridor and returns.";
+                    At(0.25f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.CastW, point = new Vector2(1.5f, 0f) }));
+                    At(1.05f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.AttackHero, targetId = redHeroId }));
+                    At(3.15f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.CastW, point = new Vector2(-1.4f, 0f) }));
+                    break;
+
+                case LaneAbilitySlot.E:
+                    loopDuration = 4.6f;
+                    previewTuning.bombDelaySeconds = 2.6f;
+                    sim.ConfigurePreviewHero(LaneTeam.Blue, new Vector2(-2.2f, 0f), 90f);
+                    redHeroId = sim.ConfigurePreviewHero(LaneTeam.Red, new Vector2(-0.4f, 0f), 270f);
+                    ScenarioCaption = "Provocation [E] (Linear Item Bonus HP duration, INT amp/s & radius): channels taunt revealing FoW and amping carried bombs.";
+                    At(0.15f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.AttackHero, targetId = redHeroId }));
+                    At(0.60f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.CastE, point = new Vector2(-0.4f, 0f) }));
+                    break;
+
+                case LaneAbilitySlot.R:
+                    loopDuration = 4.8f;
+                    sim.ConfigurePreviewHero(LaneTeam.Blue, new Vector2(-5.4f, 0f), 90f);
+                    redHeroId = sim.ConfigurePreviewHero(LaneTeam.Red, new Vector2(-6.6f, 0f), 270f);
+                    ScenarioCaption = "Barricade Run [R] (Fixed 2.6s Unstoppable, STR width/life): sprint + [F] checks drop perpendicular barricades behind you.";
+                    At(0.10f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.Move, point = new Vector2(6.5f, 0f) }));
+                    At(0.25f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.CastR, point = new Vector2(6.5f, 0f) }));
+                    At(0.56f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.TimingCheck }));
+                    At(1.38f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.TimingCheck }));
+                    At(2.20f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, kind = LaneOrderKind.TimingCheck }));
+                    At(0.55f, () => sim.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Red, kind = LaneOrderKind.Move, point = new Vector2(4.0f, 0f) }));
                     break;
             }
         }

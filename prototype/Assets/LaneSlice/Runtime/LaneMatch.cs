@@ -245,6 +245,28 @@ namespace Moba.LaneSlice
             public float lastCombatDealtHeroAge = 999f;
             public float bushRevealTimer;
 
+            // v0.5.0 Stage 3 Hero 6 (Bomb Planter) State
+            public float itemBonusHp;
+            public bool bombWActive;
+            public bool bombWJumping;
+            public bool bombWReturning;
+            public int bombWWallIndex = -1;
+            public Vector2 bombWOriginPos;
+            public Vector2 bombWLandingPos;
+            public Vector2 bombWJumpStartPos;
+            public Vector2 bombWJumpEndPos;
+            public float bombWTimeLeft;
+            public float bombWMaxDuration;
+            public bool bombWCanJump;
+            public Vector2 bombWPreviewLandPos;
+            public Vector2 bombRDir;
+            public int bombRStreak;
+            public int bombRChecksSpawned;
+            public int bombRTotalChecks;
+            public float bombRNextCheckTimer;
+            public float bombRCheckInterval;
+            public float bombRCheckDuration;
+
             public readonly int[] items = new int[LaneItems.MaxSlots];
         }
 
@@ -307,6 +329,7 @@ namespace Moba.LaneSlice
             public int laserStacks;
             public float laserStackTimer;
             public bool isPreviewDummy;
+            public bool bombFarmExploded;
             public readonly List<HeatEntry> heatEntries = new List<HeatEntry>();
         }
 
@@ -1163,6 +1186,11 @@ namespace Moba.LaneSlice
                 TryStartRecall(resolvedActor);
                 return;
             }
+            if (order.kind == LaneOrderKind.TimingCheck)
+            {
+                ProcessTimingCheckOrder(resolvedActor);
+                return;
+            }
 
             if (order.kind == LaneOrderKind.DestroyTree)
             {
@@ -1331,10 +1359,22 @@ namespace Moba.LaneSlice
                 h.motor.Stop();
             }
 
-            // Miravel R channel is interrupted by issuing a new movement, attack, or other ability order
-            if (h.heroId == LaneHeroId.Miravel && h.phase == LanePhase.Channeling && h.activeSlot == LaneAbilitySlot.R)
+            // Bomb Planter Barricade Run: only R (cancel) is accepted via ProcessHeroOrder; all other hero actions blocked
+            if (h.heroId == LaneHeroId.BombPlanter && h.phase == LanePhase.BarricadeRun)
             {
-                if (order.kind != LaneOrderKind.CastR)
+                if (order.kind == LaneOrderKind.CastR)
+                {
+                    EndBombPlanterBarricadeRun(h, cancelled: true);
+                }
+                return;
+            }
+
+            // Miravel R channel & Bomb Planter E Provocation channel are interrupted by movement, attacks, stop, or other abilities
+            if ((h.heroId == LaneHeroId.Miravel && h.phase == LanePhase.Channeling && h.activeSlot == LaneAbilitySlot.R) ||
+                (h.heroId == LaneHeroId.BombPlanter && h.phase == LanePhase.Channeling && h.activeSlot == LaneAbilitySlot.E))
+            {
+                LaneOrderKind selfCast = h.heroId == LaneHeroId.Miravel ? LaneOrderKind.CastR : LaneOrderKind.CastE;
+                if (order.kind != selfCast)
                 {
                     InterruptChannel(h);
                 }
@@ -1811,10 +1851,12 @@ namespace Moba.LaneSlice
                 TickWardsAndVision(dt);
                 TickOrbs(dt);
                 TickZones(dt);
+                TickBombs(dt);
                 map.TickTrees(dt, IsAreaOccupiedByLivingUnit);
                 TickHeroes(dt);
                 TickIllusions(dt);
                 TickMinions(dt);
+                TickTimingChecksAndBarricades(dt);
                 ResolveUnitBodyBlocking();
                 TickTowers(dt);
                 TickProjectiles(dt);
@@ -1843,7 +1885,8 @@ namespace Moba.LaneSlice
             return h.phase == LanePhase.Casting ||
                    h.phase == LanePhase.Channeling ||
                    h.phase == LanePhase.ComboSeq ||
-                   h.phase == LanePhase.ExecuteDash;
+                   h.phase == LanePhase.ExecuteDash ||
+                   h.phase == LanePhase.BarricadeRun;
         }
 
         private bool IsCcImmune(HeroState h)
@@ -1881,13 +1924,14 @@ namespace Moba.LaneSlice
                 h.motor.Stop();
                 return;
             }
-            Vector2 safePos = map.NearestWalkable(h.motor.Position, BlueMainAlive(), RedMainAlive());
+            Func<Vector2, bool> extra = GetHeroExtraBlockedPredicate(h);
+            Vector2 safePos = map.NearestWalkable(h.motor.Position, BlueMainAlive(), RedMainAlive(), extra);
             if ((safePos - h.motor.Position).sqrMagnitude > 0.0025f)
             {
                 h.motor.SetPositionPreserveSpeed(safePos);
             }
-            Vector2 safeDest = map.NearestWalkable(destination, BlueMainAlive(), RedMainAlive());
-            map.SetMotorDestination(h.motor, safeDest, BlueMainAlive(), RedMainAlive());
+            Vector2 safeDest = map.NearestWalkable(destination, BlueMainAlive(), RedMainAlive(), extra);
+            map.SetMotorDestination(h.motor, safeDest, BlueMainAlive(), RedMainAlive(), extra);
         }
 
         private bool TryAcquireTargetNear(HeroState h, Vector2 searchCenter, float radius, out LaneTargetKind kind, out int targetId)
@@ -2268,7 +2312,7 @@ namespace Moba.LaneSlice
                 distance *= (1f - resistFrac);
             }
 
-            Vector2 moved = map.PushOut(target.motor.Position, dir.normalized * distance, BlueMainAlive(), RedMainAlive());
+            Vector2 moved = map.PushOut(target.motor.Position, dir.normalized * distance, BlueMainAlive(), RedMainAlive(), GetHeroExtraBlockedPredicate(target));
             float heading = target.motor.HeadingDegrees;
             target.motor = new MovementMotor(moved, heading);
             target.prevMotorPos = moved;
@@ -2729,6 +2773,13 @@ namespace Moba.LaneSlice
 
                 // Shared proximity XP (100/65/45/35/28/24% in Standard; 100% single-hero in QuickTesting)
                 AwardProximitySharedXp(m.team, m.motor.Position, xp, heroLastHit ? killerHero.id : 0);
+
+                // Approved mechanic: Bomb Planter last-hits trigger unlimited-chain Farming Explosions (1 per unit)
+                if (heroLastHit && killerHero.heroId == LaneHeroId.BombPlanter && !m.bombFarmExploded)
+                {
+                    m.bombFarmExploded = true;
+                    EnqueueBombFarmingExplosion(killerHero, m.motor.Position, m.id);
+                }
             }
         }
 
@@ -2865,6 +2916,17 @@ namespace Moba.LaneSlice
             {
                 InterruptChannel(victim);
             }
+            if (victim.phase == LanePhase.BarricadeRun)
+            {
+                EndBombPlanterBarricadeRun(victim, cancelled: false);
+            }
+            OnCarrierHeroDiedBombs(victim);
+            if (victim.heroId == LaneHeroId.BombPlanter)
+            {
+                DefuseBombsOwnedByPlanter(victim);
+                ClearBombPlanterStateOnDeath(victim);
+            }
+            CancelActiveTimingChecksForActor(victim.id);
             CancelRecall(victim);
             victim.phase = LanePhase.Dead;
             victim.hp = 0f;
@@ -3068,7 +3130,7 @@ namespace Moba.LaneSlice
                     x = h.motor.Position.x,
                     y = h.motor.Position.y,
                     headingDeg = h.motor.HeadingDegrees,
-                    speed = h.motor.Speed,
+                    speed = h.phase == LanePhase.BarricadeRun ? h.moveSpeed : h.motor.Speed,
                     radius = 0.50f,
                     hp = h.hp,
                     maxHp = h.maxHp,
@@ -3218,6 +3280,23 @@ namespace Moba.LaneSlice
                     passiveAwakenMaxDuration = h.passiveAwakenMaxDuration > 0f ? h.passiveAwakenMaxDuration : tuning.allPassiveAwakenDurationFormula.Evaluate(1, h.intelligence),
                     lifesteal = h.lifesteal,
                     tenacity = h.tenacity,
+                    itemBonusHp = h.itemBonusHp,
+                    activeOwnedBombCount = h.heroId == LaneHeroId.BombPlanter ? CountBombsOwnedBy(h.id) : 0,
+                    bombWActive = h.bombWActive,
+                    bombWJumping = h.bombWJumping,
+                    bombWTimeLeft = h.bombWTimeLeft,
+                    bombWMaxDuration = h.bombWMaxDuration,
+                    bombWCanJump = h.bombWCanJump,
+                    bombWPreviewLandX = h.bombWPreviewLandPos.x,
+                    bombWPreviewLandY = h.bombWPreviewLandPos.y,
+                    bombWOriginX = h.bombWOriginPos.x,
+                    bombWOriginY = h.bombWOriginPos.y,
+                    bombWEdgeX = GetBombWNearestEdge(h).x,
+                    bombWEdgeY = GetBombWNearestEdge(h).y,
+                    bombERadius = h.heroId == LaneHeroId.BombPlanter && h.rankE > 0
+                        ? tuning.bombERadiusFormula.Evaluate(h.rankE, h.intelligence)
+                        : 0f,
+                    bombRStreak = h.bombRStreak,
                 };
                 for (int r = 0; r < h.rQueue.Count; r++)
                 {
@@ -3451,13 +3530,14 @@ namespace Moba.LaneSlice
             snap.blueSiegeBuffTimer = blueSiegeBuffTimer;
             snap.redSiegeBuffTimer = redSiegeBuffTimer;
             PopulateMajorObjectiveSnapshots(snap.majorObjectives);
+            PopulateBombPlanterSnapshots(snap);
 
             return snap;
         }
 
         public static HeroResourceKind GetHeroResourceKind(LaneHeroId heroId)
         {
-            return (heroId == LaneHeroId.Miravel || heroId == LaneHeroId.LaserShooter)
+            return (heroId == LaneHeroId.Miravel || heroId == LaneHeroId.LaserShooter || heroId == LaneHeroId.BombPlanter)
                 ? HeroResourceKind.Mana
                 : HeroResourceKind.None;
         }
@@ -3491,6 +3571,23 @@ namespace Moba.LaneSlice
                         return new AbilityResourceSpec(HeroResourceKind.Mana, ResourceCostMode.Flat, t.laserEManaFlat, 0f, usesCostReduction: true);
                     case LaneAbilitySlot.R:
                         return new AbilityResourceSpec(HeroResourceKind.Mana, ResourceCostMode.Flat, t.laserRManaUpfront, 0f, usesCostReduction: true);
+                    default:
+                        return new AbilityResourceSpec(HeroResourceKind.Mana, ResourceCostMode.None, 0f, 0f, usesCostReduction: false);
+                }
+            }
+            if (heroId == LaneHeroId.BombPlanter)
+            {
+                switch (slot)
+                {
+                    case LaneAbilitySlot.Q:
+                        return new AbilityResourceSpec(HeroResourceKind.Mana, ResourceCostMode.Flat, t.bombQManaBase, t.bombQManaPerRank, usesCostReduction: true);
+                    case LaneAbilitySlot.W:
+                        // Approved rule: Bomb Planter W is completely free (entry AND return)
+                        return new AbilityResourceSpec(HeroResourceKind.Mana, ResourceCostMode.None, 0f, 0f, usesCostReduction: false);
+                    case LaneAbilitySlot.E:
+                        return new AbilityResourceSpec(HeroResourceKind.Mana, ResourceCostMode.Flat, t.bombEManaBase, t.bombEManaPerRank, usesCostReduction: true);
+                    case LaneAbilitySlot.R:
+                        return new AbilityResourceSpec(HeroResourceKind.Mana, ResourceCostMode.Flat, t.bombRManaBase, t.bombRManaPerRank, usesCostReduction: true);
                     default:
                         return new AbilityResourceSpec(HeroResourceKind.Mana, ResourceCostMode.None, 0f, 0f, usesCostReduction: false);
                 }
@@ -3582,6 +3679,24 @@ namespace Moba.LaneSlice
             Vector2 before = target.motor.Position;
             ApplyDisplacementToHero(target, dir, distance, attacker.id);
             return Vector2.Distance(before, target.motor.Position);
+        }
+
+        public void ApplyStunForTest(int targetHeroId, float duration, int attackerHeroId = 0)
+        {
+            HeroState target = FindHeroById(targetHeroId);
+            if (target != null) ApplyStunToHero(target, duration, attackerHeroId);
+        }
+
+        public void ApplyRootForTest(int targetHeroId, float duration, int attackerHeroId = 0)
+        {
+            HeroState target = FindHeroById(targetHeroId);
+            if (target != null) ApplyRootToHero(target, duration, attackerHeroId);
+        }
+
+        public void ApplySilenceForTest(int targetHeroId, float duration, int attackerHeroId = 0)
+        {
+            HeroState target = FindHeroById(targetHeroId);
+            if (target != null) ApplySilenceToHero(target, duration, attackerHeroId);
         }
 
         public bool TryConsumeResourceSpec(LaneTeam team, AbilityResourceSpec spec, int rank, out float spent)

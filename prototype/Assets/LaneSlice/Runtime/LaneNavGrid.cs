@@ -29,6 +29,7 @@ namespace Moba.LaneSlice
 
         private readonly ElevationGridDto elevGrid;
         private readonly List<Vector2[]> wallPolys = new List<Vector2[]>();
+        private readonly List<Rect> wallPolyBounds = new List<Rect>();
         private readonly Vector2[] floorPoly;
         private readonly Vector2[] riverPoly;
         private readonly List<DynamicTreeState> trees = new List<DynamicTreeState>();
@@ -82,7 +83,11 @@ namespace Moba.LaneSlice
             if (data.walls != null)
             {
                 for (int i = 0; i < data.walls.Length; i++)
-                    wallPolys.Add(LaneMapDefinition.ToVectorArray(data.walls[i].pts));
+                {
+                    Vector2[] pts = LaneMapDefinition.ToVectorArray(data.walls[i].pts);
+                    wallPolys.Add(pts);
+                    wallPolyBounds.Add(ComputeBounds(pts));
+                }
             }
 
             // Rasterize static floor boundary + interior cliffs with unit margin
@@ -455,6 +460,256 @@ namespace Moba.LaneSlice
                 if (IsVisionBlocked(a + d * t)) return false;
             }
             return true;
+        }
+
+        public struct WallJumpPlan
+        {
+            public int wallPolyIndex;
+            public Vector2 originPos;
+            public Vector2 entryEdgePos;
+            public Vector2 landingPos;
+            public Vector2 oppositeEdgePos;
+            public Vector2 jumpDir;
+            public float measuredThickness;
+        }
+
+        public int WallPolygonCount => wallPolys.Count;
+
+        public bool IsInsideWallPolygon(int wallPolyIndex, Vector2 p)
+        {
+            if (wallPolyIndex < 0 || wallPolyIndex >= wallPolys.Count) return false;
+            if (!wallPolyBounds[wallPolyIndex].Contains(p)) return false;
+            return PointInPolygon(p, wallPolys[wallPolyIndex]);
+        }
+
+        public Vector2 ClosestPointOnWallPolygon(int wallPolyIndex, Vector2 p, out float dist)
+        {
+            dist = float.MaxValue;
+            if (wallPolyIndex < 0 || wallPolyIndex >= wallPolys.Count) return p;
+            Vector2[] wp = wallPolys[wallPolyIndex];
+            if (wp == null || wp.Length == 0) return p;
+            Vector2 best = wp[0];
+            float bestSq = float.MaxValue;
+            for (int k = 0; k < wp.Length; k++)
+            {
+                Vector2 a = wp[k];
+                Vector2 b = wp[(k + 1) % wp.Length];
+                Vector2 ab = b - a;
+                float l2 = ab.sqrMagnitude;
+                float t = l2 > 1e-6f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / l2) : 0f;
+                Vector2 proj = a + t * ab;
+                float dSq = (p - proj).sqrMagnitude;
+                if (dSq < bestSq)
+                {
+                    bestSq = dSq;
+                    best = proj;
+                }
+            }
+            dist = Mathf.Sqrt(bestSq);
+            return best;
+        }
+
+        public bool TryFindWallJump(
+            Vector2 heroPos,
+            Vector2 aimDir,
+            float approachMaxDist,
+            float maxWallThickness,
+            float corridorWidth,
+            Func<Vector2, bool> extraBlocked,
+            out WallJumpPlan plan)
+        {
+            plan = default;
+            if (wallPolys.Count == 0 || maxWallThickness <= 0.1f) return false;
+
+            Vector2 normAim = aimDir.sqrMagnitude > 0.0001f ? aimDir.normalized : Vector2.right;
+
+            // Gather all wall polygons within approach range of hero
+            int aimHitWi = -1;
+            float aimHitDist = float.MaxValue;
+            int nearestWi = -1;
+            float nearestEdgeDist = approachMaxDist + 0.001f;
+
+            for (int wi = 0; wi < wallPolys.Count; wi++)
+            {
+                ClosestPointOnWallPolygon(wi, heroPos, out float edgeDist);
+                if (edgeDist > approachMaxDist) continue;
+                if (edgeDist < nearestEdgeDist)
+                {
+                    nearestEdgeDist = edgeDist;
+                    nearestWi = wi;
+                }
+
+                float rayMax = approachMaxDist + 1.5f;
+                for (float d = 0.15f; d <= rayMax; d += 0.20f)
+                {
+                    Vector2 rp = heroPos + normAim * d;
+                    if (IsInsideWallPolygon(wi, rp) && d < aimHitDist)
+                    {
+                        aimHitDist = d;
+                        aimHitWi = wi;
+                        break;
+                    }
+                }
+            }
+
+            if (aimHitWi >= 0 && TryProbeWallJumpAlongDir(aimHitWi, heroPos, normAim, approachMaxDist, maxWallThickness, corridorWidth, extraBlocked, out plan))
+            {
+                return true;
+            }
+            if (nearestWi >= 0)
+            {
+                Vector2 edgePt = ClosestPointOnWallPolygon(nearestWi, heroPos, out _);
+                Vector2 inwardDir = (edgePt - heroPos).sqrMagnitude > 0.0004f ? (edgePt - heroPos).normalized : normAim;
+                if (TryProbeWallJumpAlongDir(nearestWi, heroPos, inwardDir, approachMaxDist, maxWallThickness, corridorWidth, extraBlocked, out plan))
+                {
+                    return true;
+                }
+                if (aimHitWi != nearestWi && TryProbeWallJumpAlongDir(nearestWi, heroPos, normAim, approachMaxDist, maxWallThickness, corridorWidth, extraBlocked, out plan))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool TryProbeWallJumpAlongDir(
+            int wi,
+            Vector2 heroPos,
+            Vector2 dir,
+            float approachMaxDist,
+            float maxWallThickness,
+            float corridorWidth,
+            Func<Vector2, bool> extraBlocked,
+            out WallJumpPlan plan)
+        {
+            plan = default;
+            if (dir.sqrMagnitude < 0.0001f) return false;
+            dir.Normalize();
+
+            const float step = 0.15f;
+            float maxMarch = approachMaxDist + maxWallThickness + 3.2f;
+            bool enteredWall = false;
+            bool exitedWall = false;
+            float wallEntryDist = 0f;
+            float wallExitDist = 0f;
+            Vector2 entryPt = ClosestPointOnWallPolygon(wi, heroPos, out _);
+
+            for (float d = step; d <= maxMarch; d += step)
+            {
+                Vector2 p = heroPos + dir * d;
+                if (!IsInsideFloor(p)) return false;
+
+                bool insideTarget = IsInsideWallPolygon(wi, p);
+                for (int owi = 0; owi < wallPolys.Count; owi++)
+                {
+                    if (owi != wi && IsInsideWallPolygon(owi, p))
+                    {
+                        return false;
+                    }
+                }
+
+                if (!enteredWall)
+                {
+                    if (d > approachMaxDist + 1.25f) return false;
+                    if (insideTarget)
+                    {
+                        enteredWall = true;
+                        wallEntryDist = d;
+                        wallExitDist = d;
+                        entryPt = ClosestPointOnWallPolygon(wi, p, out _);
+                    }
+                    continue;
+                }
+
+                if (!exitedWall)
+                {
+                    if (insideTarget)
+                    {
+                        wallExitDist = d;
+                        if (wallExitDist - wallEntryDist > maxWallThickness + step) return false;
+                    }
+                    else
+                    {
+                        exitedWall = true;
+                        float thickness = Mathf.Max(step, wallExitDist - wallEntryDist);
+                        if (thickness > maxWallThickness) return false;
+                    }
+                }
+
+                if (exitedWall)
+                {
+                    if (insideTarget) return false;
+                    Vector2 oppEdge = ClosestPointOnWallPolygon(wi, p, out float edgeDist);
+                    if (edgeDist > corridorWidth) return false;
+                    if (IsWalkable(p, false, extraBlocked) && HasLandingClearance(p, extraBlocked))
+                    {
+                        Vector2 safeOrigin = IsWalkable(heroPos, false, extraBlocked)
+                            ? heroPos
+                            : NearestWalkable(heroPos, false, extraBlocked);
+                        plan = new WallJumpPlan
+                        {
+                            wallPolyIndex = wi,
+                            originPos = safeOrigin,
+                            entryEdgePos = entryPt,
+                            landingPos = p,
+                            oppositeEdgePos = oppEdge,
+                            jumpDir = dir,
+                            measuredThickness = Mathf.Max(step, wallExitDist - wallEntryDist),
+                        };
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private bool HasLandingClearance(Vector2 p, Func<Vector2, bool> extraBlocked)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                float ang = i * Mathf.PI * 0.5f;
+                Vector2 probe = p + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * 0.40f;
+                if (IsWalkable(probe, false, extraBlocked)) return true;
+            }
+            return false;
+        }
+
+        public Vector2 FindSafeReturnSpot(
+            int wallPolyIndex,
+            Vector2 preferredOrigin,
+            Vector2 currentAcrossPos,
+            Func<Vector2, bool> extraBlocked)
+        {
+            Vector2 c = ClampInsideBounds(preferredOrigin);
+            if (IsWalkable(c, false, extraBlocked) && !IsInsideWallPolygon(wallPolyIndex, c))
+            {
+                return c;
+            }
+            Vector2 origSideDir = (c - currentAcrossPos).sqrMagnitude > 0.0001f
+                ? (c - currentAcrossPos).normalized
+                : Vector2.zero;
+
+            for (int pass = 0; pass < 2; pass++)
+            {
+                for (int ring = 1; ring <= 12; ring++)
+                {
+                    float r = ring * 0.55f;
+                    for (int i = 0; i < 20; i++)
+                    {
+                        float ang = i * Mathf.PI * 2f / 20f;
+                        Vector2 cand = ClampInsideBounds(c + new Vector2(Mathf.Cos(ang) * r, Mathf.Sin(ang) * r));
+                        if (IsInsideWallPolygon(wallPolyIndex, cand)) continue;
+                        if (pass == 0 && origSideDir.sqrMagnitude > 0.1f &&
+                            Vector2.Distance(cand, currentAcrossPos) < 1.2f &&
+                            Vector2.Dot(cand - c, origSideDir) < -0.25f)
+                        {
+                            continue;
+                        }
+                        if (IsWalkable(cand, false, extraBlocked)) return cand;
+                    }
+                }
+            }
+            return NearestWalkable(c, false, extraBlocked);
         }
 
         public bool IsWallSegmentCrossable(Vector2 from, Vector2 to, float maxWallThickness, out float wallThicknessU)

@@ -148,6 +148,37 @@ namespace Moba.LaneSlice
                 rGeo.Column(new Vector3(0.04f, -0.36f, 0.28f), 0.22f, new Vector2(0.15f, 0.17f), new Vector2(0.14f, 0.15f), 7, bronze);
                 set.rightArmMesh = rGeo.Bake("AllPassiveRightGauntlet");
             }
+            else if (heroId == LaneHeroId.BombPlanter)
+            {
+                Color coat = new Color(0.28f, 0.24f, 0.22f);
+                Color vest = new Color(0.74f, 0.42f, 0.16f);
+                Color brass = new Color(0.92f, 0.72f, 0.24f);
+                Color fuse = new Color(1.0f, 0.36f, 0.16f);
+
+                var legGeo = new DuelGeometry();
+                legGeo.Column(new Vector3(0f, -0.52f, 0f), 0.52f, new Vector2(0.13f, 0.14f), new Vector2(0.11f, 0.11f), 6, coat);
+                legGeo.Column(new Vector3(0f, -0.20f, 0.02f), 0.10f, new Vector2(0.13f, 0.13f), new Vector2(0.13f, 0.13f), 6, vest);
+                set.legMesh = legGeo.Bake("BombPlanterLeg");
+
+                var bodyGeo = new DuelGeometry();
+                bodyGeo.Column(Vector3.zero, 0.62f, new Vector2(0.28f, 0.24f), new Vector2(0.25f, 0.22f), 8, coat);
+                bodyGeo.Column(new Vector3(0f, 0.14f, 0.01f), 0.22f, new Vector2(0.30f, 0.26f), new Vector2(0.30f, 0.26f), 8, vest);
+                bodyGeo.Column(new Vector3(0f, 0.28f, -0.25f), 0.36f, new Vector2(0.20f, 0.14f), new Vector2(0.18f, 0.12f), 6, brass);
+                bodyGeo.Column(new Vector3(0f, 0.64f, 0.02f), 0.26f, new Vector2(0.17f, 0.17f), new Vector2(0.15f, 0.15f), 8, vest);
+                bodyGeo.Column(new Vector3(0f, 0.86f, 0.04f), 0.12f, new Vector2(0.19f, 0.19f), new Vector2(0.08f, 0.08f), 8, coat);
+                set.torsoMesh = bodyGeo.Bake("BombPlanterTorso");
+
+                var lGeo = new DuelGeometry();
+                lGeo.Beam(Vector3.zero, new Vector3(0.05f, -0.26f, 0.16f), 0.08f, 0.08f, coat, 6);
+                lGeo.Column(new Vector3(0.05f, -0.28f, 0.22f), 0.16f, new Vector2(0.11f, 0.11f), new Vector2(0.11f, 0.11f), 6, brass);
+                set.leftArmMesh = lGeo.Bake("BombPlanterLeftArm");
+
+                var rGeo = new DuelGeometry();
+                rGeo.Beam(Vector3.zero, new Vector3(-0.04f, -0.24f, 0.20f), 0.08f, 0.08f, coat, 6);
+                rGeo.Column(new Vector3(-0.04f, -0.28f, 0.30f), 0.18f, new Vector2(0.15f, 0.15f), new Vector2(0.14f, 0.14f), 8, coat * 0.75f);
+                rGeo.Column(new Vector3(-0.04f, -0.09f, 0.30f), 0.09f, new Vector2(0.05f, 0.05f), new Vector2(0.03f, 0.03f), 6, fuse);
+                set.rightArmMesh = rGeo.Bake("BombPlanterRightBombArm");
+            }
             else
             {
                 Color coat = new Color(0.16f, 0.24f, 0.38f);
@@ -280,6 +311,22 @@ namespace Moba.LaneSlice
 
                 rig.rightArmPivot = NewPivot("RightArmPivot", rig.bodyPivot, new Vector3(0.37f, 0.52f, 0.06f));
                 AddPart("RightGauntlet", rig.rightArmPivot, Vector3.zero, meshes.rightArmMesh);
+            }
+            else if (heroId == LaneHeroId.BombPlanter)
+            {
+                rig.leftLegPivot = NewPivot("LeftLegPivot", go.transform, new Vector3(-0.15f, 0.52f, 0f));
+                rig.rightLegPivot = NewPivot("RightLegPivot", go.transform, new Vector3(0.15f, 0.52f, 0f));
+                AddPart("LeftLeg", rig.leftLegPivot, Vector3.zero, meshes.legMesh);
+                AddPart("RightLeg", rig.rightLegPivot, Vector3.zero, meshes.legMesh);
+
+                rig.bodyPivot = NewPivot("BodyPivot", go.transform, new Vector3(0f, 0.52f, 0f));
+                AddPart("TorsoSatchel", rig.bodyPivot, Vector3.zero, meshes.torsoMesh);
+
+                rig.leftArmPivot = NewPivot("LeftArmPivot", rig.bodyPivot, new Vector3(-0.30f, 0.48f, 0.05f));
+                AddPart("LeftArm", rig.leftArmPivot, Vector3.zero, meshes.leftArmMesh);
+
+                rig.rightArmPivot = NewPivot("RightArmPivot", rig.bodyPivot, new Vector3(0.30f, 0.48f, 0.06f));
+                AddPart("RightBombArm", rig.rightArmPivot, Vector3.zero, meshes.rightArmMesh);
             }
             else
             {

@@ -31,6 +31,7 @@ namespace Moba.LaneSlice
                 case LaneHeroId.Swordsman: return tuning.swordsmanBasicRange;
                 case LaneHeroId.LaserShooter: return tuning.laserBasicRange;
                 case LaneHeroId.AllPassive: return tuning.allPassiveBasicRange;
+                case LaneHeroId.BombPlanter: return tuning.bombPlanterBasicRange;
                 default: return 2.2f; // Ogre cannot basic attack
             }
         }
@@ -79,6 +80,12 @@ namespace Moba.LaneSlice
                     baseSpeed = tuning.allPassiveSpeed; turnRate = tuning.allPassiveTurnRate;
                     armorPerLvl = 1.70f; mrPerLvl = 1.25f; regenPerLvl = 0.34f; asPerLvl = 0.022f;
                     break;
+                case LaneHeroId.BombPlanter:
+                    baseHp = 450f; hpPerLvl = 28f; baseAd = 50f; adPerLvl = 3.6f;
+                    baseArmor = 7f; baseMr = 9f; baseRegen = 1.2f;
+                    baseSpeed = tuning.bombPlanterSpeed; turnRate = tuning.bombPlanterTurnRate;
+                    armorPerLvl = 0.95f; mrPerLvl = 0.85f; regenPerLvl = 0.20f; asPerLvl = 0.020f;
+                    break;
                 default: // Old Man Swordsman
                     baseHp = 615f; hpPerLvl = 40f; baseAd = 54f; adPerLvl = 4.0f;
                     baseArmor = 14f; baseMr = 14f; baseRegen = 1.5f;
@@ -99,6 +106,10 @@ namespace Moba.LaneSlice
                 case LaneHeroId.LaserShooter:
                     baseMana = tuning.laserBaseMana; manaPerLvl = tuning.laserManaPerLevel;
                     baseRegen = tuning.laserBaseManaRegen; regenPerLvl = tuning.laserManaRegenPerLevel;
+                    break;
+                case LaneHeroId.BombPlanter:
+                    baseMana = tuning.bombPlanterBaseMana; manaPerLvl = tuning.bombPlanterManaPerLevel;
+                    baseRegen = tuning.bombPlanterBaseManaRegen; regenPerLvl = tuning.bombPlanterManaRegenPerLevel;
                     break;
                 default:
                     baseMana = 0f; manaPerLvl = 0f; baseRegen = 0f; regenPerLvl = 0f;
@@ -212,6 +223,7 @@ namespace Moba.LaneSlice
             float moltenShred = ComputeTotalHeatShred(h.heatEntries);
 
             h.maxHp = Mathf.Max(100f, baseHp + hpPerLvl * hpEffLvl + itemHp + ovMaxHp);
+            h.itemBonusHp = Mathf.Max(0f, itemHp + ovMaxHp);
             float giantsMightAd = h.HasPassive(ItemPassiveFlags.GiantsMight)
                 ? h.maxHp * tuning.giantsMightAdPerMaxHp
                 : 0f;
@@ -348,6 +360,10 @@ namespace Moba.LaneSlice
                     if (h.heroId == LaneHeroId.AllPassive)
                     {
                         TickAllPassiveHero(h, dt);
+                    }
+                    else if (h.heroId == LaneHeroId.BombPlanter)
+                    {
+                        TickBombPlanterW(h, dt);
                     }
                     if (h.hasCowardsShield)
                     {
@@ -897,6 +913,9 @@ namespace Moba.LaneSlice
                 case LanePhase.Recalling:
                     TickRecall(h, dt);
                     break;
+                case LanePhase.BarricadeRun:
+                    TickBombPlanterBarricadeRun(h, dt);
+                    break;
                 case LanePhase.Recover:
                     h.phaseTimer -= dt;
                     if (h.phaseTimer <= 0f)
@@ -1098,6 +1117,11 @@ namespace Moba.LaneSlice
             };
             h.motor.Tick(dt, mt);
             ResolveLaserDecoyBlocking(h);
+            ResolveBarricadeCollisionForHero(h);
+            if (h.heroId == LaneHeroId.BombPlanter && h.bombWActive)
+            {
+                EnforceBombWCorridor(h);
+            }
         }
 
         private float GetBaseBasicWindup(LaneHeroId heroId)
@@ -1107,6 +1131,7 @@ namespace Moba.LaneSlice
                 case LaneHeroId.Miravel: return tuning.luisBasicWindup;
                 case LaneHeroId.LaserShooter: return tuning.laserBasicWindup;
                 case LaneHeroId.AllPassive: return tuning.allPassiveBasicWindup;
+                case LaneHeroId.BombPlanter: return tuning.bombPlanterBasicWindup;
                 default: return tuning.swordsmanHit1Windup;
             }
         }
@@ -1218,6 +1243,12 @@ namespace Moba.LaneSlice
                 h.phase = LanePhase.Recover;
                 h.phaseDuration = tuning.allPassiveBasicRecover / asMult;
                 h.phaseTimer = h.phaseDuration;
+                return;
+            }
+
+            if (h.heroId == LaneHeroId.BombPlanter)
+            {
+                ResolveBombPlanterBasicAttack(h, tPos);
                 return;
             }
 
@@ -1418,6 +1449,16 @@ namespace Moba.LaneSlice
         private void TryCastAbility(HeroState h, LaneAbilitySlot slot, Vector2 cursorPoint)
         {
             if (h.heroId == LaneHeroId.AllPassive) return;
+            if (h.heroId == LaneHeroId.BombPlanter && slot == LaneAbilitySlot.W && h.bombWActive)
+            {
+                TryCastBombPlanterW(h, cursorPoint);
+                return;
+            }
+            if (h.heroId == LaneHeroId.BombPlanter && slot == LaneAbilitySlot.R && h.phase == LanePhase.BarricadeRun)
+            {
+                EndBombPlanterBarricadeRun(h, cancelled: true);
+                return;
+            }
             int rank = slot == LaneAbilitySlot.Q ? h.rankQ :
                        slot == LaneAbilitySlot.W ? h.rankW :
                        slot == LaneAbilitySlot.E ? h.rankE : h.rankR;
@@ -1505,6 +1546,15 @@ namespace Moba.LaneSlice
                     CastLaserR(h, cursorPoint);
                     return;
                 }
+            }
+
+            if (h.heroId == LaneHeroId.BombPlanter)
+            {
+                if (slot == LaneAbilitySlot.Q) TryCastBombPlanterQ(h, cursorPoint);
+                else if (slot == LaneAbilitySlot.W) TryCastBombPlanterW(h, cursorPoint);
+                else if (slot == LaneAbilitySlot.E) TryCastBombPlanterE(h);
+                else if (slot == LaneAbilitySlot.R) TryCastBombPlanterR(h, cursorPoint);
+                return;
             }
 
             if (h.heroId == LaneHeroId.Ogre)
@@ -1668,7 +1718,9 @@ namespace Moba.LaneSlice
 
         private void CancelChannelIfInterrupted(HeroState h, bool byMoveOrOrder)
         {
-            if (byMoveOrOrder && h.heroId == LaneHeroId.Miravel && h.phase == LanePhase.Channeling && h.activeSlot == LaneAbilitySlot.R)
+            if (!byMoveOrOrder || h.phase != LanePhase.Channeling) return;
+            if ((h.heroId == LaneHeroId.Miravel && h.activeSlot == LaneAbilitySlot.R) ||
+                (h.heroId == LaneHeroId.BombPlanter && h.activeSlot == LaneAbilitySlot.E))
             {
                 InterruptChannel(h);
             }
@@ -1676,6 +1728,11 @@ namespace Moba.LaneSlice
 
         private void TickHeroChannel(HeroState h, float dt)
         {
+            if (h.heroId == LaneHeroId.BombPlanter && h.activeSlot == LaneAbilitySlot.E)
+            {
+                TickBombPlanterEChannel(h, dt);
+                return;
+            }
             if (h.heroId == LaneHeroId.LaserShooter && h.activeSlot == LaneAbilitySlot.R)
             {
                 h.laserQCurRange = tuning.laserRRange;
@@ -1809,6 +1866,11 @@ namespace Moba.LaneSlice
             if (h.heroId == LaneHeroId.LaserShooter && h.activeSlot == LaneAbilitySlot.Q)
             {
                 TickLaserQBeam(h, dt);
+                return;
+            }
+            if (h.heroId == LaneHeroId.BombPlanter && h.activeSlot == LaneAbilitySlot.W && h.bombWJumping)
+            {
+                TickBombWJumpCasting(h, dt);
                 return;
             }
 

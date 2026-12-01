@@ -15,10 +15,13 @@ namespace Moba.LaneSlice
         private static readonly int[] SwordsmanBuild = { LaneItemIds.MinersHatchet, LaneItemIds.DraconicBlade, LaneItemIds.ExecutionersAxe, LaneItemIds.BlightedThorn };
         private static readonly int[] LaserBuild = { LaneItemIds.ManaDewVial, LaneItemIds.BananaBlade, LaneItemIds.AstralReservoir, LaneItemIds.ExecutionersAxe };
         private static readonly int[] AllPassiveBuild = { LaneItemIds.BrawlersBuckler, LaneItemIds.DraconicBlade, LaneItemIds.GiantsHeart, LaneItemIds.ChaliceOfLife };
+        private static readonly int[] BombPlanterBuild = { LaneItemIds.ManaDewVial, LaneItemIds.DraconicBlade, LaneItemIds.GiantsHeart, LaneItemIds.ExecutionersAxe };
 
         private readonly LaneTeam team;
         private readonly int actorHeroId;
         private readonly string assignedLane;
+        private int lastHandledTimingCheckId;
+        public int TimingChecksIssuedCount { get; private set; }
         private float decideAccum;
         private float comboStepAccum;
         private float wardCheckAccum;
@@ -55,6 +58,9 @@ namespace Moba.LaneSlice
 
             HeroSnap enemy = FindNearestVisibleEnemyHero(snap, self);
             LastTickSawVisibleEnemy = enemy != null;
+
+            // Respond to active timing checks at full 30 Hz via genuine TimingCheck orders (never bypasses)
+            TryRespondToTimingChecks(match, snap, self);
 
             // Level abilities promptly (respects Level 6 / Level 22 6/6/6/4 gates automatically)
             if (self.skillPoints > 0)
@@ -205,6 +211,41 @@ namespace Moba.LaneSlice
                 case LaneHeroId.AllPassive:
                     TickAllPassive(match, snap, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, enemyIsOneShotDive);
                     break;
+                case LaneHeroId.BombPlanter:
+                    TickBombPlanter(match, snap, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, enemyIsOneShotDive);
+                    break;
+            }
+        }
+
+        private void TryRespondToTimingChecks(LaneMatch match, LaneSnapshot snap, HeroSnap self)
+        {
+            if (self.phase == LanePhase.Dead || snap.timingChecks == null || snap.timingChecks.Count == 0) return;
+            for (int i = 0; i < snap.timingChecks.Count; i++)
+            {
+                TimingCheckSnap chk = snap.timingChecks[i];
+                if (chk.actorHeroId != self.id || chk.id == lastHandledTimingCheckId) continue;
+
+                // Deterministic per-(check, hero) reaction: ~75% succeed inside sweet zone, ~25% react slightly early/miss
+                uint hash = (uint)(chk.id * 73856093 ^ self.id * 19349663);
+                float roll = (hash % 100u) / 100f;
+                float norm = chk.duration > 0.001f ? chk.elapsed / chk.duration : 0f;
+                float targetNorm = roll < 0.75f
+                    ? Mathf.Lerp(chk.sweetStart + 0.06f, chk.sweetEnd - 0.04f, ((hash >> 8) % 100u) / 100f)
+                    : Mathf.Max(0.18f, chk.sweetStart - 0.12f);
+
+                if (norm >= targetNorm)
+                {
+                    lastHandledTimingCheckId = chk.id;
+                    TimingChecksIssuedCount++;
+                    LastOrderIssued = LaneOrderKind.TimingCheck;
+                    match.EnqueueOrApplyOrder(new LaneOrder
+                    {
+                        team = team,
+                        actorHeroId = self.id,
+                        kind = LaneOrderKind.TimingCheck,
+                    });
+                }
+                break;
             }
         }
 
@@ -631,6 +672,91 @@ namespace Moba.LaneSlice
             SendAttackMoveIfNeeded(match, self, advance);
         }
 
+        private void TickBombPlanter(LaneMatch match, LaneSnapshot snap, HeroSnap self, HeroSnap enemy, TowerSnap enemyTower, Vector2 ownFountain,
+            Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive)
+        {
+            if (self.phase == LanePhase.BarricadeRun) return;
+            if (self.phase == LanePhase.Channeling && self.activeSlot == LaneAbilitySlot.E)
+            {
+                if (enemyVisible && enemyDist <= 2.3f)
+                {
+                    SendMoveIfNeeded(match, self, ownFountain);
+                }
+                return;
+            }
+
+            if (self.bombWActive && self.bombWTimeLeft <= 0.75f)
+            {
+                SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastW, point = ownFountain });
+                return;
+            }
+
+            bool enemyUnderUnsafeTower = !allowTowerDive && IsUnsafeTowerZone(snap, self, enemyTower, enemyPos);
+
+            // Q mutual push-off if adjacent enemy closes in
+            if (enemyVisible && enemyDist <= match.Tuning.bombQCastRange + 0.35f && self.rankQ >= 1 && self.cdQ <= 0f && self.mana >= self.costQ)
+            {
+                SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastQ, point = enemyPos });
+                return;
+            }
+
+            // E Provocation channel when bombs are attached to visible enemy in range and not in immediate danger
+            if (enemyVisible && self.rankE >= 1 && self.cdE <= 0f && self.mana >= self.costE &&
+                self.activeOwnedBombCount > 0 && enemyDist > 3.2f && enemyDist <= self.bombERadius - 0.8f &&
+                self.hp > self.maxHp * 0.40f)
+            {
+                SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastE, point = enemyPos });
+                return;
+            }
+
+            // R Barricade Run while actively moving away/toward skirmish
+            if (enemyVisible && self.rankR >= 1 && self.cdR <= 0f && self.mana >= self.costR &&
+                self.speed >= self.moveSpeed * 0.45f && enemyDist <= 4.5f && self.hp < self.maxHp * 0.65f)
+            {
+                SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastR, point = ownFountain });
+                return;
+            }
+
+            // Farm last-hits first for Farming Explosion chain reactions
+            MinionSnap lowMinion = FindLowestEnemyMinion(snap, selfPos, 5.5f);
+            if (lowMinion != null && (lowMinion.hp <= self.attackDamage * 1.35f || !enemyVisible))
+            {
+                Vector2 mPos = new Vector2(lowMinion.x, lowMinion.y);
+                if (!IsUnsafeTowerZone(snap, self, enemyTower, mPos))
+                {
+                    SendAttackOrderIfNeeded(match, self, new LaneOrder
+                    {
+                        team = team,
+                        actorHeroId = self.id,
+                        kind = LaneOrderKind.AttackMinion,
+                        targetId = lowMinion.id,
+                        point = mPos,
+                    });
+                    return;
+                }
+            }
+
+            // Plant bombs on enemy hero with basic attacks
+            if (enemyVisible && !enemyUnderUnsafeTower && enemyDist <= 4.8f)
+            {
+                SendAttackOrderIfNeeded(match, self, new LaneOrder
+                {
+                    team = team,
+                    actorHeroId = self.id,
+                    kind = LaneOrderKind.AttackHero,
+                    targetId = enemy.id,
+                    point = enemyPos,
+                });
+                return;
+            }
+
+            Vector2 advance = (enemyVisible && !enemyUnderUnsafeTower && enemyDist < 8.5f)
+                ? enemyPos
+                : GetDefaultAdvancePoint(match, snap, selfPos);
+            advance = ClampSafeOutsideEnemyTower(snap, self, enemyTower, ownFountain, advance, allowTowerDive);
+            SendAttackMoveIfNeeded(match, self, advance);
+        }
+
         private int CountStackedEnemyMinions(LaneSnapshot snap, Vector2 center, float radius)
         {
             float rSq = radius * radius;
@@ -696,7 +822,8 @@ namespace Moba.LaneSlice
             int[] order = self.heroId == LaneHeroId.Ogre ? OgreBuild
                 : (self.heroId == LaneHeroId.Miravel ? MiravelBuild
                 : (self.heroId == LaneHeroId.Swordsman ? SwordsmanBuild
-                : (self.heroId == LaneHeroId.AllPassive ? AllPassiveBuild : LaserBuild)));
+                : (self.heroId == LaneHeroId.AllPassive ? AllPassiveBuild
+                : (self.heroId == LaneHeroId.BombPlanter ? BombPlanterBuild : LaserBuild))));
 
             int nextPurchaseId = SelectNextBotPurchaseId(order, self.items, self.gold);
             if (nextPurchaseId > 0)
@@ -846,7 +973,7 @@ namespace Moba.LaneSlice
             {
                 starterId = LaneItemIds.MinersHatchet;
             }
-            else if (self.heroId == LaneHeroId.LaserShooter)
+            else if (self.heroId == LaneHeroId.LaserShooter || self.heroId == LaneHeroId.BombPlanter)
             {
                 starterId = LaneItemIds.ManaDewVial;
             }

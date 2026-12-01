@@ -48,7 +48,10 @@ namespace Moba.LaneSlice
         private string hoverTooltipText;
         private Rect hoverTooltipAnchor;
         private readonly LaneHeroSheet.HeroGuideCache heroGuideCache = new LaneHeroSheet.HeroGuideCache();
-        private static readonly LaneHeroId[] AllHeroOrder = { LaneHeroId.Ogre, LaneHeroId.Miravel, LaneHeroId.Swordsman, LaneHeroId.LaserShooter, LaneHeroId.AllPassive };
+        private static readonly LaneHeroId[] AllHeroOrder = { LaneHeroId.Ogre, LaneHeroId.Miravel, LaneHeroId.Swordsman, LaneHeroId.LaserShooter, LaneHeroId.AllPassive, LaneHeroId.BombPlanter };
+        private float timingFlashTimer;
+        private string timingFlashText = string.Empty;
+        private bool timingFlashSuccess;
         private static readonly LaneAbilitySlot[] AbilitySlotOrder = { LaneAbilitySlot.None, LaneAbilitySlot.Q, LaneAbilitySlot.W, LaneAbilitySlot.E, LaneAbilitySlot.R };
 
         public bool ShopOpen { get; set; }
@@ -151,6 +154,16 @@ namespace Moba.LaneSlice
                     else if (ev.kind == LaneEventKind.InsufficientMana) c = new Color(0.45f, 0.82f, 1f);
                     else if (ev.kind == LaneEventKind.RecallComplete) c = new Color(0.42f, 0.90f, 1f);
                     else if (ev.kind == LaneEventKind.FountainLaser) c = new Color(1f, 0.25f, 0.25f);
+                    else if (ev.kind == LaneEventKind.BombDetonate || ev.kind == LaneEventKind.BombFarmExplosion) c = new Color(1f, 0.45f, 0.16f);
+                    else if (ev.kind == LaneEventKind.BombDefuse) c = new Color(0.65f, 0.78f, 0.92f);
+                    else if (ev.kind == LaneEventKind.BarricadePlaced) c = new Color(1f, 0.76f, 0.26f);
+                    else if (ev.kind == LaneEventKind.TimingCheckResult)
+                    {
+                        c = ev.value > 0.5f ? new Color(0.36f, 1f, 0.54f) : new Color(1f, 0.32f, 0.26f);
+                        timingFlashText = ev.label;
+                        timingFlashSuccess = ev.value > 0.5f;
+                        timingFlashTimer = 0.42f;
+                    }
 
                     popups.Add(new FloatingPopup
                     {
@@ -166,6 +179,7 @@ namespace Moba.LaneSlice
 
         public void TickPopups(float dt)
         {
+            if (timingFlashTimer > 0f) timingFlashTimer = Mathf.Max(0f, timingFlashTimer - dt);
             if (shopFeedbackTimer > 0f)
             {
                 shopFeedbackTimer = Mathf.Max(0f, shopFeedbackTimer - dt);
@@ -248,6 +262,7 @@ namespace Moba.LaneSlice
             if (DebugBarOpen && !SettingsOpen) DrawDebugBar(self);
             DrawCenterBanners(self);
             DrawRtsSelectionBar();
+            if (self != null) DrawTimingCheckOverlay(self);
             if (self != null) DrawBottomDock(self);
             DrawMinimap(self, enemy);
             if (HeroSheetOpen && !SettingsOpen) DrawHeroSheetDrawer(self, inMatch: true);
@@ -305,7 +320,7 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            float w = Mathf.Min(1080f, Screen.width - 32f);
+            float w = Mathf.Min(1140f, Screen.width - 32f);
             float h = Mathf.Min(700f, Screen.height - 32f);
             float cardW = (w - 40f - 8f * (AllHeroOrder.Length - 1)) / AllHeroOrder.Length;
             var panel = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
@@ -423,12 +438,18 @@ namespace Moba.LaneSlice
             GUILayout.Label("<b>Solo vs Sparring Bot</b>");
             GUILayout.Label($"Bot Hero: <b>{LaneNames.DisplayName(scene.RemoteOrBotPick)}</b>");
             GUILayout.BeginHorizontal();
-            foreach (LaneHeroId id in new[] { LaneHeroId.Ogre, LaneHeroId.Miravel, LaneHeroId.Swordsman, LaneHeroId.LaserShooter })
+            foreach (LaneHeroId id in new[] { LaneHeroId.Ogre, LaneHeroId.Miravel, LaneHeroId.Swordsman })
             {
-                if (GUILayout.Button(LaneNames.ShortName(id), GUILayout.Height(26))) scene.SetBotHero(id);
+                if (GUILayout.Button(LaneNames.ShortName(id), GUILayout.Height(23))) scene.SetBotHero(id);
             }
             GUILayout.EndHorizontal();
-            GUILayout.Space(8);
+            GUILayout.BeginHorizontal();
+            foreach (LaneHeroId id in new[] { LaneHeroId.LaserShooter, LaneHeroId.AllPassive, LaneHeroId.BombPlanter })
+            {
+                if (GUILayout.Button(LaneNames.ShortName(id), GUILayout.Height(23))) scene.SetBotHero(id);
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Space(6);
             if (GUILayout.Button("Start Lane vs Bot", GUILayout.Height(36))) scene.StartPractice();
             GUILayout.EndVertical();
 
@@ -622,6 +643,24 @@ namespace Moba.LaneSlice
                     else
                     {
                         tag += $" [Q{h.passiveQStacks} W{h.passiveWStacks} E{h.passiveEStacks}]";
+                    }
+                }
+                if (snap.bombs != null && snap.bombs.Count > 0)
+                {
+                    int bombCnt = 0;
+                    float soonest = float.MaxValue;
+                    for (int bi = 0; bi < snap.bombs.Count; bi++)
+                    {
+                        BombSnap b = snap.bombs[bi];
+                        if (!b.dropped && b.carrierHeroId == h.id)
+                        {
+                            bombCnt++;
+                            if (b.timeLeft < soonest) soonest = b.timeLeft;
+                        }
+                    }
+                    if (bombCnt > 0)
+                    {
+                        tag += $" <color=#ff9848>[BOMB x{bombCnt} ({soonest:0.0}s)]</color>";
                     }
                 }
 
@@ -1017,6 +1056,13 @@ namespace Moba.LaneSlice
                     GUILayout.Label($"<color=#b6d8ff>Momentum: {activeBuffs}/4 buffs active → Awakening</color>");
                 }
             }
+            else if (h.heroId == LaneHeroId.BombPlanter)
+            {
+                string wInfo = h.bombWActive
+                    ? $"<color=#ffcf5c>W CORRIDOR {h.bombWTimeLeft:0.1}s (Press {KeyLabel(ControlCommand.CastW)} return)</color>"
+                    : (h.bombWCanJump ? $"<color=#5cf2d6>WALL HOP READY ({KeyLabel(ControlCommand.CastW)} Free)</color>" : $"Bombs:{h.activeOwnedBombCount} • ItemHP:+{h.itemBonusHp:0}");
+                GUILayout.Label(wInfo);
+            }
             GUILayout.EndVertical();
 
             // Center: Ability Slots Q/W/E/R (respecting bound keys & hero control profile)
@@ -1206,6 +1252,10 @@ namespace Moba.LaneSlice
                 string costStr = isContinuous ? $"{manaCost:0}/s" : $"{manaCost:0}M";
                 GUILayout.Label($"<color={costCol}><b>{costStr}</b></color>");
             }
+            else if (h.heroId == LaneHeroId.BombPlanter && slot == LaneAbilitySlot.W)
+            {
+                GUILayout.Label(h.bombWActive ? "<color=#5cf2d6><b>RETURN</b></color>" : "<color=#7dffb3><b>FREE</b></color>");
+            }
 
             bool canLevel = h.skillPoints > 0 && rank < maxRank;
             if (canLevel && GUILayout.Button("+", GUILayout.Height(20f)))
@@ -1223,6 +1273,62 @@ namespace Moba.LaneSlice
                     SetHoverTooltip(FormatAbilityTooltip(card), GUIUtility.GUIToScreenPoint(slotRect.position), slotRect.size);
                 }
             }
+        }
+
+        private void DrawTimingCheckOverlay(HeroSnap self)
+        {
+            TimingCheckSnap active = null;
+            if (snap != null && snap.timingChecks != null)
+            {
+                for (int i = 0; i < snap.timingChecks.Count; i++)
+                {
+                    if (snap.timingChecks[i].actorHeroId == self.id)
+                    {
+                        active = snap.timingChecks[i];
+                        break;
+                    }
+                }
+            }
+
+            if (active == null && timingFlashTimer <= 0f) return;
+
+            float w = 340f;
+            float h = 50f;
+            var panel = new Rect((Screen.width - w) * 0.5f, Screen.height - 208f, w, h);
+            DrawBox(panel, new Color(0.06f, 0.08f, 0.11f, 0.92f));
+            // High-contrast geometric border (accessible without color alone)
+            DrawBox(new Rect(panel.x, panel.y, panel.width, 2f), Color.white);
+            DrawBox(new Rect(panel.x, panel.yMax - 2f, panel.width, 2f), Color.white);
+
+            string checkKey = KeyLabel(ControlCommand.TimingCheck);
+            if (active == null)
+            {
+                string col = timingFlashSuccess ? "#80ff9f" : "#ff8282";
+                string sym = timingFlashSuccess ? "✓" : "✕";
+                GUI.Label(new Rect(panel.x + 12f, panel.y + 13f, w - 24f, 24f),
+                    $"<b><size=14><color={col}>{sym} {timingFlashText}</color></size></b>");
+                return;
+            }
+
+            string prompt = active.kind == TimingCheckKind.PlanterBarricade
+                ? $"BARRICADE [{checkKey}] (Streak {active.streakCount})"
+                : $"VAULT BARRICADE [{checkKey}]";
+            GUI.Label(new Rect(panel.x + 10f, panel.y + 4f, w - 20f, 18f), $"<b><color=#fff2b0>{prompt}</color></b>");
+
+            var track = new Rect(panel.x + 14f, panel.y + 25f, w - 28f, 14f);
+            DrawBox(track, new Color(0.16f, 0.19f, 0.24f, 0.96f));
+
+            float swX = track.x + track.width * active.sweetStart;
+            float swW = Mathf.Max(8f, track.width * (active.sweetEnd - active.sweetStart));
+            var sweetR = new Rect(swX, track.y - 2f, swW, track.height + 4f);
+            DrawBox(sweetR, new Color(0.28f, 0.88f, 0.52f, 0.85f));
+            // Distinct white vertical gate markers on sweet zone boundaries
+            DrawBox(new Rect(sweetR.x, sweetR.y - 1f, 2f, sweetR.height + 2f), Color.white);
+            DrawBox(new Rect(sweetR.xMax - 2f, sweetR.y - 1f, 2f, sweetR.height + 2f), Color.white);
+
+            float norm = active.duration > 0.001f ? Mathf.Clamp01(active.elapsed / active.duration) : 0f;
+            float markerX = track.x + track.width * norm - 3f;
+            DrawBox(new Rect(markerX, track.y - 4f, 6f, track.height + 8f), new Color(1f, 0.94f, 0.30f, 1f));
         }
 
         // DrawShopDrawer moved to LaneHud.Shop.cs

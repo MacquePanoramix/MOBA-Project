@@ -263,6 +263,18 @@ namespace Moba.LaneSlice
             ScaleFormulaPerRank(ref t.allPassiveWDpsFormula, basicRankScale);
             ScaleFormulaPerRank(ref t.allPassiveEMsFormula, basicRankScale);
             ScaleFormulaPerRank(ref t.allPassiveRAdFormula, ultRankScale);
+            ScaleFormulaPerRank(ref t.bombQDamageFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.bombQEnemyPushFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.bombQSelfPushFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.bombWMaxThicknessFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.bombWJumpSpeedFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.bombWDurationFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.bombEAmpPerSecFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.bombERadiusFormula, basicRankScale);
+            ScaleFormulaPerRank(ref t.bombEMaxDurationFormula, basicRankScale);
+            t.bombQManaPerRank *= basicRankScale;
+            t.bombEManaPerRank *= basicRankScale;
+            t.bombRManaPerRank *= ultRankScale;
             t.laserWSlowPerRank *= basicRankScale;
             t.miravelWManaPerRank *= basicRankScale;
             t.miravelEManaPerRank *= basicRankScale;
@@ -289,6 +301,7 @@ namespace Moba.LaneSlice
             t.ogreSpeed = (float)Math.Round(2.32f * ratio, 2);
             t.swordsmanSpeed = (float)Math.Round(2.13f * ratio, 2);
             t.allPassiveSpeed = (float)Math.Round(2.28f * ratio, 2);
+            t.bombPlanterSpeed = (float)Math.Round(2.44f * ratio, 2);
             float msScaleFromQt = clamped / QuickTestingMeanSpeed;
             t.allPassiveEMsFormula = new StatFormula(
                 0.82f * msScaleFromQt,

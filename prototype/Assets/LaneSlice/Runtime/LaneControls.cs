@@ -29,6 +29,7 @@ namespace Moba.LaneSlice
         ToggleHelp = 3,
         ToggleCameraLock = 4,
         CenterCamera = 5,
+        TimingCheck = 6,
 
         // Conventional MOBA Profile
         Move = 10,
@@ -118,6 +119,8 @@ namespace Moba.LaneSlice
                 "Camera Lock Toggle", "Switch between Locked and Free Camera", KeyCode.Y),
             new ControlCommandMeta(ControlCommand.CenterCamera, ControlContext.Global,
                 "Center Camera", "Recenter camera on your hero", KeyCode.Space),
+            new ControlCommandMeta(ControlCommand.TimingCheck, ControlContext.Global,
+                "Timing Skill Check", "Trigger timed skill check (Bomb Planter [R] barricades & enemy barricade vault)", KeyCode.F),
 
             // Conventional MOBA
             new ControlCommandMeta(ControlCommand.Move, ControlContext.ConventionalMoba,
@@ -453,6 +456,7 @@ namespace Moba.LaneSlice
         private static readonly HeroControlProfile SwordsmanProfile;
         private static readonly HeroControlProfile LaserProfile;
         private static readonly HeroControlProfile AllPassiveProfile;
+        private static readonly HeroControlProfile BombPlanterProfile;
 
         private static readonly HeroControlProfile KoboldKingPreview;
         private static readonly HeroControlProfile AirplaneFighterPreview;
@@ -494,6 +498,14 @@ namespace Moba.LaneSlice
                 .WithNote(ControlCommand.CastW, "Passive-only ability (cannot be activated; use Ctrl+W or + to level).")
                 .WithNote(ControlCommand.CastE, "Passive-only ability (cannot be activated; use Ctrl+E or + to level).")
                 .WithNote(ControlCommand.CastR, "Passive-only ability (cannot be activated; use Ctrl+R or + to level).");
+
+            BombPlanterProfile = conventionalBase
+                .WithIdentity("BombPlanter", "Bomb Planter", "Click-to-Move • Delayed Bombs • Wall Hop & Barricades")
+                .WithNote(ControlCommand.CastQ, "Mutual displacement against adjacent enemy (STR enemy push, AGI self push).")
+                .WithNote(ControlCommand.CastW, "Free (0 Mana) temporary wall traversal; press W again to return (cooldown starts after return).")
+                .WithNote(ControlCommand.CastE, "Stationary Provocation channel (Mana on activation only); reveals through FoW and amps carried bombs.")
+                .WithNote(ControlCommand.CastR, "Barricade Run (only while running); unstoppable sprint with [F] timing checks; press R again to cancel.")
+                .WithNote(ControlCommand.TimingCheck, "Fast timing input for Barricade Run construction and crossing enemy barricades.");
 
             KoboldKingPreview = conventionalBase
                 .WithIdentity("KoboldKing", "Kobold King (Future)", "Click-to-Move + Required RTS Servant Control")
@@ -640,6 +652,7 @@ namespace Moba.LaneSlice
                 case LaneHeroId.Swordsman: return SwordsmanProfile;
                 case LaneHeroId.LaserShooter: return LaserProfile;
                 case LaneHeroId.AllPassive: return AllPassiveProfile;
+                case LaneHeroId.BombPlanter: return BombPlanterProfile;
                 default: return MiravelProfile;
             }
         }

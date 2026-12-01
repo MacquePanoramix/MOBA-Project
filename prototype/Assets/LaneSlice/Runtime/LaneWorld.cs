@@ -19,10 +19,18 @@ namespace Moba.LaneSlice
         private readonly Mesh rangedMinionMesh;
         private readonly Mesh orbMesh;
         private readonly Mesh projectileMesh;
+        private readonly Mesh bombMesh;
+        private readonly Mesh barricadeMesh;
         private readonly Mesh ringMesh;
         private readonly Mesh quadMesh;
         private readonly Mesh ogreWConeMesh;
         private readonly Mesh swordQConeMesh;
+        private readonly Material bombAttachedMat;
+        private readonly Material bombDroppedMat;
+        private readonly Material barricadeAllyMat;
+        private readonly Material barricadeEnemyPendingMat;
+        private readonly Material barricadeEnemyPassedMat;
+        private readonly Material barricadeEnemyBlockedMat;
         private readonly List<Mesh> ownedMeshes = new List<Mesh>();
         private readonly List<Material> ownedMaterials = new List<Material>();
         private readonly List<AudioClip> ownedClips = new List<AudioClip>();
@@ -33,6 +41,8 @@ namespace Moba.LaneSlice
         private readonly Dictionary<int, EntityVisual> illusionVisuals = new Dictionary<int, EntityVisual>();
         private readonly Dictionary<int, GameObject> projVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, GameObject> orbVisuals = new Dictionary<int, GameObject>();
+        private readonly Dictionary<int, GameObject> bombVisuals = new Dictionary<int, GameObject>();
+        private readonly Dictionary<int, GameObject> barricadeVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, GameObject> wardVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, GameObject> shrineVisuals = new Dictionary<int, GameObject>();
         private readonly Dictionary<string, (GameObject outer, GameObject inner, Material outerMat, Material innerMat)> majorObjVisuals =
@@ -54,6 +64,7 @@ namespace Moba.LaneSlice
 
         private readonly GameObject hoverRing;
         private readonly GameObject swordMarkRing;
+        private readonly GameObject previewWallObj;
 
         private readonly AudioSource sfxSource;
         private readonly AudioClip sfxSwordLight;
@@ -92,6 +103,10 @@ namespace Moba.LaneSlice
             public Material passiveBurnMat;
             public GameObject passiveAwakenRing;
             public Material passiveAwakenMat;
+            public GameObject bombERing;
+            public Material bombEMat;
+            public GameObject bombWMarker;
+            public Material bombWMat;
             public readonly List<Material> ownedMats = new List<Material>();
         }
 
@@ -202,6 +217,8 @@ namespace Moba.LaneSlice
             rangedMinionMesh = BuildMinionMesh(ranged: true);
             orbMesh = BuildOrbMesh();
             projectileMesh = BuildProjectileMesh();
+            bombMesh = BuildProjectileMesh();
+            barricadeMesh = BuildBarricadeBoxMesh();
             ringMesh = BuildRingMesh(0.85f, 1.0f, 28);
             quadMesh = BuildForwardBeamMesh();
             ogreWConeMesh = BuildConeMesh(0.15f, 16);
@@ -210,10 +227,25 @@ namespace Moba.LaneSlice
             ownedMeshes.Add(rangedMinionMesh);
             ownedMeshes.Add(orbMesh);
             ownedMeshes.Add(projectileMesh);
+            ownedMeshes.Add(bombMesh);
+            ownedMeshes.Add(barricadeMesh);
             ownedMeshes.Add(ringMesh);
             ownedMeshes.Add(quadMesh);
             ownedMeshes.Add(ogreWConeMesh);
             ownedMeshes.Add(swordQConeMesh);
+
+            Material CacheMat(Color c)
+            {
+                var m = new Material(spritesDefaultShader) { color = c };
+                ownedMaterials.Add(m);
+                return m;
+            }
+            bombAttachedMat = CacheMat(new Color(1.0f, 0.45f, 0.14f, 0.96f));
+            bombDroppedMat = CacheMat(new Color(1.0f, 0.78f, 0.22f, 0.94f));
+            barricadeAllyMat = CacheMat(new Color(0.28f, 0.72f, 0.96f, 0.50f));
+            barricadeEnemyPendingMat = CacheMat(new Color(0.95f, 0.56f, 0.20f, 0.76f));
+            barricadeEnemyPassedMat = CacheMat(new Color(0.45f, 0.92f, 0.58f, 0.34f));
+            barricadeEnemyBlockedMat = CacheMat(new Color(0.94f, 0.24f, 0.20f, 0.92f));
 
             if (buildEnvironment)
             {
@@ -230,6 +262,9 @@ namespace Moba.LaneSlice
 
             swordMarkRing = CreateUnlitMesh("SwordMarkRing", ringMesh, new Color(0.95f, 0.22f, 0.25f, 0.90f));
             swordMarkRing.SetActive(false);
+
+            previewWallObj = CreateUnlitMesh("PreviewWallObj", barricadeMesh, new Color(0.32f, 0.36f, 0.42f, 0.96f));
+            previewWallObj.SetActive(false);
 
             if (enableAudio && !Application.isBatchMode)
             {
@@ -252,6 +287,17 @@ namespace Moba.LaneSlice
             if (root != null && root.gameObject.activeSelf != active)
             {
                 root.gameObject.SetActive(active);
+            }
+        }
+
+        public void SetPreviewWallVisual(bool active, Vector2 center, Vector2 size)
+        {
+            if (previewWallObj == null) return;
+            previewWallObj.SetActive(active);
+            if (active)
+            {
+                previewWallObj.transform.position = worldOffset + new Vector3(center.x, 0f, center.y);
+                previewWallObj.transform.localScale = new Vector3(size.x, 1.45f, size.y);
             }
         }
 
@@ -366,11 +412,15 @@ namespace Moba.LaneSlice
                 if (t.shieldRing) t.shieldRing.SetActive(false);
                 if (t.passiveBurnRing) t.passiveBurnRing.SetActive(false);
                 if (t.passiveAwakenRing) t.passiveAwakenRing.SetActive(false);
+                if (t.bombERing) t.bombERing.SetActive(false);
+                if (t.bombWMarker) t.bombWMarker.SetActive(false);
             }
             foreach (var kv in minionVisuals) if (kv.Value.go) Object.Destroy(kv.Value.go);
             foreach (var kv in illusionVisuals) if (kv.Value.go) Object.Destroy(kv.Value.go);
             foreach (var kv in projVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in orbVisuals) if (kv.Value) Object.Destroy(kv.Value);
+            foreach (var kv in bombVisuals) if (kv.Value) Object.Destroy(kv.Value);
+            foreach (var kv in barricadeVisuals) if (kv.Value) Object.Destroy(kv.Value);
             ClearAllMonsterVisuals();
             foreach (var kv in wardVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in shrineVisuals) if (kv.Value) Object.Destroy(kv.Value);
@@ -383,6 +433,8 @@ namespace Moba.LaneSlice
             illusionVisuals.Clear();
             projVisuals.Clear();
             orbVisuals.Clear();
+            bombVisuals.Clear();
+            barricadeVisuals.Clear();
             monsterVisuals.Clear();
             wardVisuals.Clear();
             shrineVisuals.Clear();
@@ -431,6 +483,10 @@ namespace Moba.LaneSlice
                 if (kv.Value.wardRing) Object.Destroy(kv.Value.wardRing);
                 if (kv.Value.curseRing) Object.Destroy(kv.Value.curseRing);
                 if (kv.Value.shieldRing) Object.Destroy(kv.Value.shieldRing);
+                if (kv.Value.passiveBurnRing) Object.Destroy(kv.Value.passiveBurnRing);
+                if (kv.Value.passiveAwakenRing) Object.Destroy(kv.Value.passiveAwakenRing);
+                if (kv.Value.bombERing) Object.Destroy(kv.Value.bombERing);
+                if (kv.Value.bombWMarker) Object.Destroy(kv.Value.bombWMarker);
                 for (int m = 0; m < kv.Value.ownedMats.Count; m++)
                 {
                     if (kv.Value.ownedMats[m]) Object.Destroy(kv.Value.ownedMats[m]);
@@ -440,6 +496,8 @@ namespace Moba.LaneSlice
             foreach (var kv in illusionVisuals) if (kv.Value.go) Object.Destroy(kv.Value.go);
             foreach (var kv in projVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in orbVisuals) if (kv.Value) Object.Destroy(kv.Value);
+            foreach (var kv in bombVisuals) if (kv.Value) Object.Destroy(kv.Value);
+            foreach (var kv in barricadeVisuals) if (kv.Value) Object.Destroy(kv.Value);
             ClearAllMonsterVisuals();
             foreach (var kv in wardVisuals) if (kv.Value) Object.Destroy(kv.Value);
             foreach (var kv in shrineVisuals) if (kv.Value) Object.Destroy(kv.Value);
@@ -459,6 +517,8 @@ namespace Moba.LaneSlice
             illusionVisuals.Clear();
             projVisuals.Clear();
             orbVisuals.Clear();
+            bombVisuals.Clear();
+            barricadeVisuals.Clear();
             wardVisuals.Clear();
             shrineVisuals.Clear();
             majorObjVisuals.Clear();
@@ -814,6 +874,75 @@ namespace Moba.LaneSlice
                     zoneVisuals[i].transform.localScale = new Vector3(z.radius, 1f, z.radius);
                 }
             }
+
+            // Delayed Bombs (attached & ground-dropped, FoW respecting)
+            var activeBombs = new HashSet<int>();
+            if (snap.bombs != null)
+            {
+                for (int i = 0; i < snap.bombs.Count; i++)
+                {
+                    BombSnap b = snap.bombs[i];
+                    bool vis = revealAll || !snap.isStandardMode || b.planterTeam == localTeam ||
+                        (localTeam == LaneTeam.Blue ? b.visibleToBlue : b.visibleToRed);
+                    activeBombs.Add(b.id);
+                    if (!bombVisuals.TryGetValue(b.id, out GameObject bGo))
+                    {
+                        bGo = new GameObject($"Bomb_{b.id}");
+                        bGo.transform.SetParent(root, false);
+                        bGo.AddComponent<MeshFilter>().sharedMesh = bombMesh;
+                        var bMr = bGo.AddComponent<MeshRenderer>();
+                        bMr.sharedMaterial = b.dropped ? bombDroppedMat : bombAttachedMat;
+                        bMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        bMr.receiveShadows = false;
+                        bombVisuals[b.id] = bGo;
+                    }
+                    bGo.SetActive(vis);
+                    var bRend = bGo.GetComponent<MeshRenderer>();
+                    if (bRend) bRend.sharedMaterial = b.dropped ? bombDroppedMat : bombAttachedMat;
+                    float urgency = b.maxDuration > 0.1f ? (1f - Mathf.Clamp01(b.timeLeft / b.maxDuration)) : 0f;
+                    float pulse = b.timeLeft <= 3.0f ? (1f + 0.25f * Mathf.Abs(Mathf.Sin(Time.time * 12f))) : 1f;
+                    bGo.transform.position = ToWorld(b.x, b.y, b.dropped ? 0.35f : 1.55f);
+                    bGo.transform.localScale = Vector3.one * ((b.dropped ? 1.35f : 1.05f + 0.30f * urgency) * pulse);
+                }
+            }
+            CleanupStaleGameObjects(bombVisuals, activeBombs);
+
+            // R Barricades (team-aware and individual pass/fail visuals)
+            var activeBars = new HashSet<int>();
+            int viewerHeroId = localActorHeroId > 0 ? localActorHeroId : (localHero != null ? localHero.id : 0);
+            if (snap.barricades != null)
+            {
+                for (int i = 0; i < snap.barricades.Count; i++)
+                {
+                    BarricadeSnap bar = snap.barricades[i];
+                    activeBars.Add(bar.id);
+                    if (!barricadeVisuals.TryGetValue(bar.id, out GameObject barGo))
+                    {
+                        barGo = new GameObject($"Barricade_{bar.id}");
+                        barGo.transform.SetParent(root, false);
+                        barGo.AddComponent<MeshFilter>().sharedMesh = barricadeMesh;
+                        var mr = barGo.AddComponent<MeshRenderer>();
+                        mr.sharedMaterial = barricadeAllyMat;
+                        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        mr.receiveShadows = false;
+                        barricadeVisuals[bar.id] = barGo;
+                    }
+                    Material useMat = barricadeAllyMat;
+                    if (bar.team != localTeam)
+                    {
+                        if (ContainsHeroId(bar.passedHeroIds, viewerHeroId)) useMat = barricadeEnemyPassedMat;
+                        else if (ContainsHeroId(bar.failedHeroIds, viewerHeroId)) useMat = barricadeEnemyBlockedMat;
+                        else useMat = barricadeEnemyPendingMat;
+                    }
+                    var barRend = barGo.GetComponent<MeshRenderer>();
+                    if (barRend) barRend.sharedMaterial = useMat;
+                    float yaw = Mathf.Atan2(bar.dirX, bar.dirY) * Mathf.Rad2Deg;
+                    barGo.transform.position = ToWorld(bar.x, bar.y, 0.02f);
+                    barGo.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+                    barGo.transform.localScale = new Vector3(bar.halfWidth * 2f, 1.35f, bar.halfThickness * 2f);
+                }
+            }
+            CleanupStaleGameObjects(barricadeVisuals, activeBars);
 
             // Dynamic trees (only touch GameObjects that flipped alive/stump state)
             if (treeVisuals.Count > 0)
@@ -1189,12 +1318,14 @@ namespace Moba.LaneSlice
                 tel.shieldRing = MakeTel($"ShieldRing_{h.id}", ringMesh, new Color(0.76f, 0.92f, 1f, 0.84f), out _);
                 tel.passiveBurnRing = MakeTel($"PassiveBurnRing_{h.id}", ringMesh, new Color(1f, 0.45f, 0.14f, 0.42f), out tel.passiveBurnMat);
                 tel.passiveAwakenRing = MakeTel($"PassiveAwakenRing_{h.id}", ringMesh, new Color(1f, 0.88f, 0.28f, 0.78f), out tel.passiveAwakenMat);
+                tel.bombERing = MakeTel($"BombERing_{h.id}", ringMesh, new Color(1f, 0.36f, 0.14f, 0.56f), out tel.bombEMat);
+                tel.bombWMarker = MakeTel($"BombWMarker_{h.id}", ringMesh, new Color(0.28f, 0.94f, 0.82f, 0.78f), out tel.bombWMat);
                 heroTelegraphs[h.id] = tel;
             }
 
             bool showBeam = false, showBeamOuter = false, showLaserBeam = false, showOgreW = false, showSwordQ = false, showRing = false;
             bool showAura = false, showDrain = false, showWard = false, showCurse = false, showShield = false, showCoward = false;
-            bool showPassiveBurn = false, showPassiveAwaken = false;
+            bool showPassiveBurn = false, showPassiveAwaken = false, showBombE = false, showBombW = false;
 
             if (visibleToLocal && tuning != null)
             {
@@ -1353,6 +1484,34 @@ namespace Moba.LaneSlice
                             : new Color(1f, 0.68f, 0.22f, 0.68f);
                     }
                 }
+
+                showBombE = h.heroId == LaneHeroId.BombPlanter && h.phase == LanePhase.Channeling && h.activeSlot == LaneAbilitySlot.E && h.bombERadius > 0.5f;
+                if (showBombE)
+                {
+                    float ePulse = 1f + 0.04f * Mathf.Sin(Time.time * 9f);
+                    tel.bombERing.transform.position = ToWorld(h.x, h.y, 0.055f);
+                    tel.bombERing.transform.localScale = new Vector3(h.bombERadius * ePulse, 1f, h.bombERadius * ePulse);
+                }
+
+                showBombW = h.heroId == LaneHeroId.BombPlanter && (h.bombWActive || h.bombWCanJump);
+                if (showBombW)
+                {
+                    if (h.bombWActive)
+                    {
+                        float corRad = tuning.bombWCorridorWidth;
+                        Vector3 anchor = ToWorld(h.bombWEdgeX != 0f || h.bombWEdgeY != 0f ? h.bombWEdgeX : h.x,
+                            h.bombWEdgeX != 0f || h.bombWEdgeY != 0f ? h.bombWEdgeY : h.y, 0.05f);
+                        tel.bombWMarker.transform.position = anchor;
+                        tel.bombWMarker.transform.localScale = new Vector3(corRad, 1f, corRad);
+                        if (tel.bombWMat != null) tel.bombWMat.color = new Color(1f, 0.78f, 0.24f, 0.74f);
+                    }
+                    else
+                    {
+                        tel.bombWMarker.transform.position = ToWorld(h.bombWPreviewLandX, h.bombWPreviewLandY, 0.07f);
+                        tel.bombWMarker.transform.localScale = Vector3.one * (0.72f + 0.08f * Mathf.Sin(Time.time * 6f));
+                        if (tel.bombWMat != null) tel.bombWMat.color = new Color(0.28f, 0.94f, 0.82f, 0.82f);
+                    }
+                }
             }
 
             tel.beam.SetActive(showBeam);
@@ -1369,6 +1528,8 @@ namespace Moba.LaneSlice
             tel.shieldRing.SetActive(showShield);
             tel.passiveBurnRing.SetActive(showPassiveBurn);
             tel.passiveAwakenRing.SetActive(showPassiveAwaken);
+            tel.bombERing.SetActive(showBombE);
+            tel.bombWMarker.SetActive(showBombW);
         }
 
         private static void AnimateMinionRig(EntityVisual v, float dt)
@@ -1683,6 +1844,42 @@ namespace Moba.LaneSlice
                     }
                 }
             }
+            else if (v.heroId == LaneHeroId.BombPlanter)
+            {
+                if (v.phase == LanePhase.BarricadeRun)
+                {
+                    float stride = Mathf.Sin(Time.time * 18f) * 38f;
+                    leftLegEuler = new Vector3(stride, 0f, 0f);
+                    rightLegEuler = new Vector3(-stride, 0f, 0f);
+                    bodyEuler = new Vector3(18f, 0f, 0f);
+                    rightArmEuler = new Vector3(-36f, 12f, -14f);
+                    leftArmEuler = new Vector3(-36f, -12f, 14f);
+                }
+                else if (v.phase == LanePhase.Casting && v.activeSlot == LaneAbilitySlot.W)
+                {
+                    float arc = Mathf.Sin(p * Mathf.PI);
+                    bodyPos.y += arc * 1.15f;
+                    bodyEuler = new Vector3(14f * arc, 0f, 0f);
+                    rightArmEuler = new Vector3(-62f * arc, 24f * arc, -24f * arc);
+                    leftArmEuler = new Vector3(-62f * arc, -24f * arc, 24f * arc);
+                }
+                else if (v.phase == LanePhase.Channeling && v.activeSlot == LaneAbilitySlot.E)
+                {
+                    float wave = Mathf.Sin(Time.time * 10f);
+                    bodyEuler = new Vector3(-6f, wave * 18f, 0f);
+                    rightArmEuler = new Vector3(-85f + wave * 18f, 14f, -20f);
+                    leftArmEuler = new Vector3(-85f - wave * 18f, -14f, 20f);
+                }
+                else if (v.phase == LanePhase.Windup)
+                {
+                    rightArmEuler = new Vector3(-52f * p, -10f * p, 0f);
+                }
+                else if (v.basicPunchTimer > 0f)
+                {
+                    float s = v.basicPunchTimer / 0.24f;
+                    rightArmEuler = new Vector3(Mathf.Lerp(-45f, 55f, 1f - s), 0f, 0f);
+                }
+            }
 
             float blend = 1f - Mathf.Exp(-20f * dt);
             if (r.bodyPivot)
@@ -1702,6 +1899,7 @@ namespace Moba.LaneSlice
             if (heroId == LaneHeroId.Swordsman) return new Vector3(0f, 0.50f, 0f);
             if (heroId == LaneHeroId.LaserShooter) return new Vector3(0f, 0.54f, 0f);
             if (heroId == LaneHeroId.AllPassive) return new Vector3(0f, 0.56f, 0f);
+            if (heroId == LaneHeroId.BombPlanter) return new Vector3(0f, 0.52f, 0f);
             return Vector3.zero;
         }
 
@@ -1939,6 +2137,41 @@ namespace Moba.LaneSlice
                     startS = 0.8f; endS = 2.6f; rise = 1.2f; duration = 0.65f;
                     TriggerShake(0.16f, 0.16f);
                     break;
+                case LaneEventKind.BombPlant:
+                    c = new Color(1f, 0.58f, 0.16f, 0.92f);
+                    startS = 0.45f; endS = 1.25f; duration = 0.34f;
+                    break;
+                case LaneEventKind.BombDetonate:
+                    c = new Color(1f, 0.32f, 0.12f, 0.98f);
+                    startS = 0.8f; endS = Mathf.Max(2.2f, ev.radius); duration = 0.52f;
+                    TriggerShake(0.24f, 0.20f);
+                    if (sfxSource && sfxOgreCentral) sfxSource.PlayOneShot(sfxOgreCentral, 0.85f);
+                    break;
+                case LaneEventKind.BombFarmExplosion:
+                    c = new Color(1f, 0.62f, 0.22f, 0.94f);
+                    startS = 0.6f; endS = Mathf.Max(1.8f, ev.radius); duration = 0.44f;
+                    if (sfxSource && sfxSwordHeavy) sfxSource.PlayOneShot(sfxSwordHeavy, 0.55f);
+                    break;
+                case LaneEventKind.BombDefuse:
+                    c = new Color(0.55f, 0.68f, 0.82f, 0.78f);
+                    startS = 0.7f; endS = 0.2f; rise = 0.9f; duration = 0.40f;
+                    break;
+                case LaneEventKind.BombQPush:
+                    c = new Color(1f, 0.76f, 0.30f, 0.88f);
+                    startS = 0.5f; endS = 1.6f; duration = 0.32f;
+                    break;
+                case LaneEventKind.BombWJump:
+                    c = new Color(0.32f, 0.96f, 0.82f, 0.86f);
+                    startS = 0.4f; endS = 1.4f; rise = 0.5f; duration = 0.36f;
+                    break;
+                case LaneEventKind.BarricadePlaced:
+                    c = new Color(0.95f, 0.66f, 0.24f, 0.86f);
+                    startS = 0.6f; endS = Mathf.Max(1.4f, ev.radius); duration = 0.38f;
+                    break;
+                case LaneEventKind.TimingCheckResult:
+                    c = ev.value > 0.5f ? new Color(0.36f, 1f, 0.56f, 0.92f) : new Color(1f, 0.30f, 0.26f, 0.88f);
+                    startS = 0.45f; endS = 1.25f; duration = 0.28f;
+                    break;
                 case LaneEventKind.WardPlaced:
                     c = new Color(0.95f, 0.88f, 0.35f, 0.90f);
                     startS = 0.4f; endS = 1.6f; duration = 0.40f;
@@ -2118,6 +2351,36 @@ namespace Moba.LaneSlice
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             mr.receiveShadows = false;
             return go;
+        }
+
+        private static bool ContainsHeroId(int[] ids, int heroId)
+        {
+            if (ids == null || heroId <= 0) return false;
+            for (int i = 0; i < ids.Length; i++)
+            {
+                if (ids[i] == heroId) return true;
+            }
+            return false;
+        }
+
+        private static Mesh BuildBarricadeBoxMesh()
+        {
+            var g = new DuelGeometry();
+            Vector3 p000 = new Vector3(-0.5f, 0f, -0.5f);
+            Vector3 p100 = new Vector3(0.5f, 0f, -0.5f);
+            Vector3 p101 = new Vector3(0.5f, 0f, 0.5f);
+            Vector3 p001 = new Vector3(-0.5f, 0f, 0.5f);
+            Vector3 p010 = new Vector3(-0.5f, 1f, -0.5f);
+            Vector3 p110 = new Vector3(0.5f, 1f, -0.5f);
+            Vector3 p111 = new Vector3(0.5f, 1f, 0.5f);
+            Vector3 p011 = new Vector3(-0.5f, 1f, 0.5f);
+            Color c = Color.white;
+            g.Quad(p010, p110, p111, p011, Vector3.up, c);
+            g.Quad(p000, p010, p110, p100, Vector3.back, c);
+            g.Quad(p101, p111, p011, p001, Vector3.forward, c);
+            g.Quad(p001, p011, p010, p000, Vector3.left, c);
+            g.Quad(p100, p110, p111, p101, Vector3.right, c);
+            return g.Bake("BarricadeBoxMesh");
         }
     }
 }

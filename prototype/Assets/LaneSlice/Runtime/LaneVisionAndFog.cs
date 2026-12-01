@@ -247,6 +247,22 @@ namespace Moba.LaneSlice
             if (target.phase == LanePhase.Dead) return false;
             if (target.invisible && !IsPointUnderTrueSight(viewerTeam, target.motor.Position)) return false;
 
+            // Approved mechanic: Bomb Planter E (Provocation) reveals his position to nearby enemies through ordinary FoW
+            if (target.heroId == LaneHeroId.BombPlanter && target.phase == LanePhase.Channeling && target.activeSlot == LaneAbilitySlot.E)
+            {
+                float provokeRad = tuning.bombERadiusFormula.Evaluate(Mathf.Max(1, target.rankE), target.intelligence) + 2.5f;
+                float rSq = provokeRad * provokeRad;
+                for (int i = 0; i < heroes.Count; i++)
+                {
+                    HeroState viewer = heroes[i];
+                    if (viewer.team == viewerTeam && viewer.phase != LanePhase.Dead &&
+                        (viewer.motor.Position - target.motor.Position).sqrMagnitude <= rSq)
+                    {
+                        return true;
+                    }
+                }
+            }
+
             bool inBush = map.IsInsideBush(target.motor.Position, out int bushId);
             bool revealed = target.bushRevealTimer > 0f;
             return IsPointVisibleToTeam(viewerTeam, target.motor.Position, inBush, bushId, revealed);

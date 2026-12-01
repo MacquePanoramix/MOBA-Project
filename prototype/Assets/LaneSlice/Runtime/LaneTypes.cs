@@ -17,6 +17,7 @@ namespace Moba.LaneSlice
         Swordsman = 2,
         LaserShooter = 3,
         AllPassive = 4,
+        BombPlanter = 5,
     }
 
     public enum LaneOrderKind : byte
@@ -50,6 +51,7 @@ namespace Moba.LaneSlice
         DevResetCooldowns = 26,
         DevSpawnWave = 27,
         DevSpawnObjective = 28,
+        TimingCheck = 29,
     }
 
     public enum LaneStructureKind : byte
@@ -73,6 +75,7 @@ namespace Moba.LaneSlice
         ExecuteDash = 6,
         Dead = 7,
         Recalling = 8,
+        BarricadeRun = 9,
     }
 
     public enum LaneAbilitySlot : byte
@@ -147,6 +150,20 @@ namespace Moba.LaneSlice
         PassiveBurnPulse = 42,
         PassiveAwakening = 43,
         AllPassiveBasicPunch = 44,
+        BombPlant = 45,
+        BombDetonate = 46,
+        BombDefuse = 47,
+        BombFarmExplosion = 48,
+        BombQPush = 49,
+        BombWJump = 50,
+        BarricadePlaced = 51,
+        TimingCheckResult = 52,
+    }
+
+    public enum TimingCheckKind : byte
+    {
+        PlanterBarricade = 0,
+        EnemyCrossBarricade = 1,
     }
 
     public enum HeroResourceKind : byte
@@ -331,6 +348,7 @@ namespace Moba.LaneSlice
                 case LaneHeroId.Swordsman: return "Swordsman";
                 case LaneHeroId.LaserShooter: return "Laser";
                 case LaneHeroId.AllPassive: return "All-Passive";
+                case LaneHeroId.BombPlanter: return "Bomber";
                 default: return hero.ToString();
             }
         }
@@ -344,6 +362,7 @@ namespace Moba.LaneSlice
                 case LaneHeroId.Swordsman: return "Old Man Swordsman";
                 case LaneHeroId.LaserShooter: return "Chain Laser Shooter";
                 case LaneHeroId.AllPassive: return "All-Passive Hero";
+                case LaneHeroId.BombPlanter: return "Bomb Planter";
                 default: return hero.ToString();
             }
         }
@@ -362,6 +381,8 @@ namespace Moba.LaneSlice
                     return "Ranged Laser • Unlimited Bounces + Stacks • Q INT-Speed Beam • W Bounded/Sqrt Overlapping Slow • E Step-Back Decoy • R Moving Beam";
                 case LaneHeroId.AllPassive:
                     return "Resourceless Melee Fighter • 4 Passive Buffs → Awakened State";
+                case LaneHeroId.BombPlanter:
+                    return "Mana Tech • 30s Delayed Bombs & Chain Farm • Q Mutual Push • W Free Wall Hop • E Item-HP Provoke • R Barricades";
                 default:
                     return string.Empty;
             }
@@ -872,6 +893,61 @@ namespace Moba.LaneSlice
         public float allPassiveAwakenTenacity = 0.25f;
         public float allPassiveAwakenAmp = 0.50f;
         public StatFormula allPassiveAwakenDurationFormula = new StatFormula(6.0f, 0f, ScalingCurve.Linear, 0.06f, 0f);
+
+        // Hero 6: Bomb Planter (Provisional / Experimental Values; approved scaling curve families only)
+        public float bombPlanterSpeed = 3.95f;
+        public float bombPlanterTurnRate = 560f;
+        public float bombPlanterBasicRange = 2.25f;
+        public float bombPlanterBasicWindup = 0.22f;
+        public float bombPlanterBasicRecover = 0.58f;
+
+        public float bombPlanterBaseMana = 310f;
+        public float bombPlanterManaPerLevel = 28f;
+        public float bombPlanterBaseManaRegen = 2.4f;
+        public float bombPlanterManaRegenPerLevel = 0.22f;
+        public float bombQManaBase = 40f;
+        public float bombQManaPerRank = 6f;
+        public float bombEManaBase = 45f;
+        public float bombEManaPerRank = 8f;
+        public float bombRManaBase = 95f;
+        public float bombRManaPerRank = 15f;
+
+        public float bombDelaySeconds = 30.0f;
+        public StatFormula bombDamageFormula = new StatFormula(38f, 0f, ScalingCurve.Linear, 1.15f);
+        public StatFormula bombRadiusFormula = new StatFormula(2.60f, 0f, ScalingCurve.Diminishing, 2.40f, 65f);
+        public StatFormula bombFarmDamageFormula = new StatFormula(28f, 0f, ScalingCurve.Linear, 0.72f);
+        public StatFormula bombFarmRadiusFormula = new StatFormula(2.45f, 0f, ScalingCurve.Diminishing, 2.05f, 65f);
+
+        public float bombQCastRange = 2.65f;
+        public float bombQCooldown = 8.5f;
+        public StatFormula bombQDamageFormula = new StatFormula(28f, 8f, ScalingCurve.Linear, 0.55f);
+        public StatFormula bombQEnemyPushFormula = new StatFormula(2.20f, 0.25f, ScalingCurve.Diminishing, 2.80f, 65f);
+        public StatFormula bombQSelfPushFormula = new StatFormula(1.90f, 0.22f, ScalingCurve.Diminishing, 2.50f, 65f);
+
+        public float bombWApproachRange = 2.45f;
+        public float bombWCorridorWidth = 2.85f;
+        public float bombWMaxCorridorReach = 9.5f;
+        public float bombWCooldown = 12.0f;
+        public StatFormula bombWMaxThicknessFormula = new StatFormula(5.20f, 0.20f, ScalingCurve.Diminishing, 3.00f, 65f);
+        public StatFormula bombWJumpSpeedFormula = new StatFormula(11.5f, 0.50f, ScalingCurve.Diminishing, 14.5f, 60f);
+        public StatFormula bombWDurationFormula = new StatFormula(4.5f, 0.45f, ScalingCurve.Linear, 0.055f);
+
+        public float bombECooldown = 14.0f;
+        public StatFormula bombEAmpPerSecFormula = new StatFormula(0.14f, 0.03f, ScalingCurve.Linear, 0.0035f);
+        public StatFormula bombERadiusFormula = new StatFormula(8.5f, 0.40f, ScalingCurve.Diminishing, 6.5f, 70f);
+        public StatFormula bombEMaxDurationFormula = new StatFormula(2.20f, 0.25f, ScalingCurve.Linear, 0.0040f);
+
+        public float bombRRunDuration = 2.60f;
+        public float bombRCooldown = 48.0f;
+        public StatFormula bombRBarricadeWidthFormula = new StatFormula(3.00f, 0f, ScalingCurve.Diminishing, 2.60f, 65f);
+        public StatFormula bombRBarricadeLifespanFormula = new StatFormula(4.5f, 0f, ScalingCurve.Linear, 0.045f);
+        public float bombRStreakLifespanBonus = 0.25f;
+        public float bombRCheckSweetStart = 0.50f;
+        public float bombRCheckSweetEnd = 0.84f;
+        public float bombBarricadeCrossCheckDuration = 0.48f;
+        public float bombBarricadeCrossSweetStart = 0.44f;
+        public float bombBarricadeCrossSweetEnd = 0.86f;
+        public float bombBarricadeHalfThickness = 0.42f;
     }
 
     [Serializable]
@@ -1100,6 +1176,23 @@ namespace Moba.LaneSlice
         public float passiveAwakenMaxDuration;
         public float lifesteal;
         public float tenacity;
+
+        // v0.5.0 Stage 3 Hero 6 (Bomb Planter) Telemetry
+        public float itemBonusHp;
+        public int activeOwnedBombCount;
+        public bool bombWActive;
+        public bool bombWJumping;
+        public float bombWTimeLeft;
+        public float bombWMaxDuration;
+        public bool bombWCanJump;
+        public float bombWPreviewLandX;
+        public float bombWPreviewLandY;
+        public float bombWOriginX;
+        public float bombWOriginY;
+        public float bombWEdgeX;
+        public float bombWEdgeY;
+        public float bombERadius;
+        public int bombRStreak;
     }
 
     [Serializable]
@@ -1338,6 +1431,58 @@ namespace Moba.LaneSlice
     }
 
     [Serializable]
+    public sealed class BombSnap
+    {
+        public int id;
+        public int planterHeroId;
+        public LaneTeam planterTeam;
+        public int carrierHeroId;
+        public bool dropped;
+        public float x;
+        public float y;
+        public float timeLeft;
+        public float maxDuration;
+        public float radius;
+        public float baseDamage;
+        public float ampBonus;
+        public bool visibleToBlue = true;
+        public bool visibleToRed = true;
+    }
+
+    [Serializable]
+    public sealed class BarricadeSnap
+    {
+        public int id;
+        public int ownerHeroId;
+        public LaneTeam team;
+        public float x;
+        public float y;
+        public float dirX;
+        public float dirY;
+        public float halfWidth;
+        public float halfThickness;
+        public float timeLeft;
+        public float maxDuration;
+        public int[] passedHeroIds;
+        public int[] failedHeroIds;
+    }
+
+    [Serializable]
+    public sealed class TimingCheckSnap
+    {
+        public int id;
+        public int actorHeroId;
+        public LaneTeam actorTeam;
+        public TimingCheckKind kind;
+        public int barricadeId;
+        public float elapsed;
+        public float duration;
+        public float sweetStart;
+        public float sweetEnd;
+        public int streakCount;
+    }
+
+    [Serializable]
     public sealed class LaneSnapshot
     {
         public int tick;
@@ -1362,6 +1507,9 @@ namespace Moba.LaneSlice
         public List<WardSnap> wards = new List<WardSnap>();
         public List<RiverShrineSnap> riverShrines = new List<RiverShrineSnap>();
         public List<MajorObjectiveSnap> majorObjectives = new List<MajorObjectiveSnap>();
+        public List<BombSnap> bombs = new List<BombSnap>();
+        public List<BarricadeSnap> barricades = new List<BarricadeSnap>();
+        public List<TimingCheckSnap> timingChecks = new List<TimingCheckSnap>();
         public float blueSiegeBuffTimer;
         public float redSiegeBuffTimer;
         public string nextWandererHalf = string.Empty;

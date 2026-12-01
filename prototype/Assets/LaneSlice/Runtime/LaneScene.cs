@@ -186,6 +186,7 @@ namespace Moba.LaneSlice
                     else if (hk == "swordsman" || hk == "sword") localPick = LaneHeroId.Swordsman;
                     else if (hk == "laser" || hk == "lasershooter") localPick = LaneHeroId.LaserShooter;
                     else if (hk == "allpassive" || hk == "passive") localPick = LaneHeroId.AllPassive;
+                    else if (hk == "bombplanter" || hk == "bomber" || hk == "bomb") localPick = LaneHeroId.BombPlanter;
                     else localPick = LaneHeroId.Ogre;
                     if (lobbyRoster.Count > 0) lobbyRoster[0].heroId = localPick;
                 }
@@ -289,7 +290,7 @@ namespace Moba.LaneSlice
         public void CycleRosterSlotHero(int slotIdx)
         {
             if (slotIdx < 0 || slotIdx >= lobbyRoster.Count) return;
-            lobbyRoster[slotIdx].heroId = (LaneHeroId)(((int)lobbyRoster[slotIdx].heroId + 1) % 5);
+            lobbyRoster[slotIdx].heroId = (LaneHeroId)(((int)lobbyRoster[slotIdx].heroId + 1) % 6);
             if (slotIdx == 0 && lobbyRoster[0].control == RosterControlKind.Human) localPick = lobbyRoster[0].heroId;
         }
 
@@ -945,6 +946,14 @@ namespace Moba.LaneSlice
             if (IsCommandHeld(ControlCommand.CenterCamera, checkAvailable: false) && latestSnap != null)
             {
                 world.CenterCameraOnHero(FindLocalHero(latestSnap));
+            }
+            if (WasCommandPressed(ControlCommand.TimingCheck, checkAvailable: false))
+            {
+                IssueLocalOrder(new LaneOrder
+                {
+                    team = localTeam,
+                    kind = LaneOrderKind.TimingCheck,
+                });
             }
             if (hud.IsDraggingMinimap)
             {

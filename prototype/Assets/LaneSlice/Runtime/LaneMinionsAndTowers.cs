@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Moba.MovementLab;
 using UnityEngine;
@@ -489,6 +490,7 @@ namespace Moba.LaneSlice
                             TurnRate = tuning.luisTurnRate,
                             TurnSlowdownAngle = 90f,
                         });
+                        ResolveBarricadeCollisionForIllusion(ill);
                         if (!ill.motor.IsMoving || Vector2.Distance(ill.motor.Position, ill.dest) <= 0.12f)
                         {
                             ill.motor.Stop();
@@ -690,10 +692,11 @@ namespace Moba.LaneSlice
                 }
 
                 m.windingUp = false;
-                Vector2 dest = map.NearestWalkable(tPos, BlueMainAlive(), RedMainAlive());
+                Func<Vector2, bool> minionBarBlock = GetTeamBarricadeBlocker(m.team);
+                Vector2 dest = map.NearestWalkable(tPos, BlueMainAlive(), RedMainAlive(), minionBarBlock);
                 if (!m.motor.IsMoving || Vector2.Distance(m.motor.Destination, dest) > 1.0f)
                 {
-                    map.SetMotorDestination(m.motor, dest, BlueMainAlive(), RedMainAlive());
+                    map.SetMotorDestination(m.motor, dest, BlueMainAlive(), RedMainAlive(), minionBarBlock);
                 }
 
                 float speed = tuning.minionSpeed * (m.kind == MinionKind.Catapult ? 0.94f : 1f) *
@@ -706,6 +709,7 @@ namespace Moba.LaneSlice
                     TurnRate = 360f,
                     TurnSlowdownAngle = 85f,
                 });
+                ResolveBarricadeCollisionForMinion(m);
             }
         }
 

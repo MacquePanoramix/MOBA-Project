@@ -454,6 +454,9 @@ namespace Moba.LaneSlice
                 case LaneHeroId.AllPassive:
                     BuildAllPassiveGuide(g, t, live);
                     break;
+                case LaneHeroId.BombPlanter:
+                    BuildBombPlanterGuide(g, t, live);
+                    break;
             }
 
             for (int i = 0; i < g.Cards.Count; i++)
@@ -462,7 +465,7 @@ namespace Moba.LaneSlice
             }
 
             g.RuleLines.Add($"<color={ColInt}><b>Zero Free Attribute Stats:</b></color> <color={ColStr}>STR</color>, <color={ColAgi}>AGI</color>, and <color={ColInt}>INT</color> start at <b>0</b> and only affect abilities or items that explicitly scale with them.");
-            g.RuleLines.Add($"<color={ColMana}><b>Shared Hero Resource System (Mana vs Resourceless):</b></color> Miravel & Chain Laser spend <b>Mana</b> (natural regen stays active inside & outside combat; <b>Resource Cost Reduction</b> uses Bounded diminishing returns strictly below 100%). Ogre & Old Man Swordsman are intentionally <b>Resourceless</b>.");
+            g.RuleLines.Add($"<color={ColMana}><b>Shared Hero Resource System (Mana vs Resourceless):</b></color> Miravel, Chain Laser, and Bomb Planter spend <b>Mana</b> (Bomb Planter [W] is always free; RCR uses Bounded diminishing returns <100%). Ogre, Swordsman, and All-Passive Hero are <b>Resourceless</b>.");
             g.RuleLines.Add($"<color={ColAgi}><b>Global Attack Speed (Unbounded diminishing → Inverse duration):</b></color> Effective AS = <b>sqrt(1 + {F(t.attackSpeedCurveK, "0.##")} × Bonus AS)</b> (+30% AS → {F(LaneTuning.EffectiveAttackSpeed(0.30f, t.attackSpeedCurveK), "0.00")}x, +120% → {F(LaneTuning.EffectiveAttackSpeed(1.20f, t.attackSpeedCurveK), "0.00")}x, no hard cap). Governs basic attacks, Swordsman strikes, Ogre ability recovery, & Chain Laser [R] procs.");
             g.RuleLines.Add($"<color={ColAgi}><b>The Coward's Shield (1200g):</b></color> +46 Arm, +28 MR, +28 AGI • Sustained retreat velocity away from a recent hero attacker ({F(t.cowardShieldMemorySeconds, "0.0")}s) builds {FormatPrettyFormula(t.cowardShieldResistFormula, ColCc, "AGI", ColAgi, " Arm/MR", maxRanks: 1)}; {F(t.cowardShieldGraceSeconds, "0.00")}s grace holds on brief stops/stuns; fades in {F(t.cowardShieldStopDecaySeconds, "0.0")}s stopped or {F(t.cowardShieldPursuitDecaySeconds, "0.00")}s pursuing.");
             g.RuleLines.Add($"<color={ColHeal}><b>Kindred Censer (720g) & Colossus Pauldron (1360g):</b></color> Kindred Censer emits +{F(2.2f, "0.0")} × HealPower HP/s within {F(t.kindredAuraRadius, "0.0")}u for allies on <b>any</b> hero; Colossus triggers when its owner inflicts Stun/Knockback or drops <45% HP.");
@@ -1337,6 +1340,135 @@ namespace Moba.LaneSlice
                 float ad = t.allPassiveRAdFormula.Evaluate(r, live.strength) * amp;
                 float dur = t.allPassiveRDurationFormula.Evaluate(r, live.intelligence);
                 ult.LiveLine = $"<color={ColLive}>Now ({RankTag(live.rankR)}): +{F(ad, "0.0")} AD • {F(dur, "0.1")}s on takedown</color>";
+            }
+            g.Cards.Add(ult);
+        }
+
+        private static void BuildBombPlanterGuide(HeroGuideData g, LaneTuning t, HeroSnap live)
+        {
+            var passive = new AbilityCardData
+            {
+                Slot = LaneAbilitySlot.None,
+                KeyBadge = "PASSIVE",
+                Name = "Delayed Bombs & Chain Farming",
+                MetaRight = $"Mana Caster • {F(t.bombDelaySeconds, "0")}s Fuse (Fixed)",
+                PlainDescription = $"Basic attacks against enemy heroes deal 0 inherent immediate damage, trigger eligible on-hit items, and attach an independent delayed physical bomb ({F(t.bombDelaySeconds, "0")}s). If the carrier dies, bombs drop on the ground preserving timer and E amp; Bomb Planter's death defuses all his pending bombs. Last-hitting enemy minions or ordinary monsters triggers unlimited-chain Farming Explosions (1 per unit, 0 structure damage; excludes Major Objectives).",
+                PracticalTip = "Weaken waves or monsters before finishing one to chain-detonate the entire pack. Stack AD for bomb damage, INT for AoE radius, and AS to plant rapidly.",
+            };
+            AddFact(passive, "Bomb Damage", "Physical Ability dmg (Linear AD, snapshotted)", ColAd);
+            AddFact(passive, "Explosion Radius", $"{F(t.bombRadiusFormula.baseValue, "0.2")}u base (+Bounded INT)", ColInt);
+            AddFact(passive, "Fuse Delay", $"{F(t.bombDelaySeconds, "0")}s (Fixed • Cannot be cleansed)", ColCc);
+            AddFact(passive, "Chain Farming", "Minion & ordinary monster kills explode (Linear AD, Bounded INT)", ColAd);
+            AddScalingRow(passive, "Attack Damage", ColAd, "Bomb & farming physical damage", "Linear", FormatFormula(t.bombDamageFormula, "AD", "", maxRanks: 1));
+            AddScalingRow(passive, "INT", ColInt, "Bomb & farming explosion radius", "Bounded diminishing", FormatFormula(t.bombRadiusFormula, "INT", "u", maxRanks: 1));
+            AddScalingRow(passive, "Attack Speed", ColAgi, "Faster bomb planting via Global EffAS", "Unbounded + Inverse", "Windup+Rec / EffAS");
+            passive.MathLines.Add($"BombDmg = {FormatExactMath(t.bombDamageFormula, "AD", maxRanks: 1)} | Radius = {FormatExactMath(t.bombRadiusFormula, "INT", "u", maxRanks: 1)}");
+            passive.MathLines.Add($"FarmDmg = {FormatExactMath(t.bombFarmDamageFormula, "AD", maxRanks: 1)} | FarmRadius = {FormatExactMath(t.bombFarmRadiusFormula, "INT", "u", maxRanks: 1)}");
+            if (live != null)
+            {
+                float bDmg = t.bombDamageFormula.Evaluate(1, live.attackDamage);
+                float bRad = t.bombRadiusFormula.Evaluate(1, live.intelligence);
+                passive.LiveLine = $"<color={ColLive}>Now: {F(bDmg)} bomb dmg • {F(bRad, "0.2")}u radius • Active bombs: {live.activeOwnedBombCount}</color>";
+            }
+            g.Cards.Add(passive);
+
+            var q = new AbilityCardData
+            {
+                Slot = LaneAbilitySlot.Q,
+                KeyBadge = "Q",
+                Name = "Mutual Displacement",
+                MetaRight = $"Fixed {F(t.bombQCastRange, "0.2")}u Range • CD {F(t.bombQCooldown, "0.1")}s",
+                PlainDescription = "Pushes off an adjacent hostile unit (prioritizes nearest hostile hero/illusion to cursor, else nearest minion/monster; excludes structures/wards), dealing light physical damage while knocking the target away and propelling Bomb Planter in the opposite direction. Root blocks self-push; clamped to W corridor.",
+                PracticalTip = "Plant bombs up close, then Q off the frontline to create space or bounce across a W corridor without leaving the wall.",
+            };
+            AddFact(q, "Physical Damage", FormatRankProgressionOnly(t.bombQDamageFormula) + " + Linear STR", ColAd);
+            AddFact(q, "Enemy Knockback", $"{F(t.bombQEnemyPushFormula.baseValue, "0.1")}u+ (Bounded STR)", ColStr);
+            AddFact(q, "Self Push", $"{F(t.bombQSelfPushFormula.baseValue, "0.1")}u+ (Bounded AGI)", ColAgi);
+            AddFact(q, "Mana / Cooldown", $"{F(t.bombQManaBase)}+{F(t.bombQManaPerRank)}/rk • CD {F(t.bombQCooldown, "0.1")}s × AH", ColMana);
+            AddScalingRow(q, "STR", ColStr, "Light physical damage & enemy knockback", "Linear / Bounded", FormatFormula(t.bombQEnemyPushFormula, "STR", "u"));
+            AddScalingRow(q, "AGI", ColAgi, "Self-displacement distance", "Bounded diminishing", FormatFormula(t.bombQSelfPushFormula, "AGI", "u"));
+            AddScalingRow(q, "Ability Haste", ColInt, "Cooldown reduction", "Inverse", "CD = Base × 100 / (100 + AH)");
+            q.MathLines.Add($"Dmg = {FormatExactMath(t.bombQDamageFormula, "STR")} | EnemyPush = {FormatExactMath(t.bombQEnemyPushFormula, "STR", "u")} | SelfPush = {FormatExactMath(t.bombQSelfPushFormula, "AGI", "u")}");
+            if (live != null)
+            {
+                int r = Mathf.Max(1, live.rankQ);
+                q.LiveLine = $"<color={ColLive}>Now ({RankTag(live.rankQ)}): {F(t.bombQDamageFormula.Evaluate(r, live.strength))} dmg • Push {F(t.bombQEnemyPushFormula.Evaluate(r, live.strength), "0.2")}u / Self {F(t.bombQSelfPushFormula.Evaluate(r, live.agility), "0.2")}u</color>";
+            }
+            g.Cards.Add(q);
+
+            var w = new AbilityCardData
+            {
+                Slot = LaneAbilitySlot.W,
+                KeyBadge = "W",
+                Name = "Temporary Wall Traversal",
+                MetaRight = $"0 Mana (FREE) • CD {F(t.bombWCooldown, "0.1")}s After Return",
+                PlainDescription = $"Approach an eligible wall polygon and press W to hop across (0 Mana). While on the opposite side, you are confined to a fixed {F(t.bombWCorridorWidth, "0.2")}u corridor along that wall's edge (cannot escape via Move, Q, R, or displacement) and can attack, cast, or press W again to return (auto-returns at timer end). Cooldown starts after returning.",
+                PracticalTip = "Hop a jungle wall for a free bomb-plant ambush or Provocation channel, then press W before the timer expires to snap back to safety.",
+            };
+            AddFact(w, "Resource Cost", "FREE (0 Mana entry & return, always)", ColMana);
+            AddFact(w, "Max Wall Thickness", $"{F(t.bombWMaxThicknessFormula.baseValue, "0.2")}u+ (Bounded AGI; ~6.2u ref)", ColAgi);
+            AddFact(w, "Corridor Duration", $"{F(t.bombWDurationFormula.baseValue, "0.1")}s+ (Linear INT)", ColInt);
+            AddFact(w, "Corridor Width", $"{F(t.bombWCorridorWidth, "0.2")}u (Fixed)", ColMuted);
+            AddScalingRow(w, "AGI", ColAgi, "Max traversable thickness & jump speed", "Bounded diminishing", FormatFormula(t.bombWMaxThicknessFormula, "AGI", "u"));
+            AddScalingRow(w, "INT", ColInt, "Opposite-side duration", "Linear", FormatFormula(t.bombWDurationFormula, "INT", "s"));
+            AddScalingRow(w, "Ability Haste", ColInt, "Cooldown after returning", "Inverse", "CD = Base × 100 / (100 + AH)");
+            w.MathLines.Add($"MaxThick = {FormatExactMath(t.bombWMaxThicknessFormula, "AGI", "u")} | JumpSpd = {FormatExactMath(t.bombWJumpSpeedFormula, "AGI", "u/s")} | Time = {FormatExactMath(t.bombWDurationFormula, "INT", "s")}");
+            if (live != null)
+            {
+                int r = Mathf.Max(1, live.rankW);
+                w.LiveLine = $"<color={ColLive}>Now ({RankTag(live.rankW)}): Thick {F(t.bombWMaxThicknessFormula.Evaluate(r, live.agility), "0.2")}u • Spd {F(t.bombWJumpSpeedFormula.Evaluate(r, live.agility), "0.1")}u/s • {F(t.bombWDurationFormula.Evaluate(r, live.intelligence), "0.1")}s across</color>";
+            }
+            g.Cards.Add(w);
+
+            var e = new AbilityCardData
+            {
+                Slot = LaneAbilitySlot.E,
+                KeyBadge = "E",
+                Name = "Provocation",
+                MetaRight = $"Channel (Bonus Item HP) • CD {F(t.bombECooldown, "0.1")}s",
+                PlainDescription = "Channels a stationary taunting animation (Mana charged on activation only) that reveals Bomb Planter through ordinary FoW to nearby enemies and continuously amplifies attached bombs carried by enemy heroes in radius (additive; never dropped bombs; amp survives interruption). Not forced CC. Survives damage/slows/roots; interrupted by stun, silence, displacement, Move/Stop, or casting another ability.",
+                PracticalTip = "Natural level Health does NOT lengthen E — buy bonus Health items like Titanstone or The Giant's Heart alongside INT if you want marathon channels.",
+            };
+            AddFact(e, "Bomb Amp/sec", "+14%+ additive/s (Linear INT)", ColInt);
+            AddFact(e, "Provocation Radius", $"{F(t.bombERadiusFormula.baseValue, "0.1")}u+ (Bounded INT)", ColInt);
+            AddFact(e, "Max Duration", $"{F(t.bombEMaxDurationFormula.baseValue, "0.1")}s+ (Linear Item Bonus HP ONLY)", ColHp);
+            AddFact(e, "Mana Cost", $"{F(t.bombEManaBase)}+{F(t.bombEManaPerRank)}/rk on activation only", ColMana);
+            AddScalingRow(e, "Bonus Item HP", ColHp, "Max channel duration (ignores natural/lvl HP)", "Linear", FormatFormula(t.bombEMaxDurationFormula, "ItemHP", "s"));
+            AddScalingRow(e, "INT", ColInt, "Amp/sec (Linear) & Radius (Bounded)", "Linear / Bounded", FormatFormula(t.bombEAmpPerSecFormula, "INT", "/s"));
+            AddScalingRow(e, "Ability Haste", ColInt, "Cooldown reduction", "Inverse", "CD = Base × 100 / (100 + AH)");
+            e.MathLines.Add($"Amp/s = {FormatExactMath(t.bombEAmpPerSecFormula, "INT", "")} | Radius = {FormatExactMath(t.bombERadiusFormula, "INT", "u")} | MaxDur = {FormatExactMath(t.bombEMaxDurationFormula, "ItemHP", "s")}");
+            if (live != null)
+            {
+                int r = Mathf.Max(1, live.rankE);
+                float ampSec = t.bombEAmpPerSecFormula.Evaluate(r, live.intelligence) * 100f;
+                float dur = t.bombEMaxDurationFormula.Evaluate(r, live.itemBonusHp);
+                e.LiveLine = $"<color={ColLive}>Now ({RankTag(live.rankE)}): +{F(ampSec, "0.0")}%/s amp • {F(t.bombERadiusFormula.Evaluate(r, live.intelligence), "0.1")}u • Max {F(dur, "0.2")}s (+{F(live.itemBonusHp)} Item HP)</color>";
+            }
+            g.Cards.Add(e);
+
+            var ult = new AbilityCardData
+            {
+                Slot = LaneAbilitySlot.R,
+                KeyBadge = "R",
+                Name = "Barricade Run",
+                MetaRight = $"Lvl {t.ultMinLevel}+ • Running Only • Fixed {F(t.bombRRunDuration, "0.1")}s",
+                PlainDescription = "Activatable only while running. Commits to a straight-line Unstoppable sprint at current Movement Speed (press R again or hit terrain to end early). Triggers 3/4/5/6 fast [F] timing checks: consecutive successes drop indestructible perpendicular barricades behind you with streak-extended duration. Allies & projectiles cross freely; enemy minions are blocked; enemy heroes get ONE fast [F] crossing check (pass = cross without stopping; fail = must route around).",
+                PracticalTip = "Higher ranks fit more checks into the same fixed sprint duration! Trigger R while fleeing down a choke and nail the [F] rhythm to seal off pursuit.",
+            };
+            AddFact(ult, "Opportunities", "3 / 4 / 5 / 6 checks (Ranks 1–4)", ColCc);
+            AddFact(ult, "Barricade Width", $"{F(t.bombRBarricadeWidthFormula.baseValue, "0.1")}u+ (Bounded STR)", ColStr);
+            AddFact(ult, "Barricade Life", $"{F(t.bombRBarricadeLifespanFormula.baseValue, "0.1")}s+ (Linear STR, +25%/streak)", ColStr);
+            AddFact(ult, "Run Duration / Speed", $"Fixed {F(t.bombRRunDuration, "0.1")}s (no INT) • Unstoppable", ColMuted);
+            AddScalingRow(ult, "STR", ColStr, "Barricade width (Bounded) & lifespan (Linear)", "Bounded / Linear", FormatFormula(t.bombRBarricadeLifespanFormula, "STR", "s", maxRanks: 1));
+            AddScalingRow(ult, "Move Speed", ColAgi, "Sprint distance during fixed duration", "Linear", "Current applicable MS");
+            AddScalingRow(ult, "Ability Haste", ColInt, "Cooldown reduction", "Inverse", "CD = Base × 100 / (100 + AH)");
+            ult.MathLines.Add($"Width = {FormatExactMath(t.bombRBarricadeWidthFormula, "STR", "u", maxRanks: 1)} | Life = {FormatExactMath(t.bombRBarricadeLifespanFormula, "STR", "s", maxRanks: 1)} × (1 + {F(t.bombRStreakLifespanBonus, "0.2")}×(streak-1))");
+            if (live != null)
+            {
+                int r = Mathf.Clamp(live.rankR, 1, 4);
+                float bw = t.bombRBarricadeWidthFormula.Evaluate(r, live.strength);
+                float bl = t.bombRBarricadeLifespanFormula.Evaluate(r, live.strength);
+                ult.LiveLine = $"<color={ColLive}>Now ({RankTag(live.rankR)}): {2 + r} checks • Width {F(bw, "0.2")}u • Base Life {F(bl, "0.1")}s</color>";
             }
             g.Cards.Add(ult);
         }

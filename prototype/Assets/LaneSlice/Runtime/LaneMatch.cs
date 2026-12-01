@@ -3379,6 +3379,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < illusions.Count; i++)
             {
                 IllusionState ill = illusions[i];
+                bool illInBush = map.IsInsideBush(ill.motor.Position, out int illBush);
                 snap.illusions.Add(new IllusionSnap
                 {
                     id = ill.id,
@@ -3395,12 +3396,15 @@ namespace Moba.LaneSlice
                     controllable = !ill.isLaserDecoy,
                     decoyRadius = ill.decoyRadius,
                     laserStacks = ill.laserStacks,
+                    visibleToBlue = !tuning.isStandardMode || ill.team == LaneTeam.Blue || IsPointVisibleToTeam(LaneTeam.Blue, ill.motor.Position, illInBush, illBush, false),
+                    visibleToRed = !tuning.isStandardMode || ill.team == LaneTeam.Red || IsPointVisibleToTeam(LaneTeam.Red, ill.motor.Position, illInBush, illBush, false),
                 });
             }
 
             for (int i = 0; i < projectiles.Count; i++)
             {
                 ProjectileState p = projectiles[i];
+                bool pInBush = map.IsInsideBush(p.pos, out int pBush);
                 snap.projectiles.Add(new ProjectileSnap
                 {
                     id = p.id,
@@ -3411,12 +3415,15 @@ namespace Moba.LaneSlice
                     y = p.pos.y,
                     targetX = p.lastKnownTarget.x,
                     targetY = p.lastKnownTarget.y,
+                    visibleToBlue = !tuning.isStandardMode || p.team == LaneTeam.Blue || IsPointVisibleToTeam(LaneTeam.Blue, p.pos, pInBush, pBush, false),
+                    visibleToRed = !tuning.isStandardMode || p.team == LaneTeam.Red || IsPointVisibleToTeam(LaneTeam.Red, p.pos, pInBush, pBush, false),
                 });
             }
 
             for (int i = 0; i < orbs.Count; i++)
             {
                 OrbState o = orbs[i];
+                bool oInBush = map.IsInsideBush(o.pos, out int oBush);
                 snap.orbs.Add(new OrbSnap
                 {
                     id = o.id,
@@ -3426,12 +3433,15 @@ namespace Moba.LaneSlice
                     y = o.pos.y,
                     timeLeft = o.timeLeft,
                     duration = o.duration,
+                    visibleToBlue = !tuning.isStandardMode || o.ownerTeam == LaneTeam.Blue || IsPointVisibleToTeam(LaneTeam.Blue, o.pos, oInBush, oBush, false),
+                    visibleToRed = !tuning.isStandardMode || o.ownerTeam == LaneTeam.Red || IsPointVisibleToTeam(LaneTeam.Red, o.pos, oInBush, oBush, false),
                 });
             }
 
             for (int i = 0; i < zones.Count; i++)
             {
                 ZoneState z = zones[i];
+                bool zInBush = map.IsInsideBush(z.pos, out int zBush);
                 snap.zones.Add(new ZoneSnap
                 {
                     ownerHeroId = z.ownerHeroId,
@@ -3441,6 +3451,8 @@ namespace Moba.LaneSlice
                     radius = z.radius,
                     intensity = Mathf.Clamp01(z.elapsed / Mathf.Max(0.25f, z.duration)),
                     timeLeft = Mathf.Max(0f, z.duration - z.elapsed),
+                    visibleToBlue = !tuning.isStandardMode || z.team == LaneTeam.Blue || IsPointVisibleToTeam(LaneTeam.Blue, z.pos, zInBush, zBush, false),
+                    visibleToRed = !tuning.isStandardMode || z.team == LaneTeam.Red || IsPointVisibleToTeam(LaneTeam.Red, z.pos, zInBush, zBush, false),
                 });
             }
 

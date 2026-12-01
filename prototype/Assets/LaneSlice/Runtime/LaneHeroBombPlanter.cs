@@ -1460,6 +1460,10 @@ namespace Moba.LaneSlice
                     failed = new int[bar.failedHeroIds.Count];
                     bar.failedHeroIds.CopyTo(failed);
                 }
+                bool barVisBlue = !tuning.isStandardMode || bar.team == LaneTeam.Blue ||
+                    IsPointVisibleToTeam(LaneTeam.Blue, bar.center, map.IsInsideBush(bar.center, out int bb), bb, false);
+                bool barVisRed = !tuning.isStandardMode || bar.team == LaneTeam.Red ||
+                    IsPointVisibleToTeam(LaneTeam.Red, bar.center, map.IsInsideBush(bar.center, out int br), br, false);
                 snap.barricades.Add(new BarricadeSnap
                 {
                     id = bar.id,
@@ -1475,6 +1479,8 @@ namespace Moba.LaneSlice
                     maxDuration = Mathf.Max(0.1f, bar.maxDuration),
                     passedHeroIds = passed,
                     failedHeroIds = failed,
+                    visibleToBlue = barVisBlue,
+                    visibleToRed = barVisRed,
                 });
             }
 

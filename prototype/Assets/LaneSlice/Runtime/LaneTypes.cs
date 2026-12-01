@@ -1286,6 +1286,8 @@ namespace Moba.LaneSlice
         public int monsterId;
         public float monsterHp;
         public float monsterMaxHp;
+        public bool pitVisibleToBlue = true;
+        public bool pitVisibleToRed = true;
     }
 
     [Serializable]
@@ -1364,6 +1366,8 @@ namespace Moba.LaneSlice
         public bool controllable;
         public float decoyRadius;
         public int laserStacks;
+        public bool visibleToBlue = true;
+        public bool visibleToRed = true;
     }
 
     [Serializable]
@@ -1377,6 +1381,8 @@ namespace Moba.LaneSlice
         public float y;
         public float targetX;
         public float targetY;
+        public bool visibleToBlue = true;
+        public bool visibleToRed = true;
     }
 
     [Serializable]
@@ -1389,6 +1395,8 @@ namespace Moba.LaneSlice
         public float y;
         public float timeLeft;
         public float duration;
+        public bool visibleToBlue = true;
+        public bool visibleToRed = true;
     }
 
     [Serializable]
@@ -1401,6 +1409,8 @@ namespace Moba.LaneSlice
         public float radius;
         public float intensity;
         public float timeLeft;
+        public bool visibleToBlue = true;
+        public bool visibleToRed = true;
     }
 
     [Serializable]
@@ -1465,6 +1475,8 @@ namespace Moba.LaneSlice
         public float maxDuration;
         public int[] passedHeroIds;
         public int[] failedHeroIds;
+        public bool visibleToBlue = true;
+        public bool visibleToRed = true;
     }
 
     [Serializable]
@@ -1536,6 +1548,8 @@ namespace Moba.LaneSlice
         public LaneHeroId heroId;
         public RosterControlKind control;
         public string displayName;
+        public BotRole assignedRole = BotRole.Auto;
+        public BotDifficulty botDifficulty = BotDifficulty.Advanced;
     }
 
     [Serializable]

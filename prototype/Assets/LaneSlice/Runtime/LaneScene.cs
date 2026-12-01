@@ -42,6 +42,9 @@ namespace Moba.LaneSlice
         private readonly List<MatchRosterSlot> lobbyRoster = new List<MatchRosterSlot>();
         private readonly Dictionary<int, int> peerToActorHeroId = new Dictionary<int, int>();
         private readonly List<LaneBot> activeBots = new List<LaneBot>();
+        private BotTeamCommBus blueBotComms;
+        private BotTeamCommBus redBotComms;
+        public IReadOnlyList<LaneBot> ActiveBots => activeBots;
         private float exploreReferenceSpeed = 2.40f;
         private LaneTuning activeTuning;
         private LaneHeroId localPick = LaneHeroId.Ogre;
@@ -379,6 +382,8 @@ namespace Moba.LaneSlice
             localTeam = LaneTeam.Blue;
             activeBots.Clear();
             bot = null;
+            blueBotComms = new BotTeamCommBus(LaneTeam.Blue);
+            redBotComms = new BotTeamCommBus(LaneTeam.Red);
             int blueBotCount = 0;
             int redBotCount = 0;
             for (int i = 0; i < lobbyRoster.Count; i++)
@@ -392,8 +397,7 @@ namespace Moba.LaneSlice
                 else if (sl.control == RosterControlKind.Bot)
                 {
                     int teamIdx = sl.team == LaneTeam.Blue ? blueBotCount++ : redBotCount++;
-                    string lane = AssignBotLane(selectedMatchMode, teamIdx);
-                    var b = new LaneBot(sl.team, sl.heroActorId, lane);
+                    var b = CreateBotForSlot(sl, teamIdx);
                     activeBots.Add(b);
                     if (bot == null) bot = b;
                 }
@@ -752,6 +756,8 @@ namespace Moba.LaneSlice
             if (hasRemotePeers) DevRevealAllFoW = false;
             activeBots.Clear();
             bot = null;
+            blueBotComms = new BotTeamCommBus(LaneTeam.Blue);
+            redBotComms = new BotTeamCommBus(LaneTeam.Red);
             int blueBotIdx = 0;
             int redBotIdx = 0;
             for (int i = 0; i < lobbyRoster.Count; i++)
@@ -760,7 +766,7 @@ namespace Moba.LaneSlice
                 if (s.control == RosterControlKind.Bot && s.peerId < 0)
                 {
                     int teamIdx = s.team == LaneTeam.Blue ? blueBotIdx++ : redBotIdx++;
-                    activeBots.Add(new LaneBot(s.team, s.heroActorId, AssignBotLane(selectedMatchMode, teamIdx)));
+                    activeBots.Add(CreateBotForSlot(s, teamIdx));
                 }
             }
 
@@ -852,7 +858,7 @@ namespace Moba.LaneSlice
                 {
                     simAccum -= step;
                     guard++;
-                    for (int bi = 0; bi < activeBots.Count; bi++) activeBots[bi].Tick(match, step);
+                    LaneBot.TickBots(match, activeBots, step);
                     match.Tick(step);
                     LaneSnapshot snap = match.Snapshot();
                     ApplyLocalSnapshot(snap);
@@ -1248,6 +1254,17 @@ namespace Moba.LaneSlice
                 return "Jungle";
             }
             return "Mid";
+        }
+
+        private LaneBot CreateBotForSlot(MatchRosterSlot sl, int teamIdx)
+        {
+            BotRole role = sl.assignedRole != BotRole.Auto
+                ? sl.assignedRole
+                : BotRoleUtil.DefaultRoleForIndex(selectedMatchMode, teamIdx);
+            string lane = AssignBotLane(selectedMatchMode, teamIdx);
+            BotTeamCommBus bus = sl.team == LaneTeam.Blue ? blueBotComms : redBotComms;
+            BotPersonality personality = BotPersonality.Create(sl.heroActorId * 101 + 7, enableVariation: true);
+            return new LaneBot(sl.team, sl.heroActorId, role, BotBrainKind.V050, sl.botDifficulty, personality, bus, lane);
         }
 
         public void FocusSpectatorHero(int heroActorId)

@@ -1341,6 +1341,8 @@ namespace Moba.LaneSlice
                     monsterId = obj.monsterId,
                     monsterHp = boss != null ? boss.hp : 0f,
                     monsterMaxHp = boss != null ? boss.maxHp : 0f,
+                    pitVisibleToBlue = !tuning.isStandardMode || IsPointVisibleToTeam(LaneTeam.Blue, obj.pos, false, -1, false),
+                    pitVisibleToRed = !tuning.isStandardMode || IsPointVisibleToTeam(LaneTeam.Red, obj.pos, false, -1, false),
                 });
             }
         }

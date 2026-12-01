@@ -868,8 +868,12 @@ namespace Moba.LaneSlice
                 {
                     MajorObjectiveSnap mo = snap.majorObjectives[i];
                     string nm = mo.kind == MajorObjectiveKind.Siege ? "Siege" : "Prosperity";
+                    bool pitVis = (scene != null && scene.DevRevealAllFoW) || !snap.isStandardMode ||
+                        (localTeam == LaneTeam.Blue ? mo.pitVisibleToBlue : mo.pitVisibleToRed);
                     if (mo.phase == MajorObjectivePhase.Alive)
-                        oTxt += $"<color=#ffe066>{nm}: ALIVE ({Mathf.CeilToInt(mo.monsterHp)} HP)</color>   ";
+                        oTxt += pitVis
+                            ? $"<color=#ffe066>{nm}: ALIVE ({Mathf.CeilToInt(mo.monsterHp)} HP)</color>   "
+                            : $"<color=#ffe066>{nm}: ALIVE</color>   ";
                     else if (mo.phase == MajorObjectivePhase.Capturing)
                     {
                         activeCap = mo;
@@ -1528,8 +1532,9 @@ namespace Moba.LaneSlice
                 MonsterSnap mon = snap.monsters[i];
                 if (mon.hp <= 0f) continue;
                 bool vis = spectatorReveal || !snap.isStandardMode || (localTeam == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed);
+                if (!vis) continue;
                 Color mc = mon.isRiverWanderer ? new Color(0.35f, 0.92f, 0.96f) : (mon.isBuff ? new Color(0.95f, 0.65f, 0.25f) : new Color(0.60f, 0.72f, 0.45f));
-                Dot(mon.x, mon.y, mon.isBuff || mon.isRiverWanderer ? 5f : 3.5f, vis ? mc : new Color(0.35f, 0.40f, 0.35f, 0.5f));
+                Dot(mon.x, mon.y, mon.isBuff || mon.isRiverWanderer ? 5f : 3.5f, mc);
             }
             for (int i = 0; i < snap.wards.Count; i++)
             {
@@ -1543,8 +1548,9 @@ namespace Moba.LaneSlice
                 for (int i = 0; i < snap.majorObjectives.Count; i++)
                 {
                     MajorObjectiveSnap mo = snap.majorObjectives[i];
+                    bool pitVis = spectatorReveal || !snap.isStandardMode || (localTeam == LaneTeam.Blue ? mo.pitVisibleToBlue : mo.pitVisibleToRed);
                     Color oc = mo.phase == MajorObjectivePhase.Capturing
-                        ? (mo.contested ? Color.yellow : (mo.captureProgress >= 0f ? new Color(0.30f, 0.72f, 1f) : new Color(1f, 0.35f, 0.30f)))
+                        ? ((pitVis && mo.contested) ? Color.yellow : (mo.captureProgress >= 0f ? new Color(0.30f, 0.72f, 1f) : new Color(1f, 0.35f, 0.30f)))
                         : (mo.phase == MajorObjectivePhase.Alive
                             ? (mo.kind == MajorObjectiveKind.Siege ? new Color(1f, 0.45f, 0.2f) : new Color(0.30f, 0.95f, 0.60f))
                             : new Color(0.55f, 0.48f, 0.70f, 0.7f));
@@ -1554,6 +1560,8 @@ namespace Moba.LaneSlice
             for (int i = 0; i < snap.orbs.Count; i++)
             {
                 OrbSnap o = snap.orbs[i];
+                bool orbVis = spectatorReveal || !snap.isStandardMode || o.ownerTeam == localTeam || (localTeam == LaneTeam.Blue ? o.visibleToBlue : o.visibleToRed);
+                if (!orbVis) continue;
                 Dot(o.x, o.y, 4f, Color.green);
             }
             for (int i = 0; i < snap.heroes.Count; i++)

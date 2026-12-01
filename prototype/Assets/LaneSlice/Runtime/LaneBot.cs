@@ -4,25 +4,39 @@ using UnityEngine;
 namespace Moba.LaneSlice
 {
     /// <summary>
-    /// Full-lane sparring bot supporting Ogre, Miravel (Hero Luis), Old Man Swordsman, and Chain Laser Shooter:
-    /// levels skills, purchases starter items at fountain, respects tower aggro, contests orbs,
-    /// and executes each kit's signature combos.
+    /// Modular FoW-respecting bot controller supporting V050 multi-layer AI (TeamPerceptionView,
+    /// BotMemory, decentralized BotTeamCommBus pings, 6-role utility/hysteresis macro, adaptive
+    /// Standard/QuickTesting builds & L22 6/6/6/4 leveling) plus preserved LegacyV04 baseline.
     /// </summary>
     public sealed class LaneBot
     {
-        private static readonly int[] OgreBuild = { LaneItemIds.BrawlersBuckler, LaneItemIds.ColossusPauldron, LaneItemIds.GiantsHeart, LaneItemIds.ExecutionersAxe };
-        private static readonly int[] MiravelBuild = { LaneItemIds.ManaDewVial, LaneItemIds.TidecallerChalice, LaneItemIds.ChaliceOfLife, LaneItemIds.CowardsShield };
-        private static readonly int[] SwordsmanBuild = { LaneItemIds.MinersHatchet, LaneItemIds.DraconicBlade, LaneItemIds.ExecutionersAxe, LaneItemIds.BlightedThorn };
-        private static readonly int[] LaserBuild = { LaneItemIds.ManaDewVial, LaneItemIds.BananaBlade, LaneItemIds.AstralReservoir, LaneItemIds.ExecutionersAxe };
-        private static readonly int[] AllPassiveBuild = { LaneItemIds.BrawlersBuckler, LaneItemIds.DraconicBlade, LaneItemIds.GiantsHeart, LaneItemIds.ChaliceOfLife };
-        private static readonly int[] BombPlanterBuild = { LaneItemIds.ManaDewVial, LaneItemIds.DraconicBlade, LaneItemIds.GiantsHeart, LaneItemIds.ExecutionersAxe };
+        private static readonly int[] OgreLegacyBuild = { LaneItemIds.BrawlersBuckler, LaneItemIds.ColossusPauldron, LaneItemIds.GiantsHeart, LaneItemIds.ExecutionersAxe };
+        private static readonly int[] MiravelLegacyBuild = { LaneItemIds.ManaDewVial, LaneItemIds.TidecallerChalice, LaneItemIds.ChaliceOfLife, LaneItemIds.CowardsShield };
+        private static readonly int[] SwordsmanLegacyBuild = { LaneItemIds.MinersHatchet, LaneItemIds.DraconicBlade, LaneItemIds.ExecutionersAxe, LaneItemIds.BlightedThorn };
+        private static readonly int[] LaserLegacyBuild = { LaneItemIds.ManaDewVial, LaneItemIds.BananaBlade, LaneItemIds.AstralReservoir, LaneItemIds.ExecutionersAxe };
+        private static readonly int[] AllPassiveLegacyBuild = { LaneItemIds.BrawlersBuckler, LaneItemIds.DraconicBlade, LaneItemIds.GiantsHeart, LaneItemIds.ChaliceOfLife };
+        private static readonly int[] BombPlanterLegacyBuild = { LaneItemIds.ManaDewVial, LaneItemIds.DraconicBlade, LaneItemIds.GiantsHeart, LaneItemIds.ExecutionersAxe };
+
+        // Shared per-TickBots scratch buffers to avoid allocations in 12-bot simulation
+        private static readonly Dictionary<LaneMatch, (int tick, TeamPerceptionView blue, TeamPerceptionView red)> SharedTickViewCache =
+            new Dictionary<LaneMatch, (int tick, TeamPerceptionView blue, TeamPerceptionView red)>();
 
         private readonly LaneTeam team;
         private readonly int actorHeroId;
         private readonly string assignedLane;
+        private readonly BotRole role;
+        private readonly BotBrainKind brainKind;
+        private readonly BotDifficulty difficulty;
+        private readonly BotPersonality personality;
+        private readonly BotTeamCommBus teamComms;
+        private readonly BotMemory memory = new BotMemory();
+        private readonly LaneBotMacro macro = new LaneBotMacro();
+        private readonly BotDiagnosticState diagnostics = new BotDiagnosticState();
+        private readonly int[] adaptiveBuildPlan = new int[LaneItems.MaxSlots];
+
         private int lastHandledTimingCheckId;
-        public int TimingChecksIssuedCount { get; private set; }
-        private float decideAccum;
+        private float macroAccum = 99f;
+        private float decideAccum = 99f;
         private float comboStepAccum;
         private float wardCheckAccum;
         private bool retreatingToFountain;
@@ -30,59 +44,203 @@ namespace Moba.LaneSlice
         private Vector2 lastMoveSent;
         private bool hasLastAttackMove;
         private Vector2 lastAttackMoveSent;
+        private BotGoalDecision currentDecision;
+        private bool hasMacroDecision;
 
         public int ActorHeroId => actorHeroId;
         public LaneTeam Team => team;
         public string AssignedLane => assignedLane;
+        public BotRole Role => role;
+        public BotBrainKind BrainKind => brainKind;
+        public BotDifficulty Difficulty => difficulty;
+        public BotPersonality Personality => personality;
+        public BotMemory Memory => memory;
+        public BotDiagnosticState Diagnostics => diagnostics;
+        public BotTeamCommBus TeamComms => teamComms;
+
+        public int TimingChecksIssuedCount { get; private set; }
         public bool LastTickSawVisibleEnemy { get; private set; }
         public LaneOrderKind LastOrderIssued { get; private set; }
+        public int SnapshotBuildCount { get; private set; }
 
         public LaneBot(LaneTeam team) : this(team, 0, null) { }
 
         public LaneBot(LaneTeam team, int actorHeroId) : this(team, actorHeroId, null) { }
 
         public LaneBot(LaneTeam team, int actorHeroId, string assignedLane)
+            : this(
+                team,
+                actorHeroId,
+                BotRoleUtil.FromLaneString(assignedLane) != BotRole.Auto
+                    ? BotRoleUtil.FromLaneString(assignedLane)
+                    : BotRole.MidSolo,
+                BotBrainKind.V050,
+                BotDifficulty.Advanced,
+                BotPersonality.Neutral,
+                teamComms: null,
+                explicitAssignedLane: assignedLane)
+        {
+        }
+
+        public LaneBot(
+            LaneTeam team,
+            int actorHeroId,
+            BotRole role,
+            BotBrainKind brainKind = BotBrainKind.V050,
+            BotDifficulty difficulty = BotDifficulty.Advanced,
+            BotPersonality? personality = null,
+            BotTeamCommBus teamComms = null,
+            string explicitAssignedLane = null)
         {
             this.team = team;
             this.actorHeroId = actorHeroId;
-            this.assignedLane = assignedLane;
+            this.role = role == BotRole.Auto ? BotRole.MidSolo : role;
+            this.assignedLane = !string.IsNullOrEmpty(explicitAssignedLane)
+                ? explicitAssignedLane
+                : BotRoleUtil.ShortLabel(this.role);
+            this.brainKind = brainKind;
+            this.difficulty = difficulty;
+            this.personality = personality ?? BotPersonality.Neutral;
+            this.teamComms = teamComms;
+
+            diagnostics.actorHeroId = actorHeroId;
+            diagnostics.team = team;
+            diagnostics.role = this.role;
+            diagnostics.brainKind = this.brainKind;
+            diagnostics.difficulty = this.difficulty;
+        }
+
+        /// <summary>
+        /// Ticks a group of bots on the same match using ONE shared LaneSnapshot and at most one
+        /// Blue + one Red TeamPerceptionView per simulation tick (eliminates 12x duplicate snapshots).
+        /// </summary>
+        public static void TickBots(LaneMatch match, IReadOnlyList<LaneBot> bots, float dt)
+        {
+            if (match == null || bots == null || bots.Count == 0 || match.IsGameOver) return;
+
+            LaneSnapshot snap = match.Snapshot();
+            TeamPerceptionView blueView = null;
+            TeamPerceptionView redView = null;
+
+            for (int i = 0; i < bots.Count; i++)
+            {
+                LaneBot b = bots[i];
+                if (b == null) continue;
+                TeamPerceptionView view;
+                if (b.team == LaneTeam.Blue)
+                {
+                    if (blueView == null) blueView = TeamPerceptionView.Build(match, snap, LaneTeam.Blue);
+                    view = blueView;
+                }
+                else
+                {
+                    if (redView == null) redView = TeamPerceptionView.Build(match, snap, LaneTeam.Red);
+                    view = redView;
+                }
+                b.TickWithView(match, view, dt);
+            }
         }
 
         public void Tick(LaneMatch match, float dt)
         {
             if (match == null || match.IsGameOver) return;
 
-            LaneSnapshot snap = match.Snapshot();
-            HeroSnap self = ResolveSelfHero(snap);
+            int tick = match.TickCount;
+            TeamPerceptionView view = null;
+            if (SharedTickViewCache.TryGetValue(match, out var cached) && cached.tick == tick)
+            {
+                view = team == LaneTeam.Blue ? cached.blue : cached.red;
+            }
+            if (view == null)
+            {
+                LaneSnapshot snap = match.Snapshot();
+                SnapshotBuildCount++;
+                view = TeamPerceptionView.Build(match, snap, team);
+                if (cached.tick == tick)
+                {
+                    if (team == LaneTeam.Blue) cached.blue = view;
+                    else cached.red = view;
+                    SharedTickViewCache[match] = cached;
+                }
+                else
+                {
+                    SharedTickViewCache[match] = (
+                        tick,
+                        team == LaneTeam.Blue ? view : null,
+                        team == LaneTeam.Red ? view : null);
+                }
+            }
+
+            TickWithView(match, view, dt);
+        }
+
+        public void TickWithView(LaneMatch match, TeamPerceptionView view, float dt)
+        {
+            if (match == null || view == null || view.GameOver) return;
+
+            HeroSnap self = view.FindAlly(actorHeroId);
             if (self == null) return;
 
-            HeroSnap enemy = FindNearestVisibleEnemyHero(snap, self);
-            LastTickSawVisibleEnemy = enemy != null;
+            diagnostics.actorHeroId = self.id;
+            diagnostics.heroId = self.heroId;
+            diagnostics.lastDecisionTick = view.Tick;
 
-            // Respond to active timing checks at full 30 Hz via genuine TimingCheck orders (never bypasses)
-            TryRespondToTimingChecks(match, snap, self);
+            HeroSnap nearestEnemy = FindNearestVisibleEnemy(view, self);
+            LastTickSawVisibleEnemy = nearestEnemy != null;
 
-            // Level abilities promptly (respects Level 6 / Level 22 6/6/6/4 gates automatically)
+            // Layer 7 (30 Hz): Immediate skill checks, skill leveling & fountain shopping
+            TryRespondToTimingChecks(match, view, self);
+
             if (self.skillPoints > 0)
             {
-                TrySkillUp(match, self);
+                if (brainKind == BotBrainKind.LegacyV04)
+                {
+                    TrySkillUpLegacy(match, self);
+                }
+                else
+                {
+                    LaneAbilitySlot slot = LaneBotBuilds.SelectNextSkillToLevel(self, role, match.Tuning);
+                    if (slot != LaneAbilitySlot.None)
+                    {
+                        match.EnqueueOrApplyOrder(new LaneOrder
+                        {
+                            team = team,
+                            actorHeroId = self.id,
+                            kind = LaneOrderKind.LevelAbility,
+                            param = (int)slot,
+                        });
+                    }
+                }
             }
 
-            // Buy starter & regular items whenever Dead or inside Fountain
-            bool inFountain = match.Map.IsInFountain(team, new Vector2(self.x, self.y));
+            Vector2 selfPos = new Vector2(self.x, self.y);
+            bool inFountain = match.Map.IsInFountain(team, selfPos);
             if (self.phase == LanePhase.Dead || inFountain)
             {
-                if (snap.isStandardMode && self.starterItemId == 0 && !match.Tuning.outerTowerEndsMatch)
+                if (view.IsStandardMode && self.starterItemId == 0 && !match.Tuning.outerTowerEndsMatch)
                 {
-                    TryBuyStandardStarter(match, self);
+                    TryBuyStarter(match, view, self);
                 }
-                TryShopNextItem(match, self);
+                TryShopNextItem(match, view, self);
             }
 
-            if (self.phase == LanePhase.Dead || self.phase == LanePhase.Recalling)
+            if (self.phase == LanePhase.Dead)
             {
                 hasLastMove = false;
                 hasLastAttackMove = false;
+                return;
+            }
+
+            if (self.phase == LanePhase.Recalling)
+            {
+                hasLastMove = false;
+                hasLastAttackMove = false;
+                if (brainKind == BotBrainKind.V050 && nearestEnemy != null &&
+                    Vector2.Distance(selfPos, new Vector2(nearestEnemy.x, nearestEnemy.y)) < 6.5f)
+                {
+                    // Cancel unsafe Recall under immediate visible threat
+                    SendMoveIfNeeded(match, self, view.OwnFountainPos);
+                }
                 return;
             }
 
@@ -90,10 +248,10 @@ namespace Moba.LaneSlice
             if (self.heroId == LaneHeroId.Ogre && self.phase == LanePhase.Channeling && self.activeSlot == LaneAbilitySlot.R)
             {
                 comboStepAccum += dt;
-                if (comboStepAccum >= 0.28f && self.rComboCount < match.Tuning.ogreRMaxStrikes && enemy != null)
+                if (comboStepAccum >= 0.28f && self.rComboCount < match.Tuning.ogreRMaxStrikes && nearestEnemy != null)
                 {
                     comboStepAccum = 0f;
-                    Vector2 aim = new Vector2(enemy.x, enemy.y);
+                    Vector2 aim = new Vector2(nearestEnemy.x, nearestEnemy.y);
                     LaneOrderKind pick = (self.rComboCount % 2 == 0) ? LaneOrderKind.CastQ : LaneOrderKind.CastW;
                     hasLastMove = false;
                     hasLastAttackMove = false;
@@ -103,15 +261,334 @@ namespace Moba.LaneSlice
                 return;
             }
 
+            if (brainKind == BotBrainKind.LegacyV04)
+            {
+                TickLegacyV04(match, view, self, selfPos, inFountain, nearestEnemy, dt);
+                return;
+            }
+
+            // Layer 1 & 2 & 3 (~2 Hz Macro + ~5 Hz Action cadence + instant emergency override)
+            memory.Update(view, self, match.Map);
+            LaneBotBuilds.BuildAdaptivePlan(self.heroId, role, self, memory, view.IsStandardMode, adaptiveBuildPlan, out BotBuildArchetype arch);
+            diagnostics.buildArchetype = arch;
+            diagnostics.nextTargetItemId = LaneBotBuilds.SelectNextTargetAdvancedItem(self, adaptiveBuildPlan);
+            diagnostics.visibleEnemyCount = view.VisibleEnemies.Count;
+            diagnostics.knownEnemyCount = memory.KnownActiveEnemyCount(view.MatchTime);
+            diagnostics.trackedCampCount = memory.Camps.Count;
+            diagnostics.activePingCount = teamComms != null ? teamComms.ActiveCount(view.MatchTime) : 0;
+
+            macroAccum += dt;
+            float hpPct = self.maxHp > 0f ? self.hp / self.maxHp : 1f;
+            bool needQuickMacro = !hasMacroDecision || hpPct < 0.26f || (inFountain && macroAccum >= 0.20f);
+            if (macroAccum >= 0.50f || needQuickMacro)
+            {
+                float macroDt = hasMacroDecision ? macroAccum : dt;
+                macroAccum = 0f;
+                currentDecision = macro.Evaluate(match, view, memory, teamComms, self, role, personality, adaptiveBuildPlan, macroDt);
+                hasMacroDecision = true;
+            }
+
+            diagnostics.currentGoal = macro.CurrentGoal;
+            diagnostics.goalScore = macro.CurrentScore;
+            diagnostics.goalCommitAge = macro.CommitAge;
+            diagnostics.goalSwitchCount = macro.SwitchCount;
+            diagnostics.goalTargetPos = macro.CurrentTargetPos;
+            if (self.speed < 0.15f && self.phase == LanePhase.Idle && view.BaseGatesOpen)
+            {
+                diagnostics.idleTimeSeconds += dt;
+            }
+
+            decideAccum += dt;
+            wardCheckAccum += dt;
+            if (decideAccum < 0.20f) return;
+            decideAccum = 0f;
+
+            ExecuteV050Decision(match, view, self, selfPos, inFountain, nearestEnemy);
+        }
+
+        private void ExecuteV050Decision(
+            LaneMatch match,
+            TeamPerceptionView view,
+            HeroSnap self,
+            Vector2 selfPos,
+            bool inFountain,
+            HeroSnap enemy)
+        {
+            if (view.IsStandardMode && !view.BaseGatesOpen) return;
+
+            if (self.heroId == LaneHeroId.Miravel && self.phase == LanePhase.Channeling && self.activeSlot == LaneAbilitySlot.R)
+            {
+                return;
+            }
+
+            BotTowerView enemyTower = FindNearestEnemyTower(view, selfPos);
+            float hpPct = self.maxHp > 0f ? self.hp / self.maxHp : 1f;
+            bool enemyVisible = enemy != null;
+            Vector2 enemyPos = enemyVisible ? new Vector2(enemy.x, enemy.y) : currentDecision.targetPos;
+            float enemyDist = enemyVisible ? Vector2.Distance(selfPos, enemyPos) : 99f;
+            bool allowTowerDive = enemyVisible &&
+                (enemy.hp / Mathf.Max(1f, enemy.maxHp)) < 0.18f &&
+                hpPct > 0.55f &&
+                enemyDist < 4.5f;
+
+            if (currentDecision.goal == BotMacroGoalKind.Shop)
+            {
+                if (!inFountain) SendMoveIfNeeded(match, self, view.OwnFountainPos);
+                return;
+            }
+
+            if (currentDecision.goal == BotMacroGoalKind.Recall)
+            {
+                bool towerClear = enemyTower == null || !enemyTower.alive ||
+                    Vector2.Distance(selfPos, new Vector2(enemyTower.x, enemyTower.y)) > enemyTower.attackRange + 1.5f;
+                if (!inFountain && self.phase == LanePhase.Idle && towerClear &&
+                    (!enemyVisible || enemyDist > 9.5f))
+                {
+                    SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.Recall });
+                    return;
+                }
+                SendMoveIfNeeded(match, self, view.OwnFountainPos);
+                return;
+            }
+
+            if (currentDecision.goal == BotMacroGoalKind.Retreat)
+            {
+                Vector2 retreatTarget = currentDecision.targetPos.sqrMagnitude > 0.01f
+                    ? currentDecision.targetPos
+                    : view.OwnFountainPos;
+                SendMoveIfNeeded(match, self, retreatTarget);
+                return;
+            }
+
+            // Immediate unsafe-tower step-out guard
+            if (enemyTower != null && enemyTower.alive && !allowTowerDive)
+            {
+                Vector2 tPos = new Vector2(enemyTower.x, enemyTower.y);
+                float distToTower = Vector2.Distance(selfPos, tPos);
+                bool towerTargetingMe = enemyTower.visibleTargetId == self.id;
+                bool unsafeInside = distToTower <= enemyTower.attackRange + 0.9f &&
+                    !HasHealthyFriendlyMinionUnderTower(view, tPos, enemyTower.attackRange);
+                if (towerTargetingMe || unsafeInside)
+                {
+                    Vector2 dirHome = (view.OwnFountainPos - tPos).sqrMagnitude > 0.01f
+                        ? (view.OwnFountainPos - tPos).normalized
+                        : (team == LaneTeam.Blue ? Vector2.left : Vector2.right);
+                    Vector2 safeSpot = tPos + dirHome * (enemyTower.attackRange + 2.2f);
+                    SendMoveIfNeeded(match, self, match.Map.ClampInsideLane(safeSpot));
+                    return;
+                }
+            }
+
+            if (currentDecision.goal == BotMacroGoalKind.Ward && view.IsStandardMode && self.wardCharges > 0)
+            {
+                float dWard = Vector2.Distance(selfPos, currentDecision.targetPos);
+                if (dWard <= 8.5f)
+                {
+                    wardCheckAccum = 0f;
+                    bool wantSentry = self.wardCharges >= 2 && view.VisibleEnemyWards.Count == 0;
+                    SendNonMoveOrder(match, new LaneOrder
+                    {
+                        team = team,
+                        actorHeroId = self.id,
+                        kind = wantSentry ? LaneOrderKind.PlaceSentryWard : LaneOrderKind.PlaceObserverWard,
+                        point = currentDecision.targetPos,
+                    });
+                    return;
+                }
+                SendMoveIfNeeded(match, self, currentDecision.targetPos);
+                return;
+            }
+
+            // Opportunistic 1-tick warding while pushing forward in Standard modes
+            if (wardCheckAccum >= 2.5f && view.IsStandardMode && self.wardCharges > 0 && hpPct >= 0.50f &&
+                Vector2.Distance(selfPos, view.OwnFountainPos) > 22f && (!enemyVisible || enemyDist > 6.5f))
+            {
+                wardCheckAccum = 0f;
+                bool wantSentry = self.wardCharges >= 2 && view.VisibleEnemyWards.Count == 0;
+                Vector2 wardTarget = selfPos;
+                if (match.Map.SylvanData != null && match.Map.SylvanData.bushes != null && match.Map.SylvanData.bushes.Length > 0)
+                {
+                    float bestB = 99f;
+                    for (int bi = 0; bi < match.Map.SylvanData.bushes.Length; bi++)
+                    {
+                        BushPolyDto bp = match.Map.SylvanData.bushes[bi];
+                        if (bp.pts == null || bp.pts.Length == 0) continue;
+                        Vector2 c = Vector2.zero;
+                        for (int p = 0; p < bp.pts.Length; p++) c += bp.pts[p].ToVec2();
+                        c /= bp.pts.Length;
+                        float d = Vector2.Distance(selfPos, c);
+                        if (d <= 8.5f && d < bestB)
+                        {
+                            bestB = d;
+                            wardTarget = c;
+                        }
+                    }
+                }
+                if (Vector2.Distance(selfPos, wardTarget) < 0.25f)
+                {
+                    Vector2 fDir = (view.EnemyFountainPos - view.OwnFountainPos).sqrMagnitude > 0.01f
+                        ? (view.EnemyFountainPos - view.OwnFountainPos).normalized
+                        : (team == LaneTeam.Blue ? Vector2.right : Vector2.left);
+                    wardTarget = selfPos + fDir * 3.0f;
+                }
+                if (!IsUnsafeTowerZone(view, self, enemyTower, wardTarget))
+                {
+                    SendNonMoveOrder(match, new LaneOrder
+                    {
+                        team = team,
+                        actorHeroId = self.id,
+                        kind = wantSentry ? LaneOrderKind.PlaceSentryWard : LaneOrderKind.PlaceObserverWard,
+                        point = wardTarget,
+                    });
+                    return;
+                }
+            }
+
+            // Counter-ward visible enemy wards opportunistically
+            if (view.VisibleEnemyWards.Count > 0 && self.heroId != LaneHeroId.Ogre)
+            {
+                WardSnap ew = view.VisibleEnemyWards[0];
+                if (Vector2.Distance(selfPos, new Vector2(ew.x, ew.y)) <= 6.2f)
+                {
+                    SendAttackOrderIfNeeded(match, self, new LaneOrder
+                    {
+                        team = team,
+                        actorHeroId = self.id,
+                        kind = LaneOrderKind.AttackWard,
+                        targetId = ew.id,
+                        point = new Vector2(ew.x, ew.y),
+                    });
+                    return;
+                }
+            }
+
+            if (currentDecision.goal == BotMacroGoalKind.ContestObjective)
+            {
+                float dObj = Vector2.Distance(selfPos, currentDecision.targetPos);
+                if (dObj > 3.2f)
+                {
+                    SendMoveIfNeeded(match, self, currentDecision.targetPos);
+                    return;
+                }
+                if (view.VisibleMonsters.Count > 0)
+                {
+                    MonsterSnap mon = FindClosestVisibleMonster(view, selfPos, 10f);
+                    if (mon != null)
+                    {
+                        EngageMonster(match, self, mon);
+                        return;
+                    }
+                }
+                if (!enemyVisible || enemyDist > 6.5f)
+                {
+                    if (dObj > 1.2f)
+                    {
+                        SendMoveIfNeeded(match, self, currentDecision.targetPos);
+                    }
+                    return;
+                }
+            }
+
+            // Pick up Miravel healing orbs safely nearby
+            if (TryStepOnOrb(view, self, selfPos, enemyTower, out Vector2 orbPos))
+            {
+                SendMoveIfNeeded(match, self, orbPos);
+                return;
+            }
+
+            // Jungle farm / invade using BotCampMemory anchors + visible monsters
+            if (BotRoleUtil.IsJungler(role) &&
+                (currentDecision.goal == BotMacroGoalKind.Farm ||
+                 currentDecision.goal == BotMacroGoalKind.Invade ||
+                 currentDecision.goal == BotMacroGoalKind.Roam))
+            {
+                MonsterSnap nearMon = FindClosestVisibleMonster(view, selfPos, 14f);
+                if (nearMon != null)
+                {
+                    EngageMonster(match, self, nearMon);
+                    return;
+                }
+                if (enemy == null && Vector2.Distance(selfPos, currentDecision.targetPos) > 2.2f)
+                {
+                    SendMoveIfNeeded(match, self, currentDecision.targetPos);
+                    return;
+                }
+            }
+
+            // Support farm etiquette: avoid stealing carry's minion kills while carry is nearby
+            bool suppressLastHit = false;
+            if (role == BotRole.Support)
+            {
+                for (int i = 0; i < view.Allies.Count; i++)
+                {
+                    HeroSnap a = view.Allies[i];
+                    if (a.id == self.id || a.phase == LanePhase.Dead) continue;
+                    if (Vector2.Distance(selfPos, new Vector2(a.x, a.y)) <= 8.5f)
+                    {
+                        suppressLastHit = true;
+                        break;
+                    }
+                }
+            }
+
+            // Gank / Defend / Protect / Regroup travel when objective is distant and no visible enemy is right here
+            if (!enemyVisible &&
+                (currentDecision.goal == BotMacroGoalKind.Gank ||
+                 currentDecision.goal == BotMacroGoalKind.Countergank ||
+                 currentDecision.goal == BotMacroGoalKind.Defend ||
+                 currentDecision.goal == BotMacroGoalKind.ProtectAlly ||
+                 currentDecision.goal == BotMacroGoalKind.Regroup) &&
+                Vector2.Distance(selfPos, currentDecision.targetPos) > 7.5f)
+            {
+                SendMoveIfNeeded(match, self, currentDecision.targetPos);
+                return;
+            }
+
+            // Siege tower push when tanked by wave
+            if (currentDecision.goal == BotMacroGoalKind.Siege && enemyTower != null && enemyTower.alive && !enemyTower.invulnerable)
+            {
+                var tPos = new Vector2(enemyTower.x, enemyTower.y);
+                if (!IsUnsafeTowerZone(view, self, enemyTower, tPos) &&
+                    Vector2.Distance(selfPos, tPos) <= 6.2f &&
+                    self.heroId != LaneHeroId.Ogre)
+                {
+                    SendAttackOrderIfNeeded(match, self, new LaneOrder
+                    {
+                        team = team,
+                        actorHeroId = self.id,
+                        kind = LaneOrderKind.AttackTower,
+                        targetId = enemyTower.id,
+                        point = tPos,
+                    });
+                    return;
+                }
+            }
+
+            Vector2 advanceFallback = currentDecision.targetPos.sqrMagnitude > 0.01f
+                ? currentDecision.targetPos
+                : GetRoleAdvancePoint(match, view, role, selfPos);
+
+            DispatchHeroKit(match, view, self, enemy, enemyTower, view.OwnFountainPos, selfPos, enemyPos, enemyVisible, enemyDist, allowTowerDive, advanceFallback, suppressLastHit);
+        }
+
+        private void TickLegacyV04(
+            LaneMatch match,
+            TeamPerceptionView view,
+            HeroSnap self,
+            Vector2 selfPos,
+            bool inFountain,
+            HeroSnap enemy,
+            float dt)
+        {
             decideAccum += dt;
             wardCheckAccum += dt;
             if (decideAccum < 0.24f) return;
             decideAccum = 0f;
 
-            Vector2 selfPos = new Vector2(self.x, self.y);
             bool enemyVisible = enemy != null;
-            Vector2 enemyPos = enemyVisible ? new Vector2(enemy.x, enemy.y) : GetDefaultAdvancePoint(match, snap, selfPos);
-            Vector2 ownFountain = match.Map.FountainPos(team);
+            Vector2 advancePoint = GetRoleAdvancePoint(match, view, role, selfPos);
+            Vector2 enemyPos = enemyVisible ? new Vector2(enemy.x, enemy.y) : advancePoint;
+            Vector2 ownFountain = view.OwnFountainPos;
             float hpPct = self.maxHp > 0f ? self.hp / self.maxHp : 1f;
 
             if (retreatingToFountain)
@@ -123,7 +600,7 @@ namespace Moba.LaneSlice
                 }
                 else
                 {
-                    if (snap.isStandardMode && !inFountain && self.phase == LanePhase.Idle &&
+                    if (view.IsStandardMode && !inFountain && self.phase == LanePhase.Idle &&
                         (!enemyVisible || Vector2.Distance(selfPos, enemyPos) > 9.5f))
                     {
                         SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.Recall });
@@ -136,7 +613,7 @@ namespace Moba.LaneSlice
             else if (hpPct < 0.24f || (self.resourceKind == HeroResourceKind.Mana && self.maxMana > 0f && self.mana < 28f && hpPct < 0.70f))
             {
                 retreatingToFountain = true;
-                if (snap.isStandardMode && !inFountain && self.phase == LanePhase.Idle &&
+                if (view.IsStandardMode && !inFountain && self.phase == LanePhase.Idle &&
                     (!enemyVisible || Vector2.Distance(selfPos, enemyPos) > 9.5f))
                 {
                     SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.Recall });
@@ -146,30 +623,27 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            // Opening gate hold in Standard mode
-            if (snap.isStandardMode && !snap.baseGatesOpen) return;
+            if (view.IsStandardMode && !view.BaseGatesOpen) return;
 
-            // Miravel R channel stays still unless threatened right on top
             if (self.heroId == LaneHeroId.Miravel && self.phase == LanePhase.Channeling && self.activeSlot == LaneAbilitySlot.R)
             {
                 return;
             }
 
-            TowerSnap enemyTower = FindNearestEnemyTower(snap, selfPos, team == LaneTeam.Blue ? LaneTeam.Red : LaneTeam.Blue);
+            BotTowerView enemyTower = FindNearestEnemyTower(view, selfPos);
             float enemyDist = enemyVisible ? Vector2.Distance(selfPos, enemyPos) : 99f;
             bool enemyIsOneShotDive = enemyVisible &&
                 (enemy.hp / Mathf.Max(1f, enemy.maxHp)) < 0.18f &&
                 hpPct > 0.55f &&
                 enemyDist < 4.5f;
 
-            // Tower safety guard: pull back if targeted by enemy tower or standing inside it without healthy wave cover
             if (enemyTower != null && enemyTower.alive && !enemyIsOneShotDive)
             {
                 Vector2 tPos = new Vector2(enemyTower.x, enemyTower.y);
                 float distToTower = Vector2.Distance(selfPos, tPos);
-                bool towerTargetingMe = enemyTower.targetId == self.id;
+                bool towerTargetingMe = enemyTower.visibleTargetId == self.id;
                 bool unsafeInside = distToTower <= enemyTower.attackRange + 0.9f &&
-                    !HasHealthyFriendlyMinionUnderTower(snap, tPos, enemyTower.attackRange);
+                    !HasHealthyFriendlyMinionUnderTower(view, tPos, enemyTower.attackRange);
                 if (towerTargetingMe || unsafeInside)
                 {
                     Vector2 dirHome = (ownFountain - tPos).sqrMagnitude > 0.01f
@@ -181,51 +655,105 @@ namespace Moba.LaneSlice
                 }
             }
 
-            // Pick up own orb or deny enemy orb if safely reachable
-            if (TryStepOnOrb(snap, self, selfPos, enemyTower, out Vector2 orbPos))
+            if (TryStepOnOrb(view, self, selfPos, enemyTower, out Vector2 orbPos))
             {
                 SendMoveIfNeeded(match, self, orbPos);
                 return;
             }
 
-            // Standard mode: Warding, Counter-Warding, 99% Major Objective Contests & Jungle/River Wanderer
-            if (snap.isStandardMode && TickStandardMacroDecision(match, snap, self, selfPos, hpPct, enemyVisible, enemyDist))
+            if (view.IsStandardMode && TickStandardMacroLegacy(match, view, self, selfPos, hpPct, enemyVisible, enemyDist))
             {
                 return;
             }
 
+            DispatchHeroKit(match, view, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, enemyIsOneShotDive, advancePoint, suppressLastHits: false);
+        }
+
+        private void DispatchHeroKit(
+            LaneMatch match,
+            TeamPerceptionView view,
+            HeroSnap self,
+            HeroSnap enemy,
+            BotTowerView enemyTower,
+            Vector2 ownFountain,
+            Vector2 selfPos,
+            Vector2 enemyPos,
+            bool enemyVisible,
+            float enemyDist,
+            bool allowTowerDive,
+            Vector2 advanceTarget,
+            bool suppressLastHits)
+        {
             switch (self.heroId)
             {
                 case LaneHeroId.Ogre:
-                    TickOgre(match, snap, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, enemyIsOneShotDive);
+                    TickOgre(match, view, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, allowTowerDive, advanceTarget);
                     break;
                 case LaneHeroId.Miravel:
-                    TickMiravel(match, snap, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, enemyIsOneShotDive);
+                    TickMiravel(match, view, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, allowTowerDive, advanceTarget, suppressLastHits);
                     break;
                 case LaneHeroId.Swordsman:
-                    TickSwordsman(match, snap, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, enemyIsOneShotDive);
+                    TickSwordsman(match, view, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, allowTowerDive, advanceTarget, suppressLastHits);
                     break;
                 case LaneHeroId.LaserShooter:
-                    TickLaserShooter(match, snap, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, enemyIsOneShotDive);
+                    TickLaserShooter(match, view, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, allowTowerDive, advanceTarget, suppressLastHits);
                     break;
                 case LaneHeroId.AllPassive:
-                    TickAllPassive(match, snap, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, enemyIsOneShotDive);
+                    TickAllPassive(match, view, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, allowTowerDive, advanceTarget, suppressLastHits);
                     break;
                 case LaneHeroId.BombPlanter:
-                    TickBombPlanter(match, snap, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, enemyIsOneShotDive);
+                    TickBombPlanter(match, view, self, enemy, enemyTower, ownFountain, selfPos, enemyPos, enemyVisible, enemyDist, allowTowerDive, advanceTarget, suppressLastHits);
                     break;
             }
         }
 
-        private void TryRespondToTimingChecks(LaneMatch match, LaneSnapshot snap, HeroSnap self)
+        private void EngageMonster(LaneMatch match, HeroSnap self, MonsterSnap mon)
         {
-            if (self.phase == LanePhase.Dead || snap.timingChecks == null || snap.timingChecks.Count == 0) return;
-            for (int i = 0; i < snap.timingChecks.Count; i++)
+            var mPos = new Vector2(mon.x, mon.y);
+            float dist = Vector2.Distance(new Vector2(self.x, self.y), mPos);
+            if (self.heroId == LaneHeroId.Ogre)
             {
-                TimingCheckSnap chk = snap.timingChecks[i];
+                if (dist > 2.65f)
+                {
+                    SendMoveIfNeeded(match, self, mPos);
+                    return;
+                }
+                if (dist <= 3.6f && self.rankQ >= 1 && self.cdQ <= 0f)
+                {
+                    SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastQ, point = mPos });
+                    return;
+                }
+                if (dist <= 2.8f && self.rankW >= 1 && self.cdW <= 0f)
+                {
+                    SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastW, point = mPos });
+                    return;
+                }
+                if (dist <= 2.3f && self.rankE >= 1 && self.cdE <= 0f)
+                {
+                    SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastE, point = mPos });
+                    return;
+                }
+                SendMoveIfNeeded(match, self, mPos);
+                return;
+            }
+            SendAttackOrderIfNeeded(match, self, new LaneOrder
+            {
+                team = team,
+                actorHeroId = self.id,
+                kind = LaneOrderKind.AttackMonster,
+                targetId = mon.id,
+                point = mPos,
+            });
+        }
+
+        private void TryRespondToTimingChecks(LaneMatch match, TeamPerceptionView view, HeroSnap self)
+        {
+            if (self.phase == LanePhase.Dead || view.TeamTimingChecks.Count == 0) return;
+            for (int i = 0; i < view.TeamTimingChecks.Count; i++)
+            {
+                TimingCheckSnap chk = view.TeamTimingChecks[i];
                 if (chk.actorHeroId != self.id || chk.id == lastHandledTimingCheckId) continue;
 
-                // Deterministic per-(check, hero) reaction: ~75% succeed inside sweet zone, ~25% react slightly early/miss
                 uint hash = (uint)(chk.id * 73856093 ^ self.id * 19349663);
                 float roll = (hash % 100u) / 100f;
                 float norm = chk.duration > 0.001f ? chk.elapsed / chk.duration : 0f;
@@ -275,7 +803,9 @@ namespace Moba.LaneSlice
         {
             LaneTargetKind expected = order.kind == LaneOrderKind.AttackHero
                 ? LaneTargetKind.Hero
-                : (order.kind == LaneOrderKind.AttackMinion ? LaneTargetKind.Minion : LaneTargetKind.Tower);
+                : (order.kind == LaneOrderKind.AttackMinion ? LaneTargetKind.Minion
+                : (order.kind == LaneOrderKind.AttackMonster ? LaneTargetKind.Monster
+                : (order.kind == LaneOrderKind.AttackWard ? LaneTargetKind.Ward : LaneTargetKind.Tower)));
             if (self.attackTargetKind == (int)expected &&
                 self.attackTargetId == order.targetId &&
                 (self.phase == LanePhase.Windup || self.phase == LanePhase.Recover || self.phase == LanePhase.Idle))
@@ -303,49 +833,48 @@ namespace Moba.LaneSlice
             match.EnqueueOrApplyOrder(new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.AttackMove, point = destination });
         }
 
-        private void TickOgre(LaneMatch match, LaneSnapshot snap, HeroSnap self, HeroSnap enemy, TowerSnap enemyTower, Vector2 ownFountain,
-            Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive)
+        private void TickOgre(LaneMatch match, TeamPerceptionView view, HeroSnap self, HeroSnap enemy, BotTowerView enemyTower, Vector2 ownFountain,
+            Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive, Vector2 advanceTarget)
         {
-            bool enemyUnderUnsafeTower = !allowTowerDive && IsUnsafeTowerZone(snap, self, enemyTower, enemyPos);
+            bool enemyUnderUnsafeTower = !allowTowerDive && IsUnsafeTowerZone(view, self, enemyTower, enemyPos);
 
             if (enemyVisible && !enemyUnderUnsafeTower && enemyDist <= 3.6f && self.rankR >= 1 && self.cdR <= 0f && enemy.hp / enemy.maxHp < 0.78f)
             {
-                SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastR, point = enemyPos });
+                SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastR, point = enemyPos });
                 return;
             }
             float eCastRange = self.ogreERadius > 0.5f ? self.ogreERadius - 0.15f : 2.15f;
             if (enemyVisible && !enemyUnderUnsafeTower && enemyDist <= Mathf.Max(1.8f, eCastRange) && self.rankE >= 1 && self.cdE <= 0f)
             {
-                SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastE, point = enemyPos });
+                SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastE, point = enemyPos });
                 return;
             }
             if (enemyVisible && !enemyUnderUnsafeTower && enemyDist <= 2.85f && self.rankW >= 1 && self.cdW <= 0f)
             {
-                SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastW, point = enemyPos });
+                SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastW, point = enemyPos });
                 return;
             }
             if (enemyVisible && enemyDist <= 4.35f && self.rankQ >= 1 && self.cdQ <= 0f)
             {
-                SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastQ, point = enemyPos });
+                SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastQ, point = enemyPos });
                 return;
             }
 
-            // Otherwise use Q/E to clear waves or position safely ahead of friendly wave
-            MinionSnap waveTarget = FindClosestEnemyMinion(snap, selfPos);
+            MinionSnap waveTarget = FindClosestEnemyMinion(view, selfPos);
             if (waveTarget != null)
             {
                 Vector2 mPos = new Vector2(waveTarget.x, waveTarget.y);
                 float d = Vector2.Distance(selfPos, mPos);
-                if (!IsUnsafeTowerZone(snap, self, enemyTower, mPos))
+                if (!IsUnsafeTowerZone(view, self, enemyTower, mPos))
                 {
                     if (d <= 2.5f && self.rankW >= 1 && self.cdW <= 0f)
                     {
-                        SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastW, point = mPos });
+                        SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastW, point = mPos });
                         return;
                     }
-                    if (d <= 4.0f && self.rankQ >= 1 && self.cdQ <= 0f && CountNearbyEnemyMinions(snap, mPos, 2.2f) >= 2)
+                    if (d <= 4.0f && self.rankQ >= 1 && self.cdQ <= 0f && CountNearbyEnemyMinions(view, mPos, 2.2f) >= 2)
                     {
-                        SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastQ, point = mPos });
+                        SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastQ, point = mPos });
                         return;
                     }
                 }
@@ -356,70 +885,67 @@ namespace Moba.LaneSlice
                 }
             }
 
-            Vector2 skirmishSpot = (enemyVisible && !enemyUnderUnsafeTower) ? enemyPos : GetDefaultAdvancePoint(match, snap, selfPos);
-            skirmishSpot = ClampSafeOutsideEnemyTower(snap, self, enemyTower, ownFountain, skirmishSpot, allowTowerDive);
+            Vector2 skirmishSpot = (enemyVisible && !enemyUnderUnsafeTower) ? enemyPos : advanceTarget;
+            skirmishSpot = ClampSafeOutsideEnemyTower(view, self, enemyTower, ownFountain, selfPos, skirmishSpot, allowTowerDive);
             SendMoveIfNeeded(match, self, skirmishSpot);
         }
 
-        private void TickMiravel(LaneMatch match, LaneSnapshot snap, HeroSnap self, HeroSnap enemy, TowerSnap enemyTower, Vector2 ownFountain,
-            Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive)
+        private void TickMiravel(LaneMatch match, TeamPerceptionView view, HeroSnap self, HeroSnap enemy, BotTowerView enemyTower, Vector2 ownFountain,
+            Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive, Vector2 advanceTarget, bool suppressLastHits)
         {
             if (enemyVisible && enemyDist <= 5.2f && self.rankE >= 1 && self.cdE <= 0f && self.mana >= self.costE)
             {
-                SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastE, point = selfPos });
+                SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastE, point = selfPos });
             }
 
             if (enemyVisible && enemyDist <= 3.1f && self.hp / self.maxHp < 0.65f && self.rankW >= 1 && self.cdW <= 0f && self.mana >= self.costW)
             {
-                SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastW, point = enemyPos });
+                SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastW, point = enemyPos });
                 return;
             }
 
             if (enemyVisible && enemyDist <= 4.6f && self.rankR >= 1 && self.cdR <= 0f && enemy.hp / enemy.maxHp < 0.80f &&
                 self.mana >= Mathf.Max(30f, self.costR * 1.1f) &&
-                !IsUnsafeTowerZone(snap, self, enemyTower, selfPos))
+                !IsUnsafeTowerZone(view, self, enemyTower, selfPos))
             {
-                SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastR, point = enemyPos });
+                SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastR, point = enemyPos });
                 return;
             }
 
-            // Kite close enemies while biasing retreat toward own fountain
             if (enemyVisible && enemyDist < 2.9f)
             {
-                Vector2 away = (selfPos - enemyPos).sqrMagnitude > 0.01f
-                    ? (selfPos - enemyPos).normalized
-                    : (ownFountain - selfPos).normalized;
-                Vector2 toHome = (ownFountain - selfPos).sqrMagnitude > 0.01f
-                    ? (ownFountain - selfPos).normalized
-                    : away;
+                Vector2 away = (selfPos - enemyPos).sqrMagnitude > 0.01f ? (selfPos - enemyPos).normalized : (ownFountain - selfPos).normalized;
+                Vector2 toHome = (ownFountain - selfPos).sqrMagnitude > 0.01f ? (ownFountain - selfPos).normalized : away;
                 Vector2 kiteDir = (away * 0.65f + toHome * 0.35f).normalized;
                 SendMoveIfNeeded(match, self, match.Map.ClampInsideLane(selfPos + kiteDir * 3.2f));
                 return;
             }
 
-            MinionSnap lowMinion = FindLowestEnemyMinion(snap, selfPos, 6.2f);
-            if (lowMinion != null)
+            if (!suppressLastHits)
             {
-                Vector2 mPos = new Vector2(lowMinion.x, lowMinion.y);
-                if (!IsUnsafeTowerZone(snap, self, enemyTower, mPos) ||
-                    Vector2.Distance(selfPos, mPos) <= match.Tuning.luisBasicRange - 0.3f)
+                MinionSnap lowMinion = FindLowestEnemyMinion(view, selfPos, 6.2f);
+                if (lowMinion != null)
                 {
-                    SendAttackOrderIfNeeded(match, self, new LaneOrder
+                    Vector2 mPos = new Vector2(lowMinion.x, lowMinion.y);
+                    if (!IsUnsafeTowerZone(view, self, enemyTower, mPos) ||
+                        Vector2.Distance(selfPos, mPos) <= match.Tuning.luisBasicRange - 0.3f)
                     {
-                        team = team,
-                        kind = LaneOrderKind.AttackMinion,
-                        targetId = lowMinion.id,
-                        point = mPos,
-                    });
-                    return;
+                        SendAttackOrderIfNeeded(match, self, new LaneOrder
+                        {
+                            team = team,
+                            actorHeroId = self.id,
+                            kind = LaneOrderKind.AttackMinion,
+                            targetId = lowMinion.id,
+                            point = mPos,
+                        });
+                        return;
+                    }
                 }
             }
 
-            bool canSafelyPokeEnemy = enemyVisible &&
-                (allowTowerDive || !IsUnsafeTowerZone(snap, self, enemyTower, selfPos));
+            bool canSafelyPokeEnemy = enemyVisible && (allowTowerDive || !IsUnsafeTowerZone(view, self, enemyTower, selfPos));
             if (canSafelyPokeEnemy && enemyDist <= 6.2f)
             {
-                // Avoid auto-attacking enemy hero inside enemy tower unless healthy wave covers
                 if (enemyTower == null || !enemyTower.alive ||
                     Vector2.Distance(enemyPos, new Vector2(enemyTower.x, enemyTower.y)) > enemyTower.attackRange + 0.5f ||
                     allowTowerDive)
@@ -427,6 +953,7 @@ namespace Moba.LaneSlice
                     SendAttackOrderIfNeeded(match, self, new LaneOrder
                     {
                         team = team,
+                        actorHeroId = self.id,
                         kind = LaneOrderKind.AttackHero,
                         targetId = enemy.id,
                         point = enemyPos,
@@ -435,53 +962,58 @@ namespace Moba.LaneSlice
                 }
             }
 
-            Vector2 advance = (enemyVisible && enemyDist < 9f && !IsUnsafeTowerZone(snap, self, enemyTower, enemyPos))
+            Vector2 advance = (enemyVisible && enemyDist < 9f && !IsUnsafeTowerZone(view, self, enemyTower, enemyPos))
                 ? enemyPos
-                : GetDefaultAdvancePoint(match, snap, selfPos);
-            advance = ClampSafeOutsideEnemyTower(snap, self, enemyTower, ownFountain, advance, allowTowerDive);
-            SendAttackMoveIfNeeded(match, self, advance);
+                : advanceTarget;
+            advance = ClampSafeOutsideEnemyTower(view, self, enemyTower, ownFountain, selfPos, advance, allowTowerDive);
+            if (suppressLastHits)
+            {
+                SendMoveIfNeeded(match, self, advance);
+            }
+            else
+            {
+                SendAttackMoveIfNeeded(match, self, advance);
+            }
         }
 
-        private void TickSwordsman(LaneMatch match, LaneSnapshot snap, HeroSnap self, HeroSnap enemy, TowerSnap enemyTower, Vector2 ownFountain,
-            Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive)
+        private void TickSwordsman(LaneMatch match, TeamPerceptionView view, HeroSnap self, HeroSnap enemy, BotTowerView enemyTower, Vector2 ownFountain,
+            Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive, Vector2 advanceTarget, bool suppressLastHits)
         {
-            // Finish R execute target if marked and in range and low
             if (self.rankR >= 1 && self.cdR <= 0f && self.swordMarkedTargetId > 0)
             {
                 if (enemyVisible && enemy.id == self.swordMarkedTargetId && enemyDist <= 7.2f && enemy.hp / enemy.maxHp <= 0.34f)
                 {
-                    SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastR, point = enemyPos });
+                    SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastR, point = enemyPos });
                     return;
                 }
             }
 
-            bool enemyUnderUnsafeTower = !allowTowerDive && IsUnsafeTowerZone(snap, self, enemyTower, enemyPos);
+            bool enemyUnderUnsafeTower = !allowTowerDive && IsUnsafeTowerZone(view, self, enemyTower, enemyPos);
 
             if (enemyVisible && !enemyUnderUnsafeTower && enemyDist <= 3.3f && self.rankQ >= 1 && self.cdQ <= 0f)
             {
-                SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastQ, point = enemyPos });
+                SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastQ, point = enemyPos });
                 return;
             }
 
-            if (!enemyVisible || enemyUnderUnsafeTower || enemyDist > 3.2f)
+            if (!suppressLastHits && (!enemyVisible || enemyUnderUnsafeTower || enemyDist > 3.2f))
             {
-                MinionSnap lowMinion = FindLowestEnemyMinion(snap, selfPos, 5.2f);
+                MinionSnap lowMinion = FindLowestEnemyMinion(view, selfPos, 5.2f);
                 if (lowMinion != null)
                 {
                     Vector2 mPos = new Vector2(lowMinion.x, lowMinion.y);
-                    if (!IsUnsafeTowerZone(snap, self, enemyTower, mPos))
+                    if (!IsUnsafeTowerZone(view, self, enemyTower, mPos))
                     {
-                        if (Vector2.Distance(selfPos, mPos) <= 3.2f &&
-                            self.rankQ >= 1 &&
-                            self.cdQ <= 0f &&
-                            CountNearbyEnemyMinions(snap, mPos, 2.2f) >= 2)
+                        if (Vector2.Distance(selfPos, mPos) <= 3.2f && self.rankQ >= 1 && self.cdQ <= 0f &&
+                            CountNearbyEnemyMinions(view, mPos, 2.2f) >= 2)
                         {
-                            SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastQ, point = mPos });
+                            SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastQ, point = mPos });
                             return;
                         }
                         SendAttackOrderIfNeeded(match, self, new LaneOrder
                         {
                             team = team,
+                            actorHeroId = self.id,
                             kind = LaneOrderKind.AttackMinion,
                             targetId = lowMinion.id,
                             point = mPos,
@@ -496,6 +1028,7 @@ namespace Moba.LaneSlice
                 SendAttackOrderIfNeeded(match, self, new LaneOrder
                 {
                     team = team,
+                    actorHeroId = self.id,
                     kind = LaneOrderKind.AttackHero,
                     targetId = enemy.id,
                     point = enemyPos,
@@ -503,25 +1036,24 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            Vector2 advance = (enemyVisible && !enemyUnderUnsafeTower && enemyDist < 9.5f)
-                ? enemyPos
-                : GetDefaultAdvancePoint(match, snap, selfPos);
-            advance = ClampSafeOutsideEnemyTower(snap, self, enemyTower, ownFountain, advance, allowTowerDive);
-            SendAttackMoveIfNeeded(match, self, advance);
+            Vector2 advance = (enemyVisible && !enemyUnderUnsafeTower && enemyDist < 9.5f) ? enemyPos : advanceTarget;
+            advance = ClampSafeOutsideEnemyTower(view, self, enemyTower, ownFountain, selfPos, advance, allowTowerDive);
+            if (suppressLastHits) SendMoveIfNeeded(match, self, advance);
+            else SendAttackMoveIfNeeded(match, self, advance);
         }
 
-        private void TickAllPassive(LaneMatch match, LaneSnapshot snap, HeroSnap self, HeroSnap enemy, TowerSnap enemyTower, Vector2 ownFountain,
-            Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive)
+        private void TickAllPassive(LaneMatch match, TeamPerceptionView view, HeroSnap self, HeroSnap enemy, BotTowerView enemyTower, Vector2 ownFountain,
+            Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive, Vector2 advanceTarget, bool suppressLastHits)
         {
-            bool enemyUnderUnsafeTower = !allowTowerDive && IsUnsafeTowerZone(snap, self, enemyTower, enemyPos);
+            bool enemyUnderUnsafeTower = !allowTowerDive && IsUnsafeTowerZone(view, self, enemyTower, enemyPos);
 
-            if (!enemyVisible || enemyUnderUnsafeTower || enemyDist > 3.2f)
+            if (!suppressLastHits && (!enemyVisible || enemyUnderUnsafeTower || enemyDist > 3.2f))
             {
-                MinionSnap lowMinion = FindLowestEnemyMinion(snap, selfPos, 5.2f);
+                MinionSnap lowMinion = FindLowestEnemyMinion(view, selfPos, 5.2f);
                 if (lowMinion != null)
                 {
                     Vector2 mPos = new Vector2(lowMinion.x, lowMinion.y);
-                    if (!IsUnsafeTowerZone(snap, self, enemyTower, mPos))
+                    if (!IsUnsafeTowerZone(view, self, enemyTower, mPos))
                     {
                         SendAttackOrderIfNeeded(match, self, new LaneOrder
                         {
@@ -549,17 +1081,16 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            Vector2 advance = (enemyVisible && !enemyUnderUnsafeTower && enemyDist < 9.5f)
-                ? enemyPos
-                : GetDefaultAdvancePoint(match, snap, selfPos);
-            advance = ClampSafeOutsideEnemyTower(snap, self, enemyTower, ownFountain, advance, allowTowerDive);
-            SendAttackMoveIfNeeded(match, self, advance);
+            Vector2 advance = (enemyVisible && !enemyUnderUnsafeTower && enemyDist < 9.5f) ? enemyPos : advanceTarget;
+            advance = ClampSafeOutsideEnemyTower(view, self, enemyTower, ownFountain, selfPos, advance, allowTowerDive);
+            if (suppressLastHits) SendMoveIfNeeded(match, self, advance);
+            else SendAttackMoveIfNeeded(match, self, advance);
         }
 
-        private void TickLaserShooter(LaneMatch match, LaneSnapshot snap, HeroSnap self, HeroSnap enemy, TowerSnap enemyTower, Vector2 ownFountain,
-            Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive)
+        private void TickLaserShooter(LaneMatch match, TeamPerceptionView view, HeroSnap self, HeroSnap enemy, BotTowerView enemyTower, Vector2 ownFountain,
+            Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive, Vector2 advanceTarget, bool suppressLastHits)
         {
-            bool enemyUnderUnsafeTower = !allowTowerDive && IsUnsafeTowerZone(snap, self, enemyTower, enemyPos);
+            bool enemyUnderUnsafeTower = !allowTowerDive && IsUnsafeTowerZone(view, self, enemyTower, enemyPos);
 
             if (self.phase == LanePhase.Channeling && self.activeSlot == LaneAbilitySlot.R)
             {
@@ -568,8 +1099,7 @@ namespace Moba.LaneSlice
                     Vector2 dirFromEnemy = (selfPos - enemyPos).sqrMagnitude > 0.01f
                         ? (selfPos - enemyPos).normalized
                         : (ownFountain - selfPos).normalized;
-                    Vector2 aimSpot = enemyPos + dirFromEnemy * 5.2f;
-                    aimSpot = ClampSafeOutsideEnemyTower(snap, self, enemyTower, ownFountain, aimSpot, allowTowerDive);
+                    Vector2 aimSpot = ClampSafeOutsideEnemyTower(view, self, enemyTower, ownFountain, selfPos, enemyPos + dirFromEnemy * 5.2f, allowTowerDive);
                     SendMoveIfNeeded(match, self, aimSpot);
                 }
                 return;
@@ -577,13 +1107,13 @@ namespace Moba.LaneSlice
 
             if (enemyVisible && !enemyUnderUnsafeTower && enemyDist <= 3.6f && self.rankE >= 1 && self.cdE <= 0f && self.mana >= self.costE)
             {
-                SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastE, point = enemyPos });
+                SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastE, point = enemyPos });
                 return;
             }
 
             if (enemyVisible && !enemyUnderUnsafeTower && enemyDist <= 6.8f && self.rankR >= 1 && self.cdR <= 0f && self.mana >= self.costR)
             {
-                SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastR, point = enemyPos });
+                SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastR, point = enemyPos });
                 return;
             }
 
@@ -591,9 +1121,9 @@ namespace Moba.LaneSlice
             {
                 float shockRange = match.Tuning.laserWCastRange - 0.3f;
                 bool heroStacked = enemyVisible && enemy.laserStacks >= 1 && enemyDist <= shockRange;
-                if (heroStacked || CountStackedEnemyMinions(snap, selfPos, shockRange) >= 2)
+                if (heroStacked || (!suppressLastHits && CountStackedEnemyMinions(view, selfPos, shockRange) >= 2))
                 {
-                    SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastW, point = enemyVisible ? enemyPos : selfPos });
+                    SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastW, point = enemyVisible ? enemyPos : selfPos });
                     return;
                 }
             }
@@ -603,17 +1133,20 @@ namespace Moba.LaneSlice
             {
                 if (enemyVisible && !enemyUnderUnsafeTower && enemyDist <= match.Tuning.laserQMaxRange - 0.4f)
                 {
-                    SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastQ, point = enemyPos });
+                    SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastQ, point = enemyPos });
                     return;
                 }
-                MinionSnap qMinion = FindLowestEnemyMinion(snap, selfPos, match.Tuning.laserQMaxRange - 0.6f);
-                if (qMinion != null)
+                if (!suppressLastHits)
                 {
-                    Vector2 qPos = new Vector2(qMinion.x, qMinion.y);
-                    if (!IsUnsafeTowerZone(snap, self, enemyTower, qPos) && CountNearbyEnemyMinions(snap, qPos, 2.5f) >= 2)
+                    MinionSnap qMinion = FindLowestEnemyMinion(view, selfPos, match.Tuning.laserQMaxRange - 0.6f);
+                    if (qMinion != null)
                     {
-                        SendNonMoveOrder(match, new LaneOrder { team = team, kind = LaneOrderKind.CastQ, point = qPos });
-                        return;
+                        Vector2 qPos = new Vector2(qMinion.x, qMinion.y);
+                        if (!IsUnsafeTowerZone(view, self, enemyTower, qPos) && CountNearbyEnemyMinions(view, qPos, 2.5f) >= 2)
+                        {
+                            SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastQ, point = qPos });
+                            return;
+                        }
                     }
                 }
             }
@@ -623,7 +1156,7 @@ namespace Moba.LaneSlice
                 Vector2 stepBack = (selfPos - enemyPos).sqrMagnitude > 0.01f
                     ? selfPos + (selfPos - enemyPos).normalized * 2.4f
                     : ownFountain;
-                stepBack = ClampSafeOutsideEnemyTower(snap, self, enemyTower, ownFountain, stepBack, allowTowerDive);
+                stepBack = ClampSafeOutsideEnemyTower(view, self, enemyTower, ownFountain, selfPos, stepBack, allowTowerDive);
                 if (Vector2.Distance(stepBack, selfPos) > 0.6f)
                 {
                     SendMoveIfNeeded(match, self, stepBack);
@@ -631,25 +1164,29 @@ namespace Moba.LaneSlice
                 }
             }
 
-            MinionSnap lowMinion = FindLowestEnemyMinion(snap, selfPos, 6.4f);
-            if (lowMinion != null)
+            if (!suppressLastHits)
             {
-                Vector2 mPos = new Vector2(lowMinion.x, lowMinion.y);
-                if (!IsUnsafeTowerZone(snap, self, enemyTower, mPos) ||
-                    Vector2.Distance(selfPos, mPos) <= match.Tuning.laserBasicRange - 0.3f)
+                MinionSnap lowMinion = FindLowestEnemyMinion(view, selfPos, 6.4f);
+                if (lowMinion != null)
                 {
-                    SendAttackOrderIfNeeded(match, self, new LaneOrder
+                    Vector2 mPos = new Vector2(lowMinion.x, lowMinion.y);
+                    if (!IsUnsafeTowerZone(view, self, enemyTower, mPos) ||
+                        Vector2.Distance(selfPos, mPos) <= match.Tuning.laserBasicRange - 0.3f)
                     {
-                        team = team,
-                        kind = LaneOrderKind.AttackMinion,
-                        targetId = lowMinion.id,
-                        point = mPos,
-                    });
-                    return;
+                        SendAttackOrderIfNeeded(match, self, new LaneOrder
+                        {
+                            team = team,
+                            actorHeroId = self.id,
+                            kind = LaneOrderKind.AttackMinion,
+                            targetId = lowMinion.id,
+                            point = mPos,
+                        });
+                        return;
+                    }
                 }
             }
 
-            bool canPoke = enemyVisible && (allowTowerDive || !IsUnsafeTowerZone(snap, self, enemyTower, selfPos));
+            bool canPoke = enemyVisible && (allowTowerDive || !IsUnsafeTowerZone(view, self, enemyTower, selfPos));
             if (canPoke && enemyDist <= match.Tuning.laserBasicRange &&
                 (enemyTower == null || !enemyTower.alive ||
                  Vector2.Distance(enemyPos, new Vector2(enemyTower.x, enemyTower.y)) > enemyTower.attackRange + 0.5f ||
@@ -658,6 +1195,7 @@ namespace Moba.LaneSlice
                 SendAttackOrderIfNeeded(match, self, new LaneOrder
                 {
                     team = team,
+                    actorHeroId = self.id,
                     kind = LaneOrderKind.AttackHero,
                     targetId = enemy.id,
                     point = enemyPos,
@@ -665,15 +1203,16 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            Vector2 advance = (enemyVisible && enemyDist < 9.5f && !IsUnsafeTowerZone(snap, self, enemyTower, enemyPos))
+            Vector2 advance = (enemyVisible && enemyDist < 9.5f && !IsUnsafeTowerZone(view, self, enemyTower, enemyPos))
                 ? enemyPos
-                : GetDefaultAdvancePoint(match, snap, selfPos);
-            advance = ClampSafeOutsideEnemyTower(snap, self, enemyTower, ownFountain, advance, allowTowerDive);
-            SendAttackMoveIfNeeded(match, self, advance);
+                : advanceTarget;
+            advance = ClampSafeOutsideEnemyTower(view, self, enemyTower, ownFountain, selfPos, advance, allowTowerDive);
+            if (suppressLastHits) SendMoveIfNeeded(match, self, advance);
+            else SendAttackMoveIfNeeded(match, self, advance);
         }
 
-        private void TickBombPlanter(LaneMatch match, LaneSnapshot snap, HeroSnap self, HeroSnap enemy, TowerSnap enemyTower, Vector2 ownFountain,
-            Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive)
+        private void TickBombPlanter(LaneMatch match, TeamPerceptionView view, HeroSnap self, HeroSnap enemy, BotTowerView enemyTower, Vector2 ownFountain,
+            Vector2 selfPos, Vector2 enemyPos, bool enemyVisible, float enemyDist, bool allowTowerDive, Vector2 advanceTarget, bool suppressLastHits)
         {
             if (self.phase == LanePhase.BarricadeRun) return;
             if (self.phase == LanePhase.Channeling && self.activeSlot == LaneAbilitySlot.E)
@@ -691,16 +1230,14 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            bool enemyUnderUnsafeTower = !allowTowerDive && IsUnsafeTowerZone(snap, self, enemyTower, enemyPos);
+            bool enemyUnderUnsafeTower = !allowTowerDive && IsUnsafeTowerZone(view, self, enemyTower, enemyPos);
 
-            // Q mutual push-off if adjacent enemy closes in
             if (enemyVisible && enemyDist <= match.Tuning.bombQCastRange + 0.35f && self.rankQ >= 1 && self.cdQ <= 0f && self.mana >= self.costQ)
             {
                 SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastQ, point = enemyPos });
                 return;
             }
 
-            // E Provocation channel when bombs are attached to visible enemy in range and not in immediate danger
             if (enemyVisible && self.rankE >= 1 && self.cdE <= 0f && self.mana >= self.costE &&
                 self.activeOwnedBombCount > 0 && enemyDist > 3.2f && enemyDist <= self.bombERadius - 0.8f &&
                 self.hp > self.maxHp * 0.40f)
@@ -709,7 +1246,6 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            // R Barricade Run while actively moving away/toward skirmish
             if (enemyVisible && self.rankR >= 1 && self.cdR <= 0f && self.mana >= self.costR &&
                 self.speed >= self.moveSpeed * 0.45f && enemyDist <= 4.5f && self.hp < self.maxHp * 0.65f)
             {
@@ -717,26 +1253,27 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            // Farm last-hits first for Farming Explosion chain reactions
-            MinionSnap lowMinion = FindLowestEnemyMinion(snap, selfPos, 5.5f);
-            if (lowMinion != null && (lowMinion.hp <= self.attackDamage * 1.35f || !enemyVisible))
+            if (!suppressLastHits)
             {
-                Vector2 mPos = new Vector2(lowMinion.x, lowMinion.y);
-                if (!IsUnsafeTowerZone(snap, self, enemyTower, mPos))
+                MinionSnap lowMinion = FindLowestEnemyMinion(view, selfPos, 5.5f);
+                if (lowMinion != null && (lowMinion.hp <= self.attackDamage * 1.35f || !enemyVisible))
                 {
-                    SendAttackOrderIfNeeded(match, self, new LaneOrder
+                    Vector2 mPos = new Vector2(lowMinion.x, lowMinion.y);
+                    if (!IsUnsafeTowerZone(view, self, enemyTower, mPos))
                     {
-                        team = team,
-                        actorHeroId = self.id,
-                        kind = LaneOrderKind.AttackMinion,
-                        targetId = lowMinion.id,
-                        point = mPos,
-                    });
-                    return;
+                        SendAttackOrderIfNeeded(match, self, new LaneOrder
+                        {
+                            team = team,
+                            actorHeroId = self.id,
+                            kind = LaneOrderKind.AttackMinion,
+                            targetId = lowMinion.id,
+                            point = mPos,
+                        });
+                        return;
+                    }
                 }
             }
 
-            // Plant bombs on enemy hero with basic attacks
             if (enemyVisible && !enemyUnderUnsafeTower && enemyDist <= 4.8f)
             {
                 SendAttackOrderIfNeeded(match, self, new LaneOrder
@@ -750,29 +1287,103 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            Vector2 advance = (enemyVisible && !enemyUnderUnsafeTower && enemyDist < 8.5f)
-                ? enemyPos
-                : GetDefaultAdvancePoint(match, snap, selfPos);
-            advance = ClampSafeOutsideEnemyTower(snap, self, enemyTower, ownFountain, advance, allowTowerDive);
-            SendAttackMoveIfNeeded(match, self, advance);
+            Vector2 advance = (enemyVisible && !enemyUnderUnsafeTower && enemyDist < 8.5f) ? enemyPos : advanceTarget;
+            advance = ClampSafeOutsideEnemyTower(view, self, enemyTower, ownFountain, selfPos, advance, allowTowerDive);
+            if (suppressLastHits) SendMoveIfNeeded(match, self, advance);
+            else SendAttackMoveIfNeeded(match, self, advance);
         }
 
-        private int CountStackedEnemyMinions(LaneSnapshot snap, Vector2 center, float radius)
+        private bool TickStandardMacroLegacy(LaneMatch match, TeamPerceptionView view, HeroSnap self, Vector2 selfPos, float hpPct, bool enemyVisible, float enemyDist)
         {
-            float rSq = radius * radius;
-            int count = 0;
-            for (int i = 0; i < snap.minions.Count; i++)
+            if (view.VisibleEnemyWards.Count > 0 && self.heroId != LaneHeroId.Ogre)
             {
-                MinionSnap m = snap.minions[i];
-                if (m.team != team && m.hp > 0f && m.laserStacks > 0 && (new Vector2(m.x, m.y) - center).sqrMagnitude <= rSq)
+                WardSnap ew = view.VisibleEnemyWards[0];
+                if (Vector2.Distance(selfPos, new Vector2(ew.x, ew.y)) <= 6.2f)
                 {
-                    count++;
+                    SendNonMoveOrder(match, new LaneOrder
+                    {
+                        team = team,
+                        actorHeroId = self.id,
+                        kind = LaneOrderKind.AttackWard,
+                        targetId = ew.id,
+                        point = new Vector2(ew.x, ew.y),
+                    });
+                    return true;
                 }
             }
-            return count;
+
+            if (view.Objectives.Count > 0 && hpPct >= 0.45f)
+            {
+                for (int i = 0; i < view.Objectives.Count; i++)
+                {
+                    BotObjectiveView mo = view.Objectives[i];
+                    if (mo.phase != MajorObjectivePhase.Capturing) continue;
+                    var oPos = new Vector2(mo.x, mo.y);
+                    float dist = Vector2.Distance(selfPos, oPos);
+                    if (dist <= 26f || (role == BotRole.SafeJungle || role == BotRole.AdvancedJungle))
+                    {
+                        SendMoveIfNeeded(match, self, oPos);
+                        return true;
+                    }
+                }
+            }
+
+            if (wardCheckAccum >= 2.5f && self.wardCharges > 0 && hpPct >= 0.50f)
+            {
+                wardCheckAccum = 0f;
+                bool wantSentry = self.wardCharges >= 2 && view.VisibleEnemyWards.Count == 0;
+                Vector2 wardTarget = selfPos;
+                if (match.Map.SylvanData != null && match.Map.SylvanData.bushes != null && match.Map.SylvanData.bushes.Length > 0)
+                {
+                    float bestB = 99f;
+                    for (int bi = 0; bi < match.Map.SylvanData.bushes.Length; bi++)
+                    {
+                        BushPolyDto bp = match.Map.SylvanData.bushes[bi];
+                        if (bp.pts == null || bp.pts.Length == 0) continue;
+                        Vector2 c = Vector2.zero;
+                        for (int p = 0; p < bp.pts.Length; p++) c += bp.pts[p].ToVec2();
+                        c /= bp.pts.Length;
+                        float d = Vector2.Distance(selfPos, c);
+                        if (d <= 8.5f && d < bestB)
+                        {
+                            bestB = d;
+                            wardTarget = c;
+                        }
+                    }
+                }
+                if (Vector2.Distance(selfPos, wardTarget) < 0.25f)
+                {
+                    wardTarget = selfPos + (team == LaneTeam.Blue ? Vector2.right : Vector2.left) * 3.0f;
+                }
+                if (Vector2.Distance(selfPos, view.OwnFountainPos) > 26f)
+                {
+                    SendNonMoveOrder(match, new LaneOrder
+                    {
+                        team = team,
+                        actorHeroId = self.id,
+                        kind = wantSentry ? LaneOrderKind.PlaceSentryWard : LaneOrderKind.PlaceObserverWard,
+                        point = wardTarget,
+                    });
+                    return true;
+                }
+            }
+
+            bool isJungler = BotRoleUtil.IsJungler(role);
+            bool hasLaneMinionClose = FindClosestEnemyMinion(view, selfPos) != null;
+            if ((isJungler || (!hasLaneMinionClose && !enemyVisible)) && hpPct >= 0.52f && view.VisibleMonsters.Count > 0)
+            {
+                MonsterSnap mon = FindClosestVisibleMonster(view, selfPos, isJungler ? 65f : 18f);
+                if (mon != null)
+                {
+                    EngageMonster(match, self, mon);
+                    return true;
+                }
+            }
+
+            return false;
         }
 
-        private void TrySkillUp(LaneMatch match, HeroSnap self)
+        private void TrySkillUpLegacy(LaneMatch match, HeroSnap self)
         {
             if (self.level >= match.Tuning.ultMinLevel)
             {
@@ -784,29 +1395,16 @@ namespace Moba.LaneSlice
                 }
             }
 
-            LaneAbilitySlot[] prio;
-            if (self.heroId == LaneHeroId.Ogre)
-            {
-                prio = new[] { LaneAbilitySlot.Q, LaneAbilitySlot.W, LaneAbilitySlot.E };
-            }
-            else if (self.heroId == LaneHeroId.Miravel)
-            {
-                prio = new[] { LaneAbilitySlot.Q, LaneAbilitySlot.E, LaneAbilitySlot.W };
-            }
-            else
-            {
-                prio = new[] { LaneAbilitySlot.Q, LaneAbilitySlot.W, LaneAbilitySlot.E };
-            }
+            LaneAbilitySlot[] prio = self.heroId == LaneHeroId.Miravel
+                ? new[] { LaneAbilitySlot.Q, LaneAbilitySlot.E, LaneAbilitySlot.W }
+                : new[] { LaneAbilitySlot.Q, LaneAbilitySlot.W, LaneAbilitySlot.E };
 
-            // Put 1 rank into each basic skill first, then scale smoothly up to maxBasicRank (3 or 6) while grabbing R at ult gates
-            int maxBasicCap = match != null && match.Tuning != null ? match.Tuning.maxBasicRank : 3;
+            int maxBasicCap = match.Tuning != null ? match.Tuning.maxBasicRank : 3;
             for (int cap = 1; cap <= maxBasicCap; cap++)
             {
                 for (int i = 0; i < prio.Length; i++)
                 {
-                    int allowed = match != null
-                        ? LaneRulesetPresets.MaxAllowedAbilityRank(prio[i], self.level, match.Tuning)
-                        : cap;
+                    int allowed = LaneRulesetPresets.MaxAllowedAbilityRank(prio[i], self.level, match.Tuning);
                     int cur = prio[i] == LaneAbilitySlot.Q ? self.rankQ : (prio[i] == LaneAbilitySlot.W ? self.rankW : self.rankE);
                     if (cur < Mathf.Min(cap, allowed))
                     {
@@ -817,22 +1415,53 @@ namespace Moba.LaneSlice
             }
         }
 
-        private void TryShopNextItem(LaneMatch match, HeroSnap self)
+        private void TryBuyStarter(LaneMatch match, TeamPerceptionView view, HeroSnap self)
         {
-            int[] order = self.heroId == LaneHeroId.Ogre ? OgreBuild
-                : (self.heroId == LaneHeroId.Miravel ? MiravelBuild
-                : (self.heroId == LaneHeroId.Swordsman ? SwordsmanBuild
-                : (self.heroId == LaneHeroId.AllPassive ? AllPassiveBuild
-                : (self.heroId == LaneHeroId.BombPlanter ? BombPlanterBuild : LaserBuild))));
+            int starterId = brainKind == BotBrainKind.V050
+                ? LaneBotBuilds.SelectStarterItem(self.heroId, role, view.IsStandardMode)
+                : SelectLegacyStarter(self.heroId);
+            if (starterId <= 0) return;
+            PurchasePlan p = LaneItems.ResolvePurchase(starterId, self.items, self.gold, view.IsStandardMode);
+            if (p.CanPurchase)
+            {
+                match.EnqueueOrApplyOrder(new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.BuyItem, param = starterId });
+            }
+        }
 
-            int nextPurchaseId = SelectNextBotPurchaseId(order, self.items, self.gold);
+        private int SelectLegacyStarter(LaneHeroId heroId)
+        {
+            if (string.Equals(assignedLane, "Support", System.StringComparison.OrdinalIgnoreCase)) return LaneItemIds.CompanionsLantern;
+            if (string.Equals(assignedLane, "Jungle", System.StringComparison.OrdinalIgnoreCase)) return LaneItemIds.ForestersHatchet;
+            if (heroId == LaneHeroId.Miravel || heroId == LaneHeroId.LaserShooter || heroId == LaneHeroId.BombPlanter) return LaneItemIds.ManaDewVial;
+            if (heroId == LaneHeroId.Swordsman) return LaneItemIds.MinersHatchet;
+            return LaneItemIds.BrawlersBuckler;
+        }
+
+        private void TryShopNextItem(LaneMatch match, TeamPerceptionView view, HeroSnap self)
+        {
+            int nextPurchaseId;
+            if (brainKind == BotBrainKind.V050)
+            {
+                LaneBotBuilds.BuildAdaptivePlan(self.heroId, role, self, memory, view.IsStandardMode, adaptiveBuildPlan, out _);
+                nextPurchaseId = LaneBotBuilds.SelectNextPurchaseItemId(self, adaptiveBuildPlan, view.IsStandardMode, out _);
+            }
+            else
+            {
+                int[] order = self.heroId == LaneHeroId.Ogre ? OgreLegacyBuild
+                    : (self.heroId == LaneHeroId.Miravel ? MiravelLegacyBuild
+                    : (self.heroId == LaneHeroId.Swordsman ? SwordsmanLegacyBuild
+                    : (self.heroId == LaneHeroId.AllPassive ? AllPassiveLegacyBuild
+                    : (self.heroId == LaneHeroId.BombPlanter ? BombPlanterLegacyBuild : LaserLegacyBuild))));
+                nextPurchaseId = SelectNextBotPurchaseId(order, self.items, self.gold, view.IsStandardMode);
+            }
+
             if (nextPurchaseId > 0)
             {
                 match.EnqueueOrApplyOrder(new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.BuyItem, param = nextPurchaseId });
             }
         }
 
-        public static int SelectNextBotPurchaseId(int[] order, int[] inventory, int currentGold)
+        public static int SelectNextBotPurchaseId(int[] order, int[] inventory, int currentGold, bool isStandardMode = false)
         {
             if (order == null || order.Length == 0 || inventory == null) return 0;
 
@@ -862,14 +1491,9 @@ namespace Moba.LaneSlice
                     continue;
                 }
 
-                // Target is not yet completed: buy full item/combine if affordable first.
-                PurchasePlan directPlan = LaneItems.ResolvePurchase(targetId, inventory, currentGold);
-                if (directPlan.CanPurchase)
-                {
-                    return targetId;
-                }
+                PurchasePlan directPlan = LaneItems.ResolvePurchase(targetId, inventory, currentGold, isStandardMode);
+                if (directPlan.CanPurchase) return targetId;
 
-                // Otherwise step through missing recipe components, preferring completed sub-recipes (shallower depth) before deeper leaves.
                 var treeWorking = new int[remaining.Length];
                 for (int s = 0; s < remaining.Length; s++) treeWorking[s] = remaining[s];
 
@@ -880,25 +1504,16 @@ namespace Moba.LaneSlice
                     for (int c = 0; c < candidates.Count; c++)
                     {
                         if (candidates[c].depth != d) continue;
-                        PurchasePlan subPlan = LaneItems.ResolvePurchase(candidates[c].itemId, inventory, currentGold);
-                        if (subPlan.CanPurchase)
-                        {
-                            return candidates[c].itemId;
-                        }
+                        PurchasePlan subPlan = LaneItems.ResolvePurchase(candidates[c].itemId, inventory, currentGold, isStandardMode);
+                        if (subPlan.CanPurchase) return candidates[c].itemId;
                     }
                 }
-
-                // Wait for more gold rather than skipping ahead in the build path.
                 break;
             }
             return 0;
         }
 
-        private static int CollectMissingRecipeCandidates(
-            int targetId,
-            int[] workingInventory,
-            int depth,
-            List<(int itemId, int depth)> candidates)
+        private static int CollectMissingRecipeCandidates(int targetId, int[] workingInventory, int depth, List<(int itemId, int depth)> candidates)
         {
             if (!LaneItems.TryGet(targetId, out LaneItemDef def) || def.Recipe == null || def.Recipe.Length == 0)
             {
@@ -936,17 +1551,92 @@ namespace Moba.LaneSlice
             return maxDepth;
         }
 
-        private bool TryStepOnOrb(LaneSnapshot snap, HeroSnap self, Vector2 selfPos, TowerSnap enemyTower, out Vector2 orbPos)
+        private Vector2 GetRoleAdvancePoint(LaneMatch match, TeamPerceptionView view, BotRole botRole, Vector2 selfPos)
+        {
+            if (view.IsStandardMode && match.Map.SylvanData != null && match.Map.SylvanData.lanes != null && match.Map.SylvanData.lanes.Length > 0)
+            {
+                string targetLane = BotRoleUtil.PreferredLaneId(botRole, match.Tuning.matchMode);
+                LanePolylineDto chosen = match.Map.SylvanData.lanes[0];
+                for (int i = 0; i < match.Map.SylvanData.lanes.Length; i++)
+                {
+                    if (string.Equals(match.Map.SylvanData.lanes[i].name, targetLane, System.StringComparison.OrdinalIgnoreCase))
+                    {
+                        chosen = match.Map.SylvanData.lanes[i];
+                        break;
+                    }
+                }
+                if (chosen.pts != null && chosen.pts.Length > 0)
+                {
+                    return chosen.pts[chosen.pts.Length / 2].ToVec2();
+                }
+            }
+            return team == LaneTeam.Blue ? new Vector2(-1.5f, 0f) : new Vector2(1.5f, 0f);
+        }
+
+        private static HeroSnap FindNearestVisibleEnemy(TeamPerceptionView view, HeroSnap self)
+        {
+            if (view == null || self == null) return null;
+            var selfPos = new Vector2(self.x, self.y);
+            HeroSnap best = null;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < view.VisibleEnemies.Count; i++)
+            {
+                HeroSnap h = view.VisibleEnemies[i];
+                float d = Vector2.Distance(selfPos, new Vector2(h.x, h.y));
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = h;
+                }
+            }
+            return best;
+        }
+
+        private static MonsterSnap FindClosestVisibleMonster(TeamPerceptionView view, Vector2 from, float maxRange)
+        {
+            MonsterSnap best = null;
+            float bestD = maxRange;
+            for (int i = 0; i < view.VisibleMonsters.Count; i++)
+            {
+                MonsterSnap mon = view.VisibleMonsters[i];
+                float d = Vector2.Distance(from, new Vector2(mon.x, mon.y));
+                if (d < bestD)
+                {
+                    bestD = d;
+                    best = mon;
+                }
+            }
+            return best;
+        }
+
+        private static BotTowerView FindNearestEnemyTower(TeamPerceptionView view, Vector2 from)
+        {
+            BotTowerView best = null;
+            float bestD = float.MaxValue;
+            for (int i = 0; i < view.Towers.Count; i++)
+            {
+                BotTowerView t = view.Towers[i];
+                if (t.team == view.Team || !t.alive) continue;
+                float d = Vector2.Distance(from, new Vector2(t.x, t.y));
+                if (d < bestD)
+                {
+                    bestD = d;
+                    best = t;
+                }
+            }
+            return best;
+        }
+
+        private bool TryStepOnOrb(TeamPerceptionView view, HeroSnap self, Vector2 selfPos, BotTowerView enemyTower, out Vector2 orbPos)
         {
             float best = 4.6f;
             orbPos = Vector2.zero;
             bool found = false;
-
-            for (int i = 0; i < snap.orbs.Count; i++)
+            for (int i = 0; i < view.VisibleOrbs.Count; i++)
             {
-                OrbSnap o = snap.orbs[i];
-                Vector2 p = new Vector2(o.x, o.y);
-                if (IsUnsafeTowerZone(snap, self, enemyTower, p)) continue;
+                OrbSnap o = view.VisibleOrbs[i];
+                var p = new Vector2(o.x, o.y);
+                if (IsUnsafeTowerZone(view, self, enemyTower, p)) continue;
                 float d = Vector2.Distance(selfPos, p);
                 if (d < best)
                 {
@@ -958,290 +1648,67 @@ namespace Moba.LaneSlice
             return found;
         }
 
-        private void TryBuyStandardStarter(LaneMatch match, HeroSnap self)
+        private bool HasHealthyFriendlyMinionUnderTower(TeamPerceptionView view, Vector2 towerPos, float range, float minHp = 85f)
         {
-            int starterId = LaneItemIds.BrawlersBuckler;
-            if (string.Equals(assignedLane, "Jungle", System.StringComparison.OrdinalIgnoreCase))
+            for (int i = 0; i < view.AlliedMinions.Count; i++)
             {
-                starterId = LaneItemIds.ForestersHatchet;
-            }
-            else if (self.heroId == LaneHeroId.Miravel)
-            {
-                starterId = LaneItemIds.CompanionsLantern;
-            }
-            else if (self.heroId == LaneHeroId.Swordsman)
-            {
-                starterId = LaneItemIds.MinersHatchet;
-            }
-            else if (self.heroId == LaneHeroId.LaserShooter || self.heroId == LaneHeroId.BombPlanter)
-            {
-                starterId = LaneItemIds.ManaDewVial;
-            }
-            match.EnqueueOrApplyOrder(new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.BuyItem, param = starterId });
-        }
-
-        private bool TickStandardMacroDecision(
-            LaneMatch match, LaneSnapshot snap, HeroSnap self, Vector2 selfPos, float hpPct, bool enemyVisible, float enemyDist)
-        {
-            // 1. Contest active 99% major objective captures within roaming distance
-            if (snap.majorObjectives != null && hpPct >= 0.42f && (!enemyVisible || enemyDist > 5.5f))
-            {
-                for (int i = 0; i < snap.majorObjectives.Count; i++)
-                {
-                    MajorObjectiveSnap mo = snap.majorObjectives[i];
-                    if (mo.phase != MajorObjectivePhase.Capturing) continue;
-                    bool needsOurPresence = mo.contested || mo.controllingTeam != (int)team;
-                    Vector2 pitPos = new Vector2(mo.x, mo.y);
-                    float d = Vector2.Distance(selfPos, pitPos);
-                    if (needsOurPresence && d <= 44f)
-                    {
-                        SendMoveIfNeeded(match, self, pitPos);
-                        return true;
-                    }
-                }
-            }
-
-            // 2. Counter-ward visible enemy Observer/Sentry wards cleanly
-            if (HeroControlCatalog.ForHero(self.heroId).SupportsBasicAttack && snap.wards != null)
-            {
-                for (int i = 0; i < snap.wards.Count; i++)
-                {
-                    WardSnap w = snap.wards[i];
-                    if (w.team == team || w.hp <= 0) continue;
-                    bool vis = team == LaneTeam.Blue ? w.visibleToBlue : w.visibleToRed;
-                    if (!vis) continue;
-                    var wp = new Vector2(w.x, w.y);
-                    if (Vector2.Distance(selfPos, wp) <= 6.8f)
-                    {
-                        SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.AttackWard, targetId = w.id, point = wp });
-                        return true;
-                    }
-                }
-            }
-
-            // 3. Drop shared Observer/Sentry wards along forward bushes or active objectives
-            if (wardCheckAccum >= 8.0f && self.wardCharges > 0 && self.phase == LanePhase.Idle && (!enemyVisible || enemyDist > 7.5f))
-            {
-                wardCheckAccum = 0f;
-                Vector2 wardTarget = selfPos;
-                bool wantSentry = false;
-                if (snap.majorObjectives != null)
-                {
-                    for (int i = 0; i < snap.majorObjectives.Count; i++)
-                    {
-                        var mo = snap.majorObjectives[i];
-                        var mp = new Vector2(mo.x, mo.y);
-                        if (mo.phase == MajorObjectivePhase.Alive && Vector2.Distance(selfPos, mp) <= 9.5f)
-                        {
-                            wardTarget = selfPos + (mp - selfPos).normalized * Mathf.Min(match.Tuning.wardPlacementRange - 0.5f, Vector2.Distance(selfPos, mp));
-                            wantSentry = true;
-                            break;
-                        }
-                    }
-                }
-                if (wardTarget == selfPos && Vector2.Distance(selfPos, match.Map.FountainPos(team)) > 28f)
-                {
-                    wardTarget = selfPos + (team == LaneTeam.Blue ? Vector2.right : Vector2.left) * 3.0f;
-                }
-                if (Vector2.Distance(selfPos, match.Map.FountainPos(team)) > 26f)
-                {
-                    SendNonMoveOrder(match, new LaneOrder
-                    {
-                        team = team,
-                        actorHeroId = self.id,
-                        kind = wantSentry ? LaneOrderKind.PlaceSentryWard : LaneOrderKind.PlaceObserverWard,
-                        point = wardTarget,
-                    });
-                    return true;
-                }
-            }
-
-            // 4. Jungle / River Wanderer clearing for Junglers or between wave downtime
-            bool isJungler = string.Equals(assignedLane, "Jungle", System.StringComparison.OrdinalIgnoreCase);
-            bool hasLaneMinionClose = FindClosestEnemyMinion(snap, selfPos) != null;
-            if ((isJungler || (!hasLaneMinionClose && !enemyVisible)) && hpPct >= 0.52f && snap.monsters != null)
-            {
-                MonsterSnap bestMon = null;
-                float bestDist = isJungler ? 65f : 18f;
-                for (int i = 0; i < snap.monsters.Count; i++)
-                {
-                    MonsterSnap mon = snap.monsters[i];
-                    if (mon.hp <= 0f) continue;
-                    bool vis = team == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed;
-                    if (!vis) continue;
-                    float d = Vector2.Distance(selfPos, new Vector2(mon.x, mon.y));
-                    if (d < bestDist)
-                    {
-                        bestDist = d;
-                        bestMon = mon;
-                    }
-                }
-                if (bestMon != null)
-                {
-                    var mPos = new Vector2(bestMon.x, bestMon.y);
-                    if (self.heroId == LaneHeroId.Ogre)
-                    {
-                        if (bestDist <= 4.0f && self.rankQ >= 1 && self.cdQ <= 0f)
-                        {
-                            SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastQ, point = mPos });
-                            return true;
-                        }
-                        SendMoveIfNeeded(match, self, mPos);
-                        return true;
-                    }
-                    SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.AttackMonster, targetId = bestMon.id, point = mPos });
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private Vector2 GetDefaultAdvancePoint(LaneMatch match, LaneSnapshot snap, Vector2 selfPos)
-        {
-            if (snap.isStandardMode && match.Map.SylvanData != null && match.Map.SylvanData.lanes != null && match.Map.SylvanData.lanes.Length > 0)
-            {
-                string targetLane = assignedLane;
-                LanePolylineDto chosen = match.Map.SylvanData.lanes[0];
-                if (!string.IsNullOrEmpty(targetLane))
-                {
-                    for (int i = 0; i < match.Map.SylvanData.lanes.Length; i++)
-                    {
-                        if (string.Equals(match.Map.SylvanData.lanes[i].name, targetLane, System.StringComparison.OrdinalIgnoreCase))
-                        {
-                            chosen = match.Map.SylvanData.lanes[i];
-                            break;
-                        }
-                    }
-                }
-                if (chosen.pts != null && chosen.pts.Length > 0)
-                {
-                    int midIdx = chosen.pts.Length / 2;
-                    return chosen.pts[midIdx].ToVec2();
-                }
-            }
-            return MidLaneBias(team);
-        }
-
-        private static bool IsHeroVisibleToTeam(LaneSnapshot snap, LaneTeam viewerTeam, HeroSnap h)
-        {
-            if (h == null || h.phase == LanePhase.Dead) return false;
-            if (h.team == viewerTeam) return true;
-            if (h.invisible) return false;
-            return !snap.isStandardMode || (viewerTeam == LaneTeam.Blue ? h.visibleToBlue : h.visibleToRed);
-        }
-
-        private HeroSnap ResolveSelfHero(LaneSnapshot snap)
-        {
-            if (snap == null) return null;
-            if (actorHeroId > 0)
-            {
-                for (int i = 0; i < snap.heroes.Count; i++)
-                {
-                    if (snap.heroes[i].id == actorHeroId) return snap.heroes[i];
-                }
-            }
-            return FindHero(snap, team);
-        }
-
-        private static HeroSnap FindNearestVisibleEnemyHero(LaneSnapshot snap, HeroSnap self)
-        {
-            if (snap == null || self == null) return null;
-            var selfPos = new Vector2(self.x, self.y);
-            HeroSnap best = null;
-            float bestDist = float.MaxValue;
-            for (int i = 0; i < snap.heroes.Count; i++)
-            {
-                HeroSnap h = snap.heroes[i];
-                if (h.team == self.team || !IsHeroVisibleToTeam(snap, self.team, h)) continue;
-                float d = Vector2.Distance(selfPos, new Vector2(h.x, h.y));
-                if (d < bestDist)
-                {
-                    bestDist = d;
-                    best = h;
-                }
-            }
-            return best;
-        }
-
-        private static TowerSnap FindNearestEnemyTower(LaneSnapshot snap, Vector2 from, LaneTeam enemyTeam)
-        {
-            TowerSnap best = null;
-            float bestD = float.MaxValue;
-            for (int i = 0; i < snap.towers.Count; i++)
-            {
-                TowerSnap t = snap.towers[i];
-                if (t.team != enemyTeam || !t.alive) continue;
-                float d = Vector2.Distance(from, new Vector2(t.x, t.y));
-                if (d < bestD)
-                {
-                    bestD = d;
-                    best = t;
-                }
-            }
-            return best;
-        }
-
-        private static HeroSnap FindHero(LaneSnapshot snap, LaneTeam t)
-        {
-            for (int i = 0; i < snap.heroes.Count; i++)
-            {
-                if (snap.heroes[i].team == t) return snap.heroes[i];
-            }
-            return null;
-        }
-
-        private static TowerSnap FindTower(LaneSnapshot snap, LaneTeam t)
-        {
-            for (int i = 0; i < snap.towers.Count; i++)
-            {
-                if (snap.towers[i].team == t) return snap.towers[i];
-            }
-            return null;
-        }
-
-        private bool HasHealthyFriendlyMinionUnderTower(LaneSnapshot snap, Vector2 towerPos, float range, float minHp = 85f)
-        {
-            for (int i = 0; i < snap.minions.Count; i++)
-            {
-                MinionSnap m = snap.minions[i];
-                if (m.team != team || m.hp <= minHp) continue;
+                MinionSnap m = view.AlliedMinions[i];
+                if (m.hp <= minHp) continue;
                 if (Vector2.Distance(new Vector2(m.x, m.y), towerPos) <= range - 0.35f) return true;
             }
             return false;
         }
 
-        private bool IsUnsafeTowerZone(LaneSnapshot snap, HeroSnap self, TowerSnap enemyTower, Vector2 pos)
+        private bool IsUnsafeTowerZone(TeamPerceptionView view, HeroSnap self, BotTowerView enemyTower, Vector2 pos)
         {
             if (enemyTower == null || !enemyTower.alive) return false;
-            Vector2 tPos = new Vector2(enemyTower.x, enemyTower.y);
+            var tPos = new Vector2(enemyTower.x, enemyTower.y);
             if (Vector2.Distance(pos, tPos) > enemyTower.attackRange + 0.9f) return false;
-            if (enemyTower.targetId == self.id) return true;
-            return !HasHealthyFriendlyMinionUnderTower(snap, tPos, enemyTower.attackRange);
+            if (enemyTower.visibleTargetId == self.id) return true;
+            return !HasHealthyFriendlyMinionUnderTower(view, tPos, enemyTower.attackRange);
         }
 
-        private Vector2 ClampSafeOutsideEnemyTower(LaneSnapshot snap, HeroSnap self, TowerSnap enemyTower,
-            Vector2 ownFountain, Vector2 desired, bool allowTowerDive)
+        private Vector2 ClampSafeOutsideEnemyTower(
+            TeamPerceptionView view,
+            HeroSnap self,
+            BotTowerView enemyTower,
+            Vector2 ownFountain,
+            Vector2 selfPos,
+            Vector2 desired,
+            bool allowTowerDive)
         {
-            if (allowTowerDive || !IsUnsafeTowerZone(snap, self, enemyTower, desired))
+            if (allowTowerDive || enemyTower == null || !enemyTower.alive) return desired;
+            bool unsafeEndpoint = IsUnsafeTowerZone(view, self, enemyTower, desired);
+            var tPos = new Vector2(enemyTower.x, enemyTower.y);
+            bool segmentCrossesUnsafe = false;
+            if (!unsafeEndpoint && !HasHealthyFriendlyMinionUnderTower(view, tPos, enemyTower.attackRange))
             {
-                return desired;
+                Vector2 seg = desired - selfPos;
+                float segLenSq = seg.sqrMagnitude;
+                if (segLenSq > 0.01f)
+                {
+                    float u = Mathf.Clamp(Vector2.Dot(tPos - selfPos, seg) / segLenSq, 0.05f, 1f);
+                    Vector2 closestPt = selfPos + seg * u;
+                    if (Vector2.Distance(closestPt, tPos) <= enemyTower.attackRange + 0.9f)
+                    {
+                        segmentCrossesUnsafe = true;
+                    }
+                }
             }
-            Vector2 tPos = new Vector2(enemyTower.x, enemyTower.y);
+            if (!unsafeEndpoint && !segmentCrossesUnsafe) return desired;
             Vector2 dirHome = (ownFountain - tPos).sqrMagnitude > 0.01f
                 ? (ownFountain - tPos).normalized
                 : (team == LaneTeam.Blue ? Vector2.left : Vector2.right);
             return tPos + dirHome * (enemyTower.attackRange + 1.4f);
         }
 
-        private MinionSnap FindClosestEnemyMinion(LaneSnapshot snap, Vector2 from)
+        private static MinionSnap FindClosestEnemyMinion(TeamPerceptionView view, Vector2 from)
         {
             MinionSnap best = null;
             float bestD = float.MaxValue;
-            for (int i = 0; i < snap.minions.Count; i++)
+            for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
             {
-                MinionSnap m = snap.minions[i];
-                if (m.team == team || m.hp <= 0f) continue;
+                MinionSnap m = view.VisibleEnemyMinions[i];
                 float d = Vector2.Distance(from, new Vector2(m.x, m.y));
                 if (d < bestD)
                 {
@@ -1252,14 +1719,13 @@ namespace Moba.LaneSlice
             return best;
         }
 
-        private MinionSnap FindLowestEnemyMinion(LaneSnapshot snap, Vector2 from, float maxRange)
+        private static MinionSnap FindLowestEnemyMinion(TeamPerceptionView view, Vector2 from, float maxRange)
         {
             MinionSnap best = null;
             float bestHp = float.MaxValue;
-            for (int i = 0; i < snap.minions.Count; i++)
+            for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
             {
-                MinionSnap m = snap.minions[i];
-                if (m.team == team || m.hp <= 0f) continue;
+                MinionSnap m = view.VisibleEnemyMinions[i];
                 if (Vector2.Distance(from, new Vector2(m.x, m.y)) > maxRange) continue;
                 if (m.hp < bestHp)
                 {
@@ -1270,19 +1736,27 @@ namespace Moba.LaneSlice
             return best;
         }
 
-        private int CountNearbyEnemyMinions(LaneSnapshot snap, Vector2 center, float radius)
+        private static int CountNearbyEnemyMinions(TeamPerceptionView view, Vector2 center, float radius)
         {
             int count = 0;
-            for (int i = 0; i < snap.minions.Count; i++)
+            for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
             {
-                MinionSnap m = snap.minions[i];
-                if (m.team == team || m.hp <= 0f) continue;
+                MinionSnap m = view.VisibleEnemyMinions[i];
                 if (Vector2.Distance(center, new Vector2(m.x, m.y)) <= radius) count++;
             }
             return count;
         }
 
-        private static Vector2 MidLaneBias(LaneTeam team) =>
-            team == LaneTeam.Blue ? new Vector2(-1.5f, 0f) : new Vector2(1.5f, 0f);
+        private static int CountStackedEnemyMinions(TeamPerceptionView view, Vector2 center, float radius)
+        {
+            float rSq = radius * radius;
+            int count = 0;
+            for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
+            {
+                MinionSnap m = view.VisibleEnemyMinions[i];
+                if (m.laserStacks > 0 && (new Vector2(m.x, m.y) - center).sqrMagnitude <= rSq) count++;
+            }
+            return count;
+        }
     }
 }

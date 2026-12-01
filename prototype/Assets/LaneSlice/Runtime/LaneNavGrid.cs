@@ -19,10 +19,13 @@ namespace Moba.LaneSlice
         private readonly int w;
         private readonly int h;
 
-        private readonly bool[] staticBlocked; // Outer void + perimeter/interior cliffs + static structure footprints
+        private readonly bool[] outsideFloor; // Points outside playable floor island polygon
+        private readonly bool[] wallBlocked;  // Perimeter/interior cliffs only (inside floor)
+        private readonly bool[] staticBlocked; // outsideFloor | wallBlocked
         private readonly bool[] dynamicBlocked; // staticBlocked | currently alive trees & dynamic towers
         private readonly int[] treeCellCounts;
         private readonly int[] structCellCounts;
+        private readonly int[] baseStructCellCounts;
 
         private readonly ElevationGridDto elevGrid;
         private readonly List<Vector2[]> wallPolys = new List<Vector2[]>();
@@ -60,10 +63,13 @@ namespace Moba.LaneSlice
             h = Mathf.Max(8, Mathf.RoundToInt((yMax - yMin) / cellSize));
 
             int count = w * h;
+            outsideFloor = new bool[count];
+            wallBlocked = new bool[count];
             staticBlocked = new bool[count];
             dynamicBlocked = new bool[count];
             treeCellCounts = new int[count];
             structCellCounts = new int[count];
+            baseStructCellCounts = new int[count];
             gCost = new float[count];
             parentCell = new int[count];
             seenStamp = new int[count];
@@ -96,6 +102,7 @@ namespace Moba.LaneSlice
                     bool insideFloor = floorRect.Contains(p) && PointInPolygon(p, floorPoly);
                     if (!insideFloor)
                     {
+                        outsideFloor[idx] = true;
                         staticBlocked[idx] = true;
                         dynamicBlocked[idx] = true;
                         continue;
@@ -115,6 +122,7 @@ namespace Moba.LaneSlice
                         // Small padding so A* respects UnitRadius ~0.48u cleanly near cliff corners
                         hitWall = IsNearWallEdge(p, wallRects, 0.36f);
                     }
+                    wallBlocked[idx] = hitWall;
                     staticBlocked[idx] = hitWall;
                     dynamicBlocked[idx] = hitWall;
                 }
@@ -171,6 +179,25 @@ namespace Moba.LaneSlice
                             AddPermanentDisk(data.bases[i].barracks[b].ToVec2(), 1.40f);
                     }
                 }
+            }
+            Array.Copy(structCellCounts, baseStructCellCounts, structCellCounts.Length);
+        }
+
+        public void ResetDynamicState()
+        {
+            structures.Clear();
+            Array.Copy(baseStructCellCounts, structCellCounts, structCellCounts.Length);
+            Array.Clear(treeCellCounts, 0, treeCellCounts.Length);
+            for (int i = 0; i < trees.Count; i++)
+            {
+                DynamicTreeState tr = trees[i];
+                tr.alive = true;
+                tr.regrowthTimer = 0f;
+                UpdateDiskObstacle(treeCellCounts, tr.pos, tr.collisionRadius + 0.34f, +1);
+            }
+            for (int i = 0; i < dynamicBlocked.Length; i++)
+            {
+                dynamicBlocked[i] = staticBlocked[i] || treeCellCounts[i] > 0 || structCellCounts[i] > 0;
             }
         }
 
@@ -293,6 +320,24 @@ namespace Moba.LaneSlice
 
         public bool IsInRiver(Vector2 pos) => riverPoly != null && riverPoly.Length >= 3 && PointInPolygon(pos, riverPoly);
 
+        public bool IsInsideFloor(Vector2 pos)
+        {
+            if (pos.x < xMin + 0.5f || pos.x > xMax - 0.5f || pos.y < yMin + 0.5f || pos.y > yMax - 0.5f)
+                return false;
+            int cx = Mathf.Clamp(Mathf.FloorToInt((pos.x - xMin) / cellSize), 0, w - 1);
+            int cy = Mathf.Clamp(Mathf.FloorToInt((pos.y - yMin) / cellSize), 0, h - 1);
+            return !outsideFloor[cy * w + cx];
+        }
+
+        public bool IsWallCell(Vector2 pos)
+        {
+            if (pos.x < xMin + 0.5f || pos.x > xMax - 0.5f || pos.y < yMin + 0.5f || pos.y > yMax - 0.5f)
+                return false;
+            int cx = Mathf.Clamp(Mathf.FloorToInt((pos.x - xMin) / cellSize), 0, w - 1);
+            int cy = Mathf.Clamp(Mathf.FloorToInt((pos.y - yMin) / cellSize), 0, h - 1);
+            return wallBlocked[cy * w + cx];
+        }
+
         public bool IsBlockedByTerrainOrTree(Vector2 pos)
         {
             int cx = Mathf.Clamp(Mathf.FloorToInt((pos.x - xMin) / cellSize), 0, w - 1);
@@ -300,11 +345,24 @@ namespace Moba.LaneSlice
             return dynamicBlocked[cy * w + cx];
         }
 
-        public bool IsWalkable(Vector2 pos)
+        private bool IsCellBlocked(int idx, Vector2 worldPos, bool ignoreWallsAndTrees, Func<Vector2, bool> extraBlocked)
+        {
+            bool blocked = ignoreWallsAndTrees
+                ? (outsideFloor[idx] || structCellCounts[idx] > 0)
+                : dynamicBlocked[idx];
+            if (blocked) return true;
+            return extraBlocked != null && extraBlocked(worldPos);
+        }
+
+        public bool IsWalkable(Vector2 pos) => IsWalkable(pos, false, null);
+
+        public bool IsWalkable(Vector2 pos, bool ignoreWallsAndTrees, Func<Vector2, bool> extraBlocked)
         {
             if (pos.x < xMin + 0.5f || pos.x > xMax - 0.5f || pos.y < yMin + 0.5f || pos.y > yMax - 0.5f)
                 return false;
-            return !IsBlockedByTerrainOrTree(pos);
+            int cx = Mathf.Clamp(Mathf.FloorToInt((pos.x - xMin) / cellSize), 0, w - 1);
+            int cy = Mathf.Clamp(Mathf.FloorToInt((pos.y - yMin) / cellSize), 0, h - 1);
+            return !IsCellBlocked(cy * w + cx, pos, ignoreWallsAndTrees, extraBlocked);
         }
 
         public Vector2 ClampInsideBounds(Vector2 pos, float margin = 0.55f)
@@ -314,10 +372,12 @@ namespace Moba.LaneSlice
                 Mathf.Clamp(pos.y, yMin + margin, yMax - margin));
         }
 
-        public Vector2 NearestWalkable(Vector2 pos)
+        public Vector2 NearestWalkable(Vector2 pos) => NearestWalkable(pos, false, null);
+
+        public Vector2 NearestWalkable(Vector2 pos, bool ignoreWallsAndTrees, Func<Vector2, bool> extraBlocked)
         {
             Vector2 c = ClampInsideBounds(pos);
-            if (IsWalkable(c)) return c;
+            if (IsWalkable(c, ignoreWallsAndTrees, extraBlocked)) return c;
             for (int ring = 1; ring <= 14; ring++)
             {
                 float r = ring * 0.65f;
@@ -325,13 +385,15 @@ namespace Moba.LaneSlice
                 {
                     float ang = i * Mathf.PI * 2f / 16f;
                     Vector2 cand = ClampInsideBounds(c + new Vector2(Mathf.Cos(ang) * r, Mathf.Sin(ang) * r));
-                    if (IsWalkable(cand)) return cand;
+                    if (IsWalkable(cand, ignoreWallsAndTrees, extraBlocked)) return cand;
                 }
             }
             return Vector2.zero;
         }
 
-        public Vector2 PushOut(Vector2 start, Vector2 delta)
+        public Vector2 PushOut(Vector2 start, Vector2 delta) => PushOut(start, delta, false, null);
+
+        public Vector2 PushOut(Vector2 start, Vector2 delta, bool ignoreWallsAndTrees, Func<Vector2, bool> extraBlocked)
         {
             float dist = delta.magnitude;
             if (dist < 0.0001f) return start;
@@ -341,30 +403,32 @@ namespace Moba.LaneSlice
             for (int i = 0; i < steps; i++)
             {
                 Vector2 next = ClampInsideBounds(cur + step);
-                if (IsWalkable(next))
+                if (IsWalkable(next, ignoreWallsAndTrees, extraBlocked))
                 {
                     cur = next;
                     continue;
                 }
                 Vector2 tryX = ClampInsideBounds(new Vector2(next.x, cur.y));
-                if (IsWalkable(tryX)) { cur = tryX; continue; }
+                if (IsWalkable(tryX, ignoreWallsAndTrees, extraBlocked)) { cur = tryX; continue; }
                 Vector2 tryY = ClampInsideBounds(new Vector2(cur.x, next.y));
-                if (IsWalkable(tryY)) { cur = tryY; continue; }
+                if (IsWalkable(tryY, ignoreWallsAndTrees, extraBlocked)) { cur = tryY; continue; }
                 break;
             }
             return cur;
         }
 
-        public bool HasLineOfSight(Vector2 a, Vector2 b)
+        public bool HasLineOfSight(Vector2 a, Vector2 b) => HasLineOfSight(a, b, false, null);
+
+        public bool HasLineOfSight(Vector2 a, Vector2 b, bool ignoreWallsAndTrees, Func<Vector2, bool> extraBlocked)
         {
             Vector2 d = b - a;
             float dist = d.magnitude;
-            if (dist <= 0.1f) return IsWalkable(b);
+            if (dist <= 0.1f) return IsWalkable(b, ignoreWallsAndTrees, extraBlocked);
             int samples = Mathf.CeilToInt(dist / (cellSize * 0.55f));
             for (int i = 1; i < samples; i++)
             {
                 float t = (float)i / samples;
-                if (IsBlockedByTerrainOrTree(a + d * t)) return false;
+                if (!IsWalkable(a + d * t, ignoreWallsAndTrees, extraBlocked)) return false;
             }
             return true;
         }
@@ -410,12 +474,15 @@ namespace Moba.LaneSlice
         }
 
         public bool TryFindRoute(Vector2 start, Vector2 dest, List<Vector2> outRoute)
+            => TryFindRoute(start, dest, outRoute, false, null);
+
+        public bool TryFindRoute(Vector2 start, Vector2 dest, List<Vector2> outRoute, bool ignoreWallsAndTrees, Func<Vector2, bool> extraBlocked)
         {
             outRoute.Clear();
-            Vector2 sPos = NearestWalkable(start);
-            Vector2 dPos = NearestWalkable(dest);
+            Vector2 sPos = NearestWalkable(start, ignoreWallsAndTrees, extraBlocked);
+            Vector2 dPos = NearestWalkable(dest, ignoreWallsAndTrees, extraBlocked);
 
-            if (HasLineOfSight(sPos, dPos))
+            if (HasLineOfSight(sPos, dPos, ignoreWallsAndTrees, extraBlocked))
             {
                 outRoute.Add(sPos);
                 outRoute.Add(dPos);
@@ -469,8 +536,17 @@ namespace Moba.LaneSlice
                         int nx = cx + ox;
                         if (nx < 0 || nx >= w) continue;
                         int nIdx = ny * w + nx;
-                        if (dynamicBlocked[nIdx] || closedStamp[nIdx] == currentSearchStamp) continue;
-                        if (ox != 0 && oy != 0 && (dynamicBlocked[cy * w + nx] || dynamicBlocked[ny * w + cx])) continue;
+                        if (closedStamp[nIdx] == currentSearchStamp) continue;
+                        Vector2 nPos = new Vector2(xMin + (nx + 0.5f) * cellSize, yMin + (ny + 0.5f) * cellSize);
+                        if (IsCellBlocked(nIdx, nPos, ignoreWallsAndTrees, extraBlocked)) continue;
+                        if (ox != 0 && oy != 0)
+                        {
+                            Vector2 cPos1 = new Vector2(xMin + (nx + 0.5f) * cellSize, yMin + (cy + 0.5f) * cellSize);
+                            Vector2 cPos2 = new Vector2(xMin + (cx + 0.5f) * cellSize, yMin + (ny + 0.5f) * cellSize);
+                            if (IsCellBlocked(cy * w + nx, cPos1, ignoreWallsAndTrees, extraBlocked) ||
+                                IsCellBlocked(ny * w + cx, cPos2, ignoreWallsAndTrees, extraBlocked))
+                                continue;
+                        }
 
                         float stepCost = (ox != 0 && oy != 0) ? 1.4142135f * cellSize : cellSize;
                         float ng = cg + stepCost;
@@ -508,7 +584,7 @@ namespace Moba.LaneSlice
                 int farthest = anchor + 1;
                 for (int cand = raw.Count - 1; cand > anchor + 1; cand--)
                 {
-                    if (HasLineOfSight(raw[anchor], raw[cand]))
+                    if (HasLineOfSight(raw[anchor], raw[cand], ignoreWallsAndTrees, extraBlocked))
                     {
                         farthest = cand;
                         break;

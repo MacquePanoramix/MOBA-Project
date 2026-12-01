@@ -197,6 +197,7 @@ namespace Moba.LaneSlice
 
             ApplyReferenceMoveSpeed(t, referenceMoveSpeed);
             ApplyStandardProgressionCurves(t);
+            t.balanceProfile = LaneBalanceProfile.StandardV050Default();
             return t;
         }
 

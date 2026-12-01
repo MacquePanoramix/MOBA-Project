@@ -257,7 +257,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < LaneItems.Catalog.Length; i++)
             {
                 LaneItemDef item = LaneItems.Catalog[i];
-                if (isStandardMode && item.IsStarter)
+                if (isStandardMode)
                 {
                     LaneItems.TryGet(item.Id, out item, isStandardMode: true);
                 }

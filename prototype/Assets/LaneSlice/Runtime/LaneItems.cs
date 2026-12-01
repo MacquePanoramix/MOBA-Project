@@ -1054,6 +1054,74 @@ namespace Moba.LaneSlice
                 summary: "+260 HP, +3.0 HP/s, +8 Arm, +8 MR"),
         };
 
+        public static readonly LaneItemDef[] StandardMoveSpeedOverrides = new[]
+        {
+            new LaneItemDef(LaneItemIds.WingedCharm, "Winged Charm", 340, LaneItemCategory.SpecializedComponent, isApproved: true,
+                fantasy: "A small talisman shaped like outstretched wings, embodying freedom and swiftness of movement.",
+                addMoveSpeed: 0.34f,
+                passiveFlags: ItemPassiveFlags.Weightlessness,
+                passives: new[]
+                {
+                    new ItemPassiveDoc("Weightlessness", "Reduces the slow strength of incoming slows without shortening their duration or affecting stuns.",
+                        new[] { "Slow strength → Reduced by fixed 25% • Duration unchanged • No stat scaling" },
+                        "Effective slow = IncomingSlow × (1 − 0.25); slow & stun durations unchanged."),
+                },
+                summary: "+0.34 MS (item DR) • Weightlessness (-25% slow strength; full duration)"),
+
+            new LaneItemDef(LaneItemIds.BananaBlade, "Banana Blade", 1850, LaneItemCategory.Advanced, isApproved: true,
+                fantasy: "A sleek curved blade shaped like a banana — prized for impossible angles and slippery skirmishing.",
+                addAttackDamage: 28f, addAttackSpeed: 0.38f, addMoveSpeed: 0.38f, addAgility: 34f, addIntelligence: 34f,
+                passiveFlags: ItemPassiveFlags.CrescentStrike | ItemPassiveFlags.SlipperyTrickster | ItemPassiveFlags.FirstStrike | ItemPassiveFlags.Weightlessness,
+                recipe: new[]
+                {
+                    new RecipeIngredient(LaneItemIds.SteelSword, 1),
+                    new RecipeIngredient(LaneItemIds.SagesEye, 1),
+                    new RecipeIngredient(LaneItemIds.NimbleDagger, 1),
+                    new RecipeIngredient(LaneItemIds.WingedCharm, 1),
+                },
+                passives: new[]
+                {
+                    new ItemPassiveDoc("Crescent Strike", "Basic attacks and on-hit effects sweep secondary enemies inside a geometric crescent behind and around the primary target (Physical; never hits primary twice or recurses).",
+                        new[]
+                        {
+                            "Attack Damage → Secondary Physical damage base [Linear]",
+                            "AGI → Secondary damage coefficient [Bounded diminishing]",
+                            "INT → Crescent reach & size [Bounded diminishing]",
+                        },
+                        "SecDmg = AD × [0.28 + 0.52×AGI/(AGI+70)]; CrescentRadius = 2.30 + 1.75×INT/(INT+75)u."),
+                    new ItemPassiveDoc("Slippery Trickster", "Taking enemy hero damage grants a burst of Move Speed (subject to item MS diminishing returns) that decays smoothly over 2.2s on a fixed 14s cooldown.",
+                        new[] { "AGI → Initial Move Speed burst [Bounded diminishing] • INT does not affect • Fixed 14s CD" },
+                        "Burst = 0.35 + 0.85×AGI/(AGI+60) raw item MS decaying over 2.2s; fixed 14.0s CD."),
+                    new ItemPassiveDoc("First Strike", "Inherited unchanged from Nimble Dagger: faster opening basic wind-up after 3.0s without basic attacks.",
+                        new[] { "AGI → Wind-up reduction [Bounded diminishing]" },
+                        "Wind-up × (1 − [0.22 + 0.43×AGI/(AGI+60)])."),
+                    new ItemPassiveDoc("Weightlessness", "Inherited unchanged from Winged Charm: reduces incoming slow strength by fixed 25%.",
+                        new[] { "Fixed 25% slow strength reduction • No stat scaling" },
+                        "EffectiveSlow = IncomingSlow × 0.75; full duration kept."),
+                },
+                summary: "+34 AGI, +34 INT, +38% AS, +28 AD, +0.38 MS • Crescent Strike + Slippery Trickster + First Strike + Weightlessness"),
+
+            new LaneItemDef(LaneItemIds.MomentumGreaves, "Momentum Greaves", 1100, LaneItemCategory.ProvisionalAdvanced, isApproved: false,
+                fantasy: "Feather-trimmed striders built for unhurried map rotations.",
+                addMoveSpeed: 0.42f, addAgility: 26f,
+                passiveFlags: ItemPassiveFlags.Windstrider | ItemPassiveFlags.Weightlessness,
+                recipe: new[]
+                {
+                    new RecipeIngredient(LaneItemIds.WingedCharm, 1),
+                    new RecipeIngredient(LaneItemIds.Windfeather, 1),
+                },
+                passives: new[]
+                {
+                    new ItemPassiveDoc("Windstrider", "Sustained movement out of combat ramps bonus Move Speed (subject to item MS diminishing returns); taking hero damage drops momentum.",
+                        new[] { "AGI → Peak out-of-combat Move Speed [Bounded diminishing]" },
+                        "+0.22 + 0.35×AGI/(AGI+45) raw item MS over 3s out of combat."),
+                    new ItemPassiveDoc("Weightlessness", "Inherited from Winged Charm: -25% incoming slow strength.",
+                        new[] { "Fixed -25% slow strength" },
+                        "EffectiveSlow = IncomingSlow × 0.75."),
+                },
+                summary: "+0.42 MS (item DR), +26 AGI • Windstrider + Weightlessness (Provisional)"),
+        };
+
         public static bool TryGet(int id, out LaneItemDef def) => TryGet(id, out def, isStandardMode: false);
 
         public static bool TryGet(int id, out LaneItemDef def, bool isStandardMode)
@@ -1071,6 +1139,14 @@ namespace Moba.LaneSlice
                     if (StandardStarterOverrides[i].Id == migrated)
                     {
                         def = StandardStarterOverrides[i];
+                        return true;
+                    }
+                }
+                for (int i = 0; i < StandardMoveSpeedOverrides.Length; i++)
+                {
+                    if (StandardMoveSpeedOverrides[i].Id == migrated)
+                    {
+                        def = StandardMoveSpeedOverrides[i];
                         return true;
                     }
                 }

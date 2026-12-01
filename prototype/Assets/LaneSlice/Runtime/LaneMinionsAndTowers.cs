@@ -383,7 +383,7 @@ namespace Moba.LaneSlice
                 if (other.phase == LanePhase.Dead || Vector2.Distance(other.motor.Position, orb.pos) > r + 0.5f) continue;
                 if (other.team == luis.team)
                 {
-                    HealHero(other, rawHeal);
+                    HealHero(other, rawHeal, HealSourceKind.AbilityOrItem, applyHealPower: true, sourceHeroId: luis.id);
                 }
                 else
                 {
@@ -434,21 +434,25 @@ namespace Moba.LaneSlice
                 ZoneState z = zones[i];
                 if (Vector2.Distance(h.motor.Position, z.pos) > z.radius + 0.4f) continue;
 
-                HeroState owner = GetHero(z.team);
-                float bonusHealPower = Mathf.Max(0f, owner.healPower - 1.0f);
+                HeroState owner = FindHeroById(z.ownerHeroId) ?? GetHero(z.team);
+                float bonusHealPower = owner != null ? Mathf.Max(0f, owner.healPower - 1.0f) : 0f;
                 float intensity = Mathf.Clamp01(z.elapsed / Mathf.Max(0.25f, z.duration));
                 if (h.team == z.team)
                 {
                     float maxHealAmp = tuning.luisRHealAmpFormula.Evaluate(z.rankR, bonusHealPower);
                     h.healReceivedMult = Mathf.Max(h.healReceivedMult, 1f + maxHealAmp * intensity);
+                    if (owner != null && owner.id != h.id) RecordAlliedHelper(h, owner.id);
                 }
                 else
                 {
                     float maxVuln = tuning.luisRVulnFormula.Evaluate(z.rankR, bonusHealPower);
                     h.damageTakenMult = Mathf.Max(h.damageTakenMult, 1f + maxVuln * intensity);
+                    if (owner != null) RecordEnemyAssistTouch(h, owner.id);
                     if (!IsCcImmune(h))
                     {
-                        float slow = (tuning.luisRMaxSlow + 0.06f * Mathf.Max(0, z.rankR - 1)) * intensity;
+                        float ultRankScale = tuning.isStandardMode ? 0.45f : 1f;
+                        float rawSlow = (tuning.luisRMaxSlow + 0.06f * ultRankScale * Mathf.Max(0, z.rankR - 1)) * intensity;
+                        float slow = AdjustSlowForWeightlessness(h, rawSlow);
                         h.slowAmount = Mathf.Max(h.slowAmount, slow);
                         h.slowTimer = Mathf.Max(h.slowTimer, 0.15f);
                     }
@@ -586,8 +590,8 @@ namespace Moba.LaneSlice
                 {
                     if (Vector2.Distance(m.motor.Position, zones[z].pos) <= zones[z].radius + 0.3f)
                     {
-                        HeroState zOwner = GetHero(zones[z].team);
-                        float bonusHp = Mathf.Max(0f, zOwner.healPower - 1.0f);
+                        HeroState zOwner = FindHeroById(zones[z].ownerHeroId) ?? GetHero(zones[z].team);
+                        float bonusHp = zOwner != null ? Mathf.Max(0f, zOwner.healPower - 1.0f) : 0f;
                         float t = Mathf.Clamp01(zones[z].elapsed / Mathf.Max(0.25f, zones[z].duration));
                         if (zones[z].team == m.team)
                         {
@@ -873,7 +877,10 @@ namespace Moba.LaneSlice
                 ? tuning.minionCatapultDamage
                 : (m.ranged ? tuning.minionRangedDamage : tuning.minionMeleeDamage);
             float baseDmg = m.attackDamage > 0f ? m.attackDamage : fallbackDmg;
-            float structMult = (m.siegeEmpowered && m.targetKind == LaneTargetKind.Tower) ? tuning.siegeMinionStructMult : 1f;
+            float catapultMult = (m.kind == MinionKind.Catapult && m.targetKind == LaneTargetKind.Tower && tuning.balanceProfile != null)
+                ? tuning.balanceProfile.catapultStructureDamageMult
+                : 1f;
+            float structMult = ((m.siegeEmpowered && m.targetKind == LaneTargetKind.Tower) ? tuning.siegeMinionStructMult : 1f) * catapultMult;
             float dmg = baseDmg * (m.empowered ? tuning.barrackEmpoweredDmgMult : 1f) *
                 (m.siegeEmpowered ? tuning.siegeMinionDmgMult : 1f) * structMult;
             if (m.ranged || m.kind == MinionKind.Catapult)
@@ -948,8 +955,9 @@ namespace Moba.LaneSlice
                     }
                 }
 
+                float towerRange = t.attackRange > 0f ? t.attackRange : tuning.towerAttackRange;
                 if (!IsValidHostileTarget(t.team, t.targetKind, t.targetId, out Vector2 tPos, out _) ||
-                    Vector2.Distance(t.pos, tPos) > tuning.towerAttackRange)
+                    Vector2.Distance(t.pos, tPos) > towerRange)
                 {
                     t.aggroLockedOnHero = false;
                     AcquireTowerTarget(t);
@@ -963,8 +971,12 @@ namespace Moba.LaneSlice
                 if (t.targetKind != LaneTargetKind.None && t.fireCooldown <= 0f &&
                     IsValidHostileTarget(t.team, t.targetKind, t.targetId, out tPos, out _))
                 {
-                    t.fireCooldown = tuning.towerAttackInterval;
-                    float shotDmg = tuning.towerAttackDamage;
+                    t.fireCooldown = t.attackInterval > 0f ? t.attackInterval : tuning.towerAttackInterval;
+                    float shotDmg = t.attackDamage > 0f ? t.attackDamage : tuning.towerAttackDamage;
+                    if (tuning.balanceProfile != null && tuning.balanceProfile.towerDamagePerMin > 0f)
+                    {
+                        shotDmg += tuning.balanceProfile.towerDamagePerMin * Mathf.Max(0f, matchTime / 60f);
+                    }
                     if (t.targetKind == LaneTargetKind.Hero)
                     {
                         if (t.lastHeroTargetId != t.targetId)
@@ -1006,7 +1018,8 @@ namespace Moba.LaneSlice
 
         private void AcquireTowerTarget(TowerState t)
         {
-            float rangeSq = tuning.towerAttackRange * tuning.towerAttackRange;
+            float towerRange = t.attackRange > 0f ? t.attackRange : tuning.towerAttackRange;
+            float rangeSq = towerRange * towerRange;
             t.targetKind = LaneTargetKind.None;
             t.targetId = 0;
 
@@ -1171,7 +1184,7 @@ namespace Moba.LaneSlice
                 MonsterState m = FindMonsterById(p.targetId);
                 if (m != null && m.hp > 0f)
                 {
-                    DealDamageToMonster(m, p.damage, p.isMagic, p.sourceHeroId);
+                    DealDamageToMonster(m, p.damage, p.isMagic, p.sourceHeroId, isAoe: false, isOnHit: p.kind == LaneProjKind.LuisBolt);
                 }
             }
             else if (p.targetKind == LaneTargetKind.Ward)

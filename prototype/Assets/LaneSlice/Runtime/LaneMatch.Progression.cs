@@ -137,6 +137,16 @@ namespace Moba.LaneSlice
             }
         }
 
+        private void OnHeroTakedownParticipant(HeroState participant, HeroState victim, bool isKill)
+        {
+            if (participant == null) return;
+            if (participant.heroId == LaneHeroId.Miravel)
+            {
+                participant.takedownHealBonus += tuning.luisTakedownHealPowerGain;
+                RecalcHeroStats(participant, preserveHpRatio: true);
+            }
+        }
+
         private void RecordEnemyHeroDamage(HeroState victim, int attackerHeroId, LaneTeam attackerTeam)
         {
             if (victim == null || attackerHeroId <= 0 || attackerTeam == victim.team) return;
@@ -158,11 +168,7 @@ namespace Moba.LaneSlice
                     killer.kills++;
                     killer.goldExact += tuning.heroKillGold;
                     GrantHeroXp(killer, tuning.heroKillXp);
-                    if (killer.heroId == LaneHeroId.Miravel)
-                    {
-                        killer.takedownHealBonus += tuning.luisTakedownHealPowerGain;
-                        RecalcHeroStats(killer, preserveHpRatio: true);
-                    }
+                    OnHeroTakedownParticipant(killer, victim, isKill: true);
                 }
                 string legacyName = killer != null ? LaneNames.ShortName(killer.heroId) : "Tower";
                 string legacyMsg = $"{legacyName} SLAIN {LaneNames.ShortName(victim.heroId)}!";
@@ -214,23 +220,33 @@ namespace Moba.LaneSlice
                 resolvedKiller.deathStreak = 0;
                 resolvedKiller.goldExact += killBounty;
                 GrantHeroXp(resolvedKiller, killXp);
-                if (resolvedKiller.heroId == LaneHeroId.Miravel)
-                {
-                    resolvedKiller.takedownHealBonus += tuning.luisTakedownHealPowerGain;
-                    RecalcHeroStats(resolvedKiller, preserveHpRatio: true);
-                }
+                OnHeroTakedownParticipant(resolvedKiller, victim, isKill: true);
             }
 
-            // Assist pool split across other opposing heroes who damaged victim within assistWindowSeconds
+            // Assist pool split across other opposing heroes who damaged/CC'd victim OR recently healed/assisted the killer/assisters
+            var assisterIds = new HashSet<int>();
             var assisters = new List<HeroState>(5);
             foreach (var kv in victim.recentEnemyDamagers)
             {
                 if (matchTime - kv.Value > tuning.assistWindowSeconds) continue;
                 if (resolvedKiller != null && kv.Key == resolvedKiller.id) continue;
                 HeroState a = FindHeroById(kv.Key);
-                if (a != null && a.team != victim.team)
+                if (a != null && a.team != victim.team && assisterIds.Add(a.id))
                 {
                     assisters.Add(a);
+                }
+            }
+            if (resolvedKiller != null)
+            {
+                foreach (var kv in resolvedKiller.recentAlliedHelpers)
+                {
+                    if (matchTime - kv.Value > tuning.assistWindowSeconds) continue;
+                    if (kv.Key == resolvedKiller.id) continue;
+                    HeroState a = FindHeroById(kv.Key);
+                    if (a != null && a.team == resolvedKiller.team && assisterIds.Add(a.id))
+                    {
+                        assisters.Add(a);
+                    }
                 }
             }
             if (assisters.Count > 0)
@@ -242,6 +258,7 @@ namespace Moba.LaneSlice
                     assisters[i].assists++;
                     assisters[i].goldExact += assistGoldEach;
                     GrantHeroXp(assisters[i], assistXpEach);
+                    OnHeroTakedownParticipant(assisters[i], victim, isKill: false);
                 }
             }
             victim.recentEnemyDamagers.Clear();

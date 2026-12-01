@@ -808,6 +808,9 @@ namespace Moba.LaneSlice
         public float wardChargeNormalSeconds = 180.0f;
         public float wardChargeLanternSeconds = 120.0f;
         public float wardPlacementRange = 6.5f;
+
+        // v0.5.0 Configurable Standard Ecosystem Balance Profile (QuickTesting defaults to legacy)
+        public LaneBalanceProfile balanceProfile = LaneBalanceProfile.QuickTestingLegacy();
         public int wardHitsToKill = 3;
 
         // Stage G: Major Neutral Objectives (Prosperity & Siege) Provisional Tuning
@@ -1195,6 +1198,7 @@ namespace Moba.LaneSlice
     public sealed class IllusionSnap
     {
         public int id;
+        public int ownerHeroId;
         public LaneTeam team;
         public float x;
         public float y;
@@ -1213,6 +1217,7 @@ namespace Moba.LaneSlice
     public sealed class ProjectileSnap
     {
         public int id;
+        public int ownerHeroId;
         public LaneTeam team;
         public LaneProjKind kind;
         public float x;
@@ -1225,6 +1230,7 @@ namespace Moba.LaneSlice
     public sealed class OrbSnap
     {
         public int id;
+        public int ownerHeroId;
         public LaneTeam ownerTeam;
         public float x;
         public float y;
@@ -1235,6 +1241,7 @@ namespace Moba.LaneSlice
     [Serializable]
     public sealed class ZoneSnap
     {
+        public int ownerHeroId;
         public LaneTeam team;
         public float x;
         public float y;

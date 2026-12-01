@@ -188,7 +188,20 @@ namespace Moba.LaneSlice
             public float fountainLaserAccum;
 
             public readonly Dictionary<int, float> recentEnemyDamagers = new Dictionary<int, float>();
+            public readonly Dictionary<int, float> recentAlliedHelpers = new Dictionary<int, float>();
             public readonly Stack<ShopUndoEntry> shopUndoStack = new Stack<ShopUndoEntry>();
+
+            // v0.5.0 Shared Hero Status, Defense & Buff Channels (used by All-Passive, Bomb Planter & Multi-Hero)
+            public float lifesteal;
+            public float tenacity;
+            public float silenceTimer;
+            public float rootTimer;
+            public float invulnerableTimer;
+            public float unstoppableTimer;
+            public bool unstoppableActive;
+            public float abilityFlatMoveSpeed;
+            public float abilityPctMoveSpeed;
+            public bool wasWandererOoc;
 
             // Stage F Starter Slot, Lantern/Hatchet/Compass, Jungle Buffs & Shared Wards
             public int starterItemId;
@@ -222,6 +235,10 @@ namespace Moba.LaneSlice
             public Vector2 pos;
             public float hp;
             public float maxHp;
+            public float armor;
+            public float attackDamage;
+            public float attackRange;
+            public float attackInterval;
             public bool alive = true;
             public LaneTargetKind targetKind = LaneTargetKind.None;
             public int targetId;
@@ -374,6 +391,7 @@ namespace Moba.LaneSlice
         private readonly List<LaserBeamSnap> laserBeams = new List<LaserBeamSnap>();
         private readonly List<Vector2> scratchRoute = new List<Vector2>();
         private readonly Dictionary<LaneTeam, PreviewStatOverrides> previewOverrides = new Dictionary<LaneTeam, PreviewStatOverrides>();
+        private readonly Dictionary<int, PreviewStatOverrides> previewActorOverrides = new Dictionary<int, PreviewStatOverrides>();
 
         private int nextEntityId = 100;
         private int tickCount;
@@ -403,6 +421,7 @@ namespace Moba.LaneSlice
             heroes.Add(CreateHero(1, LaneTeam.Blue, blueHero, map.SpawnPos(LaneTeam.Blue), 90f));
             heroes.Add(CreateHero(2, LaneTeam.Red, redHero, map.SpawnPos(LaneTeam.Red), 270f));
 
+            if (sharedMap != null && sharedMap.NavGrid != null) sharedMap.NavGrid.ResetDynamicState();
             if (map.SylvanData != null && map.SylvanData.towers != null && map.SylvanData.towers.Length > 0)
             {
                 BuildStructuresFromSylvanData(map.SylvanData);
@@ -419,6 +438,10 @@ namespace Moba.LaneSlice
                     pos = map.TowerPos(LaneTeam.Blue),
                     hp = tuning.towerMaxHp,
                     maxHp = tuning.towerMaxHp,
+                    armor = tuning.towerArmor,
+                    attackDamage = tuning.towerAttackDamage,
+                    attackRange = tuning.towerAttackRange,
+                    attackInterval = tuning.towerAttackInterval,
                     alive = true,
                 });
                 towers.Add(new TowerState
@@ -431,6 +454,10 @@ namespace Moba.LaneSlice
                     pos = map.TowerPos(LaneTeam.Red),
                     hp = tuning.towerMaxHp,
                     maxHp = tuning.towerMaxHp,
+                    armor = tuning.towerArmor,
+                    attackDamage = tuning.towerAttackDamage,
+                    attackRange = tuning.towerAttackRange,
+                    attackInterval = tuning.towerAttackInterval,
                     alive = true,
                 });
             }
@@ -443,6 +470,7 @@ namespace Moba.LaneSlice
         {
             tuning = customTuning ?? new LaneTuning();
             map = sharedMap ?? new LaneMap(tuning);
+            if (sharedMap != null && sharedMap.NavGrid != null) sharedMap.NavGrid.ResetDynamicState();
 
             if (roster == null || roster.Count == 0)
             {
@@ -481,6 +509,10 @@ namespace Moba.LaneSlice
                     pos = map.TowerPos(LaneTeam.Blue),
                     hp = tuning.towerMaxHp,
                     maxHp = tuning.towerMaxHp,
+                    armor = tuning.towerArmor,
+                    attackDamage = tuning.towerAttackDamage,
+                    attackRange = tuning.towerAttackRange,
+                    attackInterval = tuning.towerAttackInterval,
                     alive = true,
                 });
                 towers.Add(new TowerState
@@ -493,6 +525,10 @@ namespace Moba.LaneSlice
                     pos = map.TowerPos(LaneTeam.Red),
                     hp = tuning.towerMaxHp,
                     maxHp = tuning.towerMaxHp,
+                    armor = tuning.towerArmor,
+                    attackDamage = tuning.towerAttackDamage,
+                    attackRange = tuning.towerAttackRange,
+                    attackInterval = tuning.towerAttackInterval,
                     alive = true,
                 });
             }
@@ -514,6 +550,53 @@ namespace Moba.LaneSlice
             return h.id;
         }
 
+        private void GetStructureTierStats(LaneStructureKind kind, out float hp, out float armor, out float atkDmg)
+        {
+            LaneBalanceProfile bp = tuning.balanceProfile;
+            if (bp != null && bp.useTieredStructures)
+            {
+                switch (kind)
+                {
+                    case LaneStructureKind.OuterTower: hp = bp.t1Hp; armor = bp.t1Armor; atkDmg = bp.t1Damage; return;
+                    case LaneStructureKind.InnerTower: hp = bp.t2Hp; armor = bp.t2Armor; atkDmg = bp.t2Damage; return;
+                    case LaneStructureKind.BaseTower: hp = bp.t3Hp; armor = bp.t3Armor; atkDmg = bp.t3Damage; return;
+                    case LaneStructureKind.CoreTower: hp = bp.t4Hp; armor = bp.t4Armor; atkDmg = bp.t4Damage; return;
+                    case LaneStructureKind.Barracks: hp = bp.barracksHp; armor = bp.barracksArmor; atkDmg = 0f; return;
+                    case LaneStructureKind.Core: hp = bp.coreHp; armor = bp.coreArmor; atkDmg = 0f; return;
+                }
+            }
+            hp = kind == LaneStructureKind.Core ? tuning.towerMaxHp * 2.2f
+                : (kind == LaneStructureKind.Barracks ? tuning.towerMaxHp * 1.15f : tuning.towerMaxHp);
+            armor = tuning.towerArmor;
+            atkDmg = (kind == LaneStructureKind.Barracks || kind == LaneStructureKind.Core) ? 0f : tuning.towerAttackDamage;
+        }
+
+        private static string ResolveBarracksLaneId(SylvanMapData data, Vector2 bp, int fallbackIndex)
+        {
+            if (data != null && data.lanes != null && data.lanes.Length > 0)
+            {
+                string bestName = null;
+                float bestDistSq = float.MaxValue;
+                for (int i = 0; i < data.lanes.Length; i++)
+                {
+                    LanePolylineDto lane = data.lanes[i];
+                    if (lane == null || string.IsNullOrEmpty(lane.name) || lane.pts == null) continue;
+                    for (int p = 0; p < lane.pts.Length; p++)
+                    {
+                        float dSq = (lane.pts[p].ToVec2() - bp).sqrMagnitude;
+                        if (dSq < bestDistSq)
+                        {
+                            bestDistSq = dSq;
+                            bestName = lane.name;
+                        }
+                    }
+                }
+                if (!string.IsNullOrEmpty(bestName)) return bestName;
+            }
+            string[] laneNames = { "Top", "Mid", "Bot" };
+            return fallbackIndex < laneNames.Length ? laneNames[fallbackIndex] : "Mid";
+        }
+
         private void BuildStructuresFromSylvanData(SylvanMapData data)
         {
             int nextSid = 10;
@@ -527,6 +610,7 @@ namespace Moba.LaneSlice
                 int tierNum = td.tier == "T1" ? 1 : (td.tier == "T2" ? 2 : (td.tier == "T3" ? 3 : 4));
                 var pos = new Vector2(td.x, td.y);
                 int navId = map.NavGrid != null ? map.NavGrid.RegisterDynamicStructure(pos, tuning.towerRadius) : -1;
+                GetStructureTierStats(kind, out float hp, out float arm, out float dmg);
                 towers.Add(new TowerState
                 {
                     id = nextSid++,
@@ -536,20 +620,24 @@ namespace Moba.LaneSlice
                     tier = tierNum,
                     navStructureId = navId,
                     pos = pos,
-                    hp = tuning.towerMaxHp,
-                    maxHp = tuning.towerMaxHp,
+                    hp = hp,
+                    maxHp = hp,
+                    armor = arm,
+                    attackDamage = dmg,
+                    attackRange = tuning.towerAttackRange,
+                    attackInterval = tuning.towerAttackInterval,
                     alive = true,
                 });
             }
             if (data.bases != null)
             {
-                string[] laneNames = { "Top", "Mid", "Bot" };
                 for (int b = 0; b < data.bases.Length; b++)
                 {
                     BaseSpecDto bd = data.bases[b];
                     LaneTeam team = bd.team == "Red" ? LaneTeam.Red : LaneTeam.Blue;
                     if (bd.barracks != null)
                     {
+                        GetStructureTierStats(LaneStructureKind.Barracks, out float rHp, out float rArm, out _);
                         for (int k = 0; k < bd.barracks.Length; k++)
                         {
                             Vector2 bp = bd.barracks[k].ToVec2();
@@ -559,18 +647,23 @@ namespace Moba.LaneSlice
                                 id = nextSid++,
                                 team = team,
                                 structureKind = LaneStructureKind.Barracks,
-                                laneId = k < laneNames.Length ? laneNames[k] : "Mid",
+                                laneId = ResolveBarracksLaneId(data, bp, k),
                                 tier = 3,
                                 navStructureId = navId,
                                 pos = bp,
-                                hp = tuning.towerMaxHp * 1.15f,
-                                maxHp = tuning.towerMaxHp * 1.15f,
+                                hp = rHp,
+                                maxHp = rHp,
+                                armor = rArm,
+                                attackDamage = 0f,
+                                attackRange = 0f,
+                                attackInterval = 1f,
                                 alive = true,
                             });
                         }
                     }
                     Vector2 cp = bd.core.ToVec2();
                     int coreNavId = map.NavGrid != null ? map.NavGrid.RegisterDynamicStructure(cp, 2.60f) : -1;
+                    GetStructureTierStats(LaneStructureKind.Core, out float cHp, out float cArm, out _);
                     towers.Add(new TowerState
                     {
                         id = nextSid++,
@@ -580,8 +673,12 @@ namespace Moba.LaneSlice
                         tier = 5,
                         navStructureId = coreNavId,
                         pos = cp,
-                        hp = tuning.towerMaxHp * 2.2f,
-                        maxHp = tuning.towerMaxHp * 2.2f,
+                        hp = cHp,
+                        maxHp = cHp,
+                        armor = cArm,
+                        attackDamage = 0f,
+                        attackRange = 0f,
+                        attackInterval = 1f,
                         alive = true,
                     });
                 }
@@ -767,6 +864,19 @@ namespace Moba.LaneSlice
         {
             previewOverrides[team] = overrides;
             HeroState h = GetHero(team);
+            ApplyPreviewOverrideToHero(h, overrides);
+        }
+
+        public void SetPreviewStatOverrides(int actorHeroId, PreviewStatOverrides overrides)
+        {
+            previewActorOverrides[actorHeroId] = overrides;
+            HeroState h = FindHeroById(actorHeroId);
+            if (h != null) ApplyPreviewOverrideToHero(h, overrides);
+        }
+
+        private void ApplyPreviewOverrideToHero(HeroState h, PreviewStatOverrides overrides)
+        {
+            if (h == null) return;
             if (overrides.enabled)
             {
                 h.level = Mathf.Clamp(overrides.level > 0 ? overrides.level : 1, 1, tuning.maxLevel);
@@ -1092,7 +1202,9 @@ namespace Moba.LaneSlice
                                  order.kind == LaneOrderKind.AttackMove ||
                                  order.kind == LaneOrderKind.AttackHero ||
                                  order.kind == LaneOrderKind.AttackMinion ||
-                                 order.kind == LaneOrderKind.AttackTower;
+                                 order.kind == LaneOrderKind.AttackTower ||
+                                 order.kind == LaneOrderKind.AttackMonster ||
+                                 order.kind == LaneOrderKind.AttackWard;
 
             if (isUnitCommand && order.unitIds != null && order.unitIds.Length > 0)
             {
@@ -1183,6 +1295,14 @@ namespace Moba.LaneSlice
                     h.bufferedOrderTimer = 0.25f;
                 }
                 return;
+            }
+            if (isCast && h.silenceTimer > 0f && !IsCcImmune(h))
+            {
+                return;
+            }
+            if (h.rootTimer > 0f && (order.kind == LaneOrderKind.Move || order.kind == LaneOrderKind.AttackMove))
+            {
+                h.motor.Stop();
             }
 
             // Miravel R channel is interrupted by issuing a new movement, attack, or other ability order
@@ -1702,6 +1822,8 @@ namespace Moba.LaneSlice
 
         private bool IsCcImmune(HeroState h)
         {
+            if (h == null) return false;
+            if (h.invulnerableTimer > 0f || h.unstoppableActive || h.unstoppableTimer > 0f) return true;
             if (h.heroId != LaneHeroId.Ogre) return false;
             if (h.phase == LanePhase.Casting || h.phase == LanePhase.Channeling || h.phase == LanePhase.ComboSeq)
             {
@@ -1710,8 +1832,29 @@ namespace Moba.LaneSlice
             return tuning.ogreImmuneDuringRecovery && h.phase == LanePhase.Recover && h.activeSlot != LaneAbilitySlot.None;
         }
 
+        private void RecordAlliedHelper(HeroState beneficiary, int helperHeroId)
+        {
+            if (beneficiary == null || helperHeroId <= 0 || beneficiary.id == helperHeroId) return;
+            HeroState helper = FindHeroById(helperHeroId);
+            if (helper == null || helper.team != beneficiary.team || helper.phase == LanePhase.Dead) return;
+            beneficiary.recentAlliedHelpers[helperHeroId] = matchTime;
+        }
+
+        private void RecordEnemyAssistTouch(HeroState victim, int attackerHeroId)
+        {
+            if (victim == null || attackerHeroId <= 0) return;
+            HeroState attacker = FindHeroById(attackerHeroId);
+            if (attacker == null || attacker.team == victim.team) return;
+            victim.recentEnemyDamagers[attackerHeroId] = matchTime;
+        }
+
         private void TryRouteHero(HeroState h, Vector2 destination)
         {
+            if (h.rootTimer > 0f && !IsCcImmune(h))
+            {
+                h.motor.Stop();
+                return;
+            }
             Vector2 safePos = map.NearestWalkable(h.motor.Position, BlueMainAlive(), RedMainAlive());
             if ((safePos - h.motor.Position).sqrMagnitude > 0.0025f)
             {
@@ -1938,23 +2081,55 @@ namespace Moba.LaneSlice
                 target.laserEStepPending = false;
             }
 
-            target.stunTimer = Mathf.Max(target.stunTimer, duration);
+            float effDur = duration * (1f - Mathf.Clamp(target.tenacity, 0f, 0.75f));
+            target.stunTimer = Mathf.Max(target.stunTimer, effDur);
             target.rStrikeInFollowthrough = false;
             target.motor.Stop();
 
             if (attackerHeroId > 0)
             {
-                HeroState attacker = heroes[target.team == LaneTeam.Blue ? 1 : 0];
-                if (attacker.id == attackerHeroId) TriggerColossusShield(attacker);
+                RecordEnemyAssistTouch(target, attackerHeroId);
+                HeroState attacker = FindHeroById(attackerHeroId);
+                if (attacker != null && attacker.team != target.team) TriggerColossusShield(attacker);
             }
         }
 
-        private void ApplySlowToHero(HeroState target, float slowFraction, float duration)
+        private void ApplySlowToHero(HeroState target, float slowFraction, float duration, int attackerHeroId = 0)
         {
             if (target.phase == LanePhase.Dead || IsCcImmune(target)) return;
             float effectiveSlow = AdjustSlowForWeightlessness(target, slowFraction);
+            float effDur = duration * (1f - Mathf.Clamp(target.tenacity, 0f, 0.75f));
             target.slowAmount = Mathf.Max(target.slowAmount, effectiveSlow);
-            target.slowTimer = Mathf.Max(target.slowTimer, duration);
+            target.slowTimer = Mathf.Max(target.slowTimer, effDur);
+            if (attackerHeroId > 0) RecordEnemyAssistTouch(target, attackerHeroId);
+        }
+
+        private void ApplyRootToHero(HeroState target, float duration, int attackerHeroId = 0)
+        {
+            if (target == null || target.phase == LanePhase.Dead || target.phase == LanePhase.ExecuteDash) return;
+            if (IsCcImmune(target))
+            {
+                PushEvent(LaneEventKind.CcBlocked, target.team, target.motor.Position, Vector2.up, 0.9f, 0f, "IMMUNE");
+                return;
+            }
+            float effDur = duration * (1f - Mathf.Clamp(target.tenacity, 0f, 0.75f));
+            target.rootTimer = Mathf.Max(target.rootTimer, effDur);
+            target.motor.Stop();
+            if (attackerHeroId > 0) RecordEnemyAssistTouch(target, attackerHeroId);
+        }
+
+        private void ApplySilenceToHero(HeroState target, float duration, int attackerHeroId = 0)
+        {
+            if (target == null || target.phase == LanePhase.Dead || target.phase == LanePhase.ExecuteDash) return;
+            if (IsCcImmune(target))
+            {
+                PushEvent(LaneEventKind.CcBlocked, target.team, target.motor.Position, Vector2.up, 0.9f, 0f, "IMMUNE");
+                return;
+            }
+            if (target.phase == LanePhase.Channeling) InterruptChannel(target);
+            float effDur = duration * (1f - Mathf.Clamp(target.tenacity, 0f, 0.75f));
+            target.silenceTimer = Mathf.Max(target.silenceTimer, effDur);
+            if (attackerHeroId > 0) RecordEnemyAssistTouch(target, attackerHeroId);
         }
 
         private float AdjustSlowForWeightlessness(HeroState target, float slowFraction)
@@ -1999,8 +2174,9 @@ namespace Moba.LaneSlice
             }
             target.laserSlowOverlapCount += hitsThisCast;
             ComputeLaserWSlow(target.laserSlowOverlapCount, rankW, target.laserSlowElapsed, out float slowAmt, out float remDur);
+            float effDur = remDur * (1f - Mathf.Clamp(target.tenacity, 0f, 0.75f));
             target.slowAmount = Mathf.Max(target.slowAmount, AdjustSlowForWeightlessness(target, slowAmt));
-            target.slowTimer = Mathf.Max(target.slowTimer, remDur);
+            target.slowTimer = Mathf.Max(target.slowTimer, effDur);
         }
 
         private void ApplyLaserWSlow(MinionState target, int hitsThisCast, int rankW)
@@ -2243,6 +2419,17 @@ namespace Moba.LaneSlice
                 }
             }
 
+            for (int i = 0; i < monsters.Count; i++)
+            {
+                MonsterState mon = monsters[i];
+                if (mon.hp > 0f &&
+                    (primaryKind != LaneTargetKind.Monster || mon.id != primaryId) &&
+                    IsPointInBananaCrescent(mon.motor.Position, atkPos, primaryPos, attacker.intelligence, tuning))
+                {
+                    DealDamageToMonster(mon, cleaveDmg, isMagic: false, attacker.id, isAoe: true, isOnHit: false);
+                }
+            }
+
             PushEvent(LaneEventKind.BananaCrescent, attacker.team, primaryPos, fwd, outerR, cleaveDmg, string.Empty);
         }
 
@@ -2256,7 +2443,7 @@ namespace Moba.LaneSlice
             bool triggerMiravelWard = true,
             DamageFlags flags = DamageFlags.None)
         {
-            if (target.phase == LanePhase.Dead || target.phase == LanePhase.ExecuteDash || rawDamage <= 0f) return;
+            if (target.phase == LanePhase.Dead || target.phase == LanePhase.ExecuteDash || target.invulnerableTimer > 0f || rawDamage <= 0f) return;
 
             HeroState attacker = FindHeroById(attackerHeroId);
             if (attacker != null && attacker.team == target.team) attacker = null;
@@ -2396,11 +2583,21 @@ namespace Moba.LaneSlice
                 // Slippery Trickster: enemy hero damage burst on fixed cooldown (no AH scaling, no refresh on CD)
                 if (!isDeferredPayout && target.hp > 0f && target.HasPassive(ItemPassiveFlags.SlipperyTrickster) && target.slipperyCd <= 0f)
                 {
-                    target.slipperyInitialBonus = tuning.slipperyTricksterBonusFormula.Evaluate(1, target.agility);
+                    StatFormula slipFormula = (tuning.balanceProfile != null && tuning.balanceProfile.useStandardItemMoveSpeedOverrides)
+                        ? tuning.balanceProfile.standardSlipperyTricksterFormula
+                        : tuning.slipperyTricksterBonusFormula;
+                    target.slipperyInitialBonus = slipFormula.Evaluate(1, target.agility);
                     target.slipperyBonus = target.slipperyInitialBonus;
                     target.slipperyTimer = tuning.slipperyTricksterDuration;
                     target.slipperyCd = tuning.slipperyTricksterCooldown;
                     recalcTarget = true;
+                }
+
+                // Shared hero-lifesteal on basic attacks (basics vs enemy heroes, excludes omnivamp/DoTs/deferred)
+                if (isBasicOrMinion && !isDeferredPayout && !isDoT && attacker.lifesteal > 0f && immediateLoss > 0f)
+                {
+                    float lsHeal = immediateLoss * attacker.lifesteal;
+                    if (lsHeal > 0.05f) HealHero(attacker, lsHeal, HealSourceKind.AbilityOrItem, applyHealPower: false);
                 }
 
                 // On-hit triggers: Shared Heat (Draconic Blade) & Crescent Strike (Banana Blade)
@@ -2497,7 +2694,8 @@ namespace Moba.LaneSlice
         private void DealDamageToTower(TowerState tower, float rawDamage, int attackerHeroId, LaneTeam attackerTeam)
         {
             if (!tower.alive || tower.invulnerable || rawDamage <= 0f) return;
-            float dmg = rawDamage * ResistanceFactor(tuning.towerArmor);
+            float armor = tower.armor > 0f ? tower.armor : tuning.towerArmor;
+            float dmg = rawDamage * ResistanceFactor(armor);
             tower.hp = Mathf.Max(0f, tower.hp - dmg);
 
             if (tower.hp <= 0f)
@@ -2571,8 +2769,8 @@ namespace Moba.LaneSlice
             // Designer-confirmed: damaging Miravel's W illusion while E Ward is active curses the attacker!
             if (owner.wardTimer > 0f && attackerHeroId > 0 && attackerTeam != ill.team)
             {
-                HeroState attacker = heroes[attackerTeam == LaneTeam.Blue ? 0 : 1];
-                if (attacker.id == attackerHeroId)
+                HeroState attacker = FindHeroById(attackerHeroId);
+                if (attacker != null && attacker.team != ill.team)
                 {
                     ApplyMiravelCurse(attacker, owner);
                 }
@@ -2590,16 +2788,23 @@ namespace Moba.LaneSlice
             return 1f + maxAmp * missingFrac;
         }
 
-        private void HealHero(HeroState target, float rawAmount, HealSourceKind source = HealSourceKind.AbilityOrItem)
+        private void HealHero(HeroState target, float rawAmount, HealSourceKind source = HealSourceKind.AbilityOrItem, bool applyHealPower = true, int sourceHeroId = 0)
         {
-            if (target.phase == LanePhase.Dead || rawAmount <= 0f) return;
+            if (target == null || target.phase == LanePhase.Dead || rawAmount <= 0f) return;
             float fountainMult = ComputeFountainOfLifeMult(target, source);
             float gMult = (source != HealSourceKind.LingeringRestoration && target.grievousTimer > 0f)
                 ? (1f - tuning.grievousHealReduction)
                 : 1f;
             float hpBefore = target.hp;
-            target.hp = Mathf.Min(target.maxHp, target.hp + rawAmount * target.healReceivedMult * fountainMult * gMult);
+            float hpwrScale = applyHealPower ? 1f : 1f; // Pre-scaled callers explicitly avoid double HealPower
+            float gain = rawAmount * target.healReceivedMult * fountainMult * gMult * hpwrScale;
+            target.hp = Mathf.Min(target.maxHp, target.hp + gain);
             float actualRestored = Mathf.Max(0f, target.hp - hpBefore);
+
+            if (actualRestored > 0f && sourceHeroId > 0 && sourceHeroId != target.id)
+            {
+                RecordAlliedHelper(target, sourceHeroId);
+            }
 
             if (source == HealSourceKind.AbilityOrItem && actualRestored > 0f && target.HasPassive(ItemPassiveFlags.LingeringRestoration))
             {
@@ -2648,6 +2853,15 @@ namespace Moba.LaneSlice
             victim.momentumBonus = 0f;
             victim.slipperyTimer = 0f;
             victim.slipperyInitialBonus = 0f;
+            victim.silenceTimer = 0f;
+            victim.rootTimer = 0f;
+            victim.invulnerableTimer = 0f;
+            victim.unstoppableTimer = 0f;
+            victim.unstoppableActive = false;
+            victim.abilityFlatMoveSpeed = 0f;
+            victim.abilityPctMoveSpeed = 0f;
+            victim.lifesteal = 0f;
+            victim.tenacity = 0f;
             victim.slipperyBonus = 0f;
             victim.deferredDamage.Clear();
             victim.deferredHeals.Clear();
@@ -2967,7 +3181,7 @@ namespace Moba.LaneSlice
                     hp = t.hp,
                     maxHp = t.maxHp,
                     alive = t.alive,
-                    attackRange = tuning.towerAttackRange,
+                    attackRange = t.attackRange > 0f ? t.attackRange : tuning.towerAttackRange,
                     targetKind = (int)t.targetKind,
                     targetId = t.targetId,
                     fireCooldown = t.fireCooldown,
@@ -3011,6 +3225,7 @@ namespace Moba.LaneSlice
                 snap.illusions.Add(new IllusionSnap
                 {
                     id = ill.id,
+                    ownerHeroId = ill.ownerHeroId,
                     team = ill.team,
                     x = ill.motor.Position.x,
                     y = ill.motor.Position.y,
@@ -3032,6 +3247,7 @@ namespace Moba.LaneSlice
                 snap.projectiles.Add(new ProjectileSnap
                 {
                     id = p.id,
+                    ownerHeroId = p.sourceHeroId,
                     team = p.team,
                     kind = p.kind,
                     x = p.pos.x,
@@ -3047,6 +3263,7 @@ namespace Moba.LaneSlice
                 snap.orbs.Add(new OrbSnap
                 {
                     id = o.id,
+                    ownerHeroId = o.ownerHeroId,
                     ownerTeam = o.ownerTeam,
                     x = o.pos.x,
                     y = o.pos.y,
@@ -3060,6 +3277,7 @@ namespace Moba.LaneSlice
                 ZoneState z = zones[i];
                 snap.zones.Add(new ZoneSnap
                 {
+                    ownerHeroId = z.ownerHeroId,
                     team = z.team,
                     x = z.pos.x,
                     y = z.pos.y,
@@ -3238,6 +3456,34 @@ namespace Moba.LaneSlice
             h.hp = Mathf.Clamp(hpAmount, 1f, h.maxHp);
         }
 
+        public void SetHeroHpForTest(int actorHeroId, float hpAmount)
+        {
+            HeroState h = FindHeroById(actorHeroId);
+            if (h == null || h.phase == LanePhase.Dead) return;
+            h.hp = Mathf.Clamp(hpAmount, 1f, h.maxHp);
+        }
+
+        public void SetHeroCombatModifiersForTest(int actorHeroId, float abilityFlatMs = 0f, float tenacity = 0f, float lifesteal = 0f, float shieldHp = 0f, float shieldTimer = 0f, float invulnTimer = 0f, float rootTimer = 0f, float silenceTimer = 0f, bool unstoppable = false)
+        {
+            HeroState h = FindHeroById(actorHeroId);
+            if (h == null) return;
+            h.abilityFlatMoveSpeed = abilityFlatMs;
+            h.tenacity = Mathf.Clamp(tenacity, 0f, 0.75f);
+            h.lifesteal = Mathf.Max(0f, lifesteal);
+            if (shieldHp > 0f) { h.shieldHp = shieldHp; h.shieldTimer = Mathf.Max(0.1f, shieldTimer); }
+            h.invulnerableTimer = invulnTimer;
+            h.rootTimer = rootTimer;
+            h.silenceTimer = silenceTimer;
+            h.unstoppableActive = unstoppable;
+            RecalcHeroStats(h, preserveHpRatio: true);
+        }
+
+        public void HealHeroForTest(int healerActorId, int targetActorId, float rawHeal)
+        {
+            HeroState target = FindHeroById(targetActorId);
+            if (target != null) HealHero(target, rawHeal, HealSourceKind.AbilityOrItem, applyHealPower: true, sourceHeroId: healerActorId);
+        }
+
         public void ApplyDamageForTest(LaneTeam targetTeam, float rawDamage, bool isMagic, bool isTrueDamage, LaneTeam attackerTeam, DamageFlags flags = DamageFlags.None)
         {
             HeroState target = GetHero(targetTeam);
@@ -3262,9 +3508,13 @@ namespace Moba.LaneSlice
 
         public bool TryConsumeResourceSpec(LaneTeam team, AbilityResourceSpec spec, int rank, out float spent)
         {
-            HeroState h = GetHero(team);
+            return TryConsumeResourceSpec(GetHero(team), spec, rank, out spent);
+        }
+
+        private bool TryConsumeResourceSpec(HeroState h, AbilityResourceSpec spec, int rank, out float spent)
+        {
             spent = 0f;
-            if (h.resourceKind != spec.ResourceKind || spec.ResourceKind == HeroResourceKind.None || spec.Mode == ResourceCostMode.None)
+            if (h == null || h.resourceKind != spec.ResourceKind || spec.ResourceKind == HeroResourceKind.None || spec.Mode == ResourceCostMode.None)
             {
                 return true;
             }
@@ -3295,12 +3545,12 @@ namespace Moba.LaneSlice
 
         private bool TryConsumeHeroAbilityResource(HeroState h, LaneAbilitySlot slot)
         {
-            if (h.resourceKind == HeroResourceKind.None) return true;
+            if (h == null || h.resourceKind == HeroResourceKind.None) return true;
             AbilityResourceSpec spec = GetAbilityResourceSpec(h.heroId, slot, tuning);
             int rank = slot == LaneAbilitySlot.Q ? h.rankQ
                 : (slot == LaneAbilitySlot.W ? h.rankW
                 : (slot == LaneAbilitySlot.E ? h.rankE : h.rankR));
-            return TryConsumeResourceSpec(h.team, spec, Mathf.Max(1, rank), out _);
+            return TryConsumeResourceSpec(h, spec, Mathf.Max(1, rank), out _);
         }
 
         private void EmitInsufficientManaFeedback(HeroState h)

@@ -83,7 +83,7 @@ namespace Moba.LaneSlice
             Vector2 prevPos = firstPos;
             for (int hop = 1; ; hop++)
             {
-                if (!FindClosestUnvisitedChainTarget(h.team, prevPos, scratchChainVisited,
+                if (!FindClosestUnvisitedChainTarget(h, prevPos, scratchChainVisited,
                         out LaneTargetKind nextKind, out int nextId, out Vector2 nextPos))
                 {
                     break;
@@ -140,7 +140,7 @@ namespace Moba.LaneSlice
                 MonsterState mon = FindMonsterById(targetId);
                 if (mon != null && mon.hp > 0f)
                 {
-                    DealDamageToMonster(mon, baseDamage, isMagic: false, shooter.id);
+                    DealDamageToMonster(mon, baseDamage, isMagic: false, shooter.id, isAoe: false, isOnHit: isBasicAttack);
                 }
             }
             else if (kind == LaneTargetKind.Ward)
@@ -154,30 +154,33 @@ namespace Moba.LaneSlice
         }
 
         private bool FindClosestUnvisitedChainTarget(
-            LaneTeam selfTeam,
+            HeroState shooter,
             Vector2 from,
             HashSet<int> visited,
             out LaneTargetKind kind,
             out int targetId,
             out Vector2 pos)
         {
-            HeroState shooter = GetHero(selfTeam);
+            LaneTeam selfTeam = shooter.team;
             float chainRadius = tuning.laserChainRadiusFormula.Evaluate(1, shooter.intelligence);
             float bestDistSq = chainRadius * chainRadius;
             kind = LaneTargetKind.None;
             targetId = 0;
             pos = Vector2.zero;
 
-            HeroState enemy = GetEnemyHero(selfTeam);
-            if (IsHostileHeroTargetable(enemy) && !visited.Contains(enemy.id))
+            for (int hi = 0; hi < heroes.Count; hi++)
             {
-                float dSq = (enemy.motor.Position - from).sqrMagnitude;
-                if (dSq <= bestDistSq)
+                HeroState enemy = heroes[hi];
+                if (enemy.team != selfTeam && IsHostileHeroTargetable(enemy) && !visited.Contains(enemy.id))
                 {
-                    bestDistSq = dSq;
-                    kind = LaneTargetKind.Hero;
-                    targetId = enemy.id;
-                    pos = enemy.motor.Position;
+                    float dSq = (enemy.motor.Position - from).sqrMagnitude;
+                    if (dSq <= bestDistSq)
+                    {
+                        bestDistSq = dSq;
+                        kind = LaneTargetKind.Hero;
+                        targetId = enemy.id;
+                        pos = enemy.motor.Position;
+                    }
                 }
             }
 

@@ -44,35 +44,71 @@ namespace Moba.LaneSlice
             return ApplyCdr(h, baseCd - perRankReduction * tuning.cooldownPerRankScale * Mathf.Max(0, rank - 1));
         }
 
+        private void GetHeroBaseStats(
+            LaneHeroId heroId,
+            out float baseHp, out float hpPerLvl,
+            out float baseAd, out float adPerLvl,
+            out float baseArmor, out float baseMr,
+            out float baseRegen, out float baseSpeed, out float turnRate,
+            out float armorPerLvl, out float mrPerLvl, out float regenPerLvl, out float asPerLvl)
+        {
+            switch (heroId)
+            {
+                case LaneHeroId.Ogre:
+                    baseHp = 720f; hpPerLvl = 48f; baseAd = 60f; adPerLvl = 5.0f;
+                    baseArmor = 16f; baseMr = 12f; baseRegen = 1.6f;
+                    baseSpeed = tuning.ogreSpeed; turnRate = tuning.ogreTurnRate;
+                    armorPerLvl = 1.85f; mrPerLvl = 1.25f; regenPerLvl = 0.38f; asPerLvl = 0.010f;
+                    break;
+                case LaneHeroId.Miravel:
+                    baseHp = 530f; hpPerLvl = 34f; baseAd = 48f; adPerLvl = 3.5f;
+                    baseArmor = 8f; baseMr = 18f; baseRegen = 1.4f;
+                    baseSpeed = tuning.luisSpeed; turnRate = tuning.luisTurnRate;
+                    armorPerLvl = 1.15f; mrPerLvl = 1.30f; regenPerLvl = 0.25f; asPerLvl = 0.015f;
+                    break;
+                case LaneHeroId.LaserShooter:
+                    baseHp = 480f; hpPerLvl = 30f; baseAd = 46f; adPerLvl = 3.5f;
+                    baseArmor = 8f; baseMr = 10f; baseRegen = 1.3f;
+                    baseSpeed = tuning.laserSpeed; turnRate = tuning.laserTurnRate;
+                    armorPerLvl = 1.05f; mrPerLvl = 0.90f; regenPerLvl = 0.22f; asPerLvl = 0.022f;
+                    break;
+                default: // Old Man Swordsman
+                    baseHp = 615f; hpPerLvl = 40f; baseAd = 54f; adPerLvl = 4.0f;
+                    baseArmor = 14f; baseMr = 14f; baseRegen = 1.5f;
+                    baseSpeed = tuning.swordsmanSpeed; turnRate = tuning.swordsmanTurnRate;
+                    armorPerLvl = 1.65f; mrPerLvl = 1.20f; regenPerLvl = 0.32f; asPerLvl = 0.025f;
+                    break;
+            }
+        }
+
+        private void GetHeroManaBaseAndGrowth(LaneHeroId heroId, out float baseMana, out float manaPerLvl, out float baseRegen, out float regenPerLvl)
+        {
+            switch (heroId)
+            {
+                case LaneHeroId.Miravel:
+                    baseMana = tuning.miravelBaseMana; manaPerLvl = tuning.miravelManaPerLevel;
+                    baseRegen = tuning.miravelBaseManaRegen; regenPerLvl = tuning.miravelManaRegenPerLevel;
+                    break;
+                case LaneHeroId.LaserShooter:
+                    baseMana = tuning.laserBaseMana; manaPerLvl = tuning.laserManaPerLevel;
+                    baseRegen = tuning.laserBaseManaRegen; regenPerLvl = tuning.laserManaRegenPerLevel;
+                    break;
+                default:
+                    baseMana = 0f; manaPerLvl = 0f; baseRegen = 0f; regenPerLvl = 0f;
+                    break;
+            }
+        }
+
         private void RecalcHeroStats(HeroState h, bool preserveHpRatio)
         {
             float hpRatio = (preserveHpRatio && h.maxHp > 0f) ? Mathf.Clamp01(h.hp / h.maxHp) : 1f;
             float manaRatio = (preserveHpRatio && h.maxMana > 0f) ? Mathf.Clamp01(h.mana / h.maxMana) : 1f;
 
             float baseHp, hpPerLvl, baseAd, adPerLvl, baseArmor, baseMr, baseRegen, baseSpeed, turnRate;
-            switch (h.heroId)
-            {
-                case LaneHeroId.Ogre:
-                    baseHp = 720f; hpPerLvl = 48f; baseAd = 60f; adPerLvl = 5.0f;
-                    baseArmor = 16f; baseMr = 12f; baseRegen = 1.6f;
-                    baseSpeed = tuning.ogreSpeed; turnRate = tuning.ogreTurnRate;
-                    break;
-                case LaneHeroId.Miravel:
-                    baseHp = 530f; hpPerLvl = 34f; baseAd = 48f; adPerLvl = 3.5f;
-                    baseArmor = 8f; baseMr = 18f; baseRegen = 1.4f;
-                    baseSpeed = tuning.luisSpeed; turnRate = tuning.luisTurnRate;
-                    break;
-                case LaneHeroId.LaserShooter:
-                    baseHp = 480f; hpPerLvl = 30f; baseAd = 46f; adPerLvl = 3.5f;
-                    baseArmor = 8f; baseMr = 10f; baseRegen = 1.3f;
-                    baseSpeed = tuning.laserSpeed; turnRate = tuning.laserTurnRate;
-                    break;
-                default: // Old Man Swordsman
-                    baseHp = 615f; hpPerLvl = 40f; baseAd = 54f; adPerLvl = 4.0f;
-                    baseArmor = 14f; baseMr = 14f; baseRegen = 1.5f;
-                    baseSpeed = tuning.swordsmanSpeed; turnRate = tuning.swordsmanTurnRate;
-                    break;
-            }
+            float armorPerLvl, mrPerLvl, regenPerLvl, asPerLvl;
+            GetHeroBaseStats(h.heroId, out baseHp, out hpPerLvl, out baseAd, out adPerLvl,
+                out baseArmor, out baseMr, out baseRegen, out baseSpeed, out turnRate,
+                out armorPerLvl, out mrPerLvl, out regenPerLvl, out asPerLvl);
 
             float itemHp = 0f, itemAd = 0f, itemAs = 0f, itemAh = 0f, itemSpeed = 0f, itemArmor = 0f, itemMr = 0f, itemRegen = 0f;
             float itemStr = 0f, itemAgi = 0f, itemInt = 0f, itemHeal = 0f, itemAuraRegen = 0f;
@@ -103,10 +139,24 @@ namespace Moba.LaneSlice
                 rawPassives |= item.PassiveFlags;
             }
 
-            float effLvlOffset = (h.level - 1) * tuning.levelStatGrowthScale;
+            LaneBalanceProfile bp = tuning.balanceProfile;
+            int rawLvlOff = Mathf.Max(0, h.level - 1);
+            bool useSep = bp != null && bp.useSeparatedStandardGrowth;
+            float hpEffLvl = useSep ? rawLvlOff * bp.hpGrowthScale : rawLvlOff * tuning.levelStatGrowthScale;
+            float adEffLvl = useSep ? rawLvlOff * bp.adGrowthScale : rawLvlOff * tuning.levelStatGrowthScale;
+            float natArmor = useSep ? armorPerLvl * rawLvlOff * bp.armorGrowthScale : 0f;
+            float natMr = useSep ? mrPerLvl * rawLvlOff * bp.mrGrowthScale : 0f;
+            float natRegen = useSep ? regenPerLvl * rawLvlOff * bp.hpRegenGrowthScale : 0f;
+            float natAs = useSep ? asPerLvl * rawLvlOff * bp.asGrowthScale : 0f;
+            float manaEffLvl = useSep ? rawLvlOff * bp.manaGrowthScale : rawLvlOff * tuning.levelStatGrowthScale;
+            float manaRegenEffLvl = useSep ? rawLvlOff * bp.manaRegenGrowthScale : rawLvlOff * tuning.levelStatGrowthScale;
+
             float ovMaxHp = 0f, ovAd = 0f, ovAs = 0f, ovAh = 0f, ovHeal = 0f;
             float ovMaxMana = 0f, ovManaRegen = 0f, ovPctManaRegen = 0f, ovRcr = 0f;
-            if (previewOverrides.TryGetValue(h.team, out PreviewStatOverrides ov) && ov.enabled)
+            PreviewStatOverrides ov = default;
+            bool hasOv = (previewActorOverrides.TryGetValue(h.id, out ov) && ov.enabled) ||
+                         (previewOverrides.TryGetValue(h.team, out ov) && ov.enabled);
+            if (hasOv)
             {
                 itemStr += Mathf.Max(0f, ov.bonusStrength);
                 itemAgi += Mathf.Max(0f, ov.bonusAgility);
@@ -132,11 +182,6 @@ namespace Moba.LaneSlice
                 h.momentumFactor = 0f;
                 h.momentumBonus = 0f;
             }
-            if (!h.HasPassive(ItemPassiveFlags.TitanAegis))
-            {
-                h.shieldHp = 0f;
-                h.shieldTimer = 0f;
-            }
             if (!h.HasPassive(ItemPassiveFlags.AdaptiveScales))
             {
                 h.adaptiveScales.Clear();
@@ -153,27 +198,28 @@ namespace Moba.LaneSlice
                 h.cowardShieldBonus = tuning.cowardShieldResistFormula.Evaluate(1, h.agility) * h.cowardShieldFactor;
             }
 
-            // New W (Stance Temper): stacks & rank scaling read h.rankW
-            float swordBonus = h.swordStacks * (tuning.swordsmanWStackGain + 2f * Mathf.Max(0, h.rankW - 1));
+            // New W (Stance Temper): stacks & rank scaling read h.rankW (scaled in Standard for Rank 6 balance)
+            float swordRankStep = tuning.isStandardMode ? 0.44f : 1f;
+            float swordBonus = h.swordStacks * (tuning.swordsmanWStackGain + 2f * swordRankStep * Mathf.Max(0, h.rankW - 1));
             float swordShred = h.swordDebuffStacks * tuning.swordsmanWStackShred;
             float moltenShred = ComputeTotalHeatShred(h.heatEntries);
 
-            h.maxHp = Mathf.Max(100f, baseHp + hpPerLvl * effLvlOffset + itemHp + ovMaxHp);
+            h.maxHp = Mathf.Max(100f, baseHp + hpPerLvl * hpEffLvl + itemHp + ovMaxHp);
             float giantsMightAd = h.HasPassive(ItemPassiveFlags.GiantsMight)
                 ? h.maxHp * tuning.giantsMightAdPerMaxHp
                 : 0f;
-            h.attackDamage = Mathf.Max(1f, baseAd + adPerLvl * effLvlOffset + itemAd + ovAd + giantsMightAd);
-            h.bonusAttackSpeed = Mathf.Max(0f, itemAs + ovAs);
+            h.attackDamage = Mathf.Max(1f, baseAd + adPerLvl * adEffLvl + itemAd + ovAd + giantsMightAd);
+            h.bonusAttackSpeed = Mathf.Max(0f, natAs + itemAs + ovAs);
             // v0.2.8 Global unbounded diminishing Attack Speed: EffectiveAS = sqrt(1 + k * BonusAS)
             h.attackSpeed = LaneTuning.EffectiveAttackSpeed(h.bonusAttackSpeed, tuning.attackSpeedCurveK);
             h.abilityHaste = Mathf.Max(0f, itemAh + ovAh);
             h.cooldownReduction = h.abilityHaste / (100f + h.abilityHaste);
-            h.armor = baseArmor + itemArmor + swordBonus - swordShred - moltenShred + h.cowardShieldBonus;
-            h.magicResist = baseMr + itemMr + swordBonus - swordShred - moltenShred + h.cowardShieldBonus;
+            h.armor = baseArmor + natArmor + itemArmor + swordBonus - swordShred - moltenShred + h.cowardShieldBonus;
+            h.magicResist = baseMr + natMr + itemMr + swordBonus - swordShred - moltenShred + h.cowardShieldBonus;
             float vitalityRegen = h.vitalityBuffTimer > 0f
                 ? tuning.vitalityBuffFlatRegen + h.maxHp * tuning.vitalityBuffPctMaxHpRegen
                 : 0f;
-            h.regenRate = baseRegen + itemRegen + vitalityRegen;
+            h.regenRate = baseRegen + natRegen + itemRegen + vitalityRegen;
             h.healPower = Mathf.Max(0.1f, 1f + itemHeal + ovHeal + h.takedownHealBonus);
             h.itemAlliedAuraRegen = itemAuraRegen;
             float buffSpeedMult = 1f;
@@ -186,25 +232,27 @@ namespace Moba.LaneSlice
             {
                 buffSpeedMult += tuning.trailblazerSpeedBonus * ComputeHatchetLaneSafeguard(h);
             }
-            h.moveSpeed = (baseSpeed + itemSpeed + h.momentumBonus + h.slipperyBonus) * buffSpeedMult;
+            // Approved MS order: aggregate item flat+passive MS -> apply item-only diminishing curve -> add innate & ability MS -> apply % mods
+            float rawItemMs = itemSpeed + h.momentumBonus + h.slipperyBonus;
+            float effItemMs = (bp != null && bp.useItemMoveSpeedDiminishing)
+                ? LaneBalanceProfile.EffectiveItemMoveSpeed(rawItemMs, bp.itemMoveSpeedCurveK)
+                : rawItemMs;
+            h.moveSpeed = (baseSpeed + effItemMs + h.abilityFlatMoveSpeed) * (1f + h.abilityPctMoveSpeed) * buffSpeedMult;
             h.turnRate = turnRate;
 
             h.resourceKind = GetHeroResourceKind(h.heroId);
             if (h.resourceKind == HeroResourceKind.Mana)
             {
-                float bMana = h.heroId == LaneHeroId.Miravel ? tuning.miravelBaseMana : tuning.laserBaseMana;
-                float mPerLvl = h.heroId == LaneHeroId.Miravel ? tuning.miravelManaPerLevel : tuning.laserManaPerLevel;
-                float bRegen = h.heroId == LaneHeroId.Miravel ? tuning.miravelBaseManaRegen : tuning.laserBaseManaRegen;
-                float rPerLvl = h.heroId == LaneHeroId.Miravel ? tuning.miravelManaRegenPerLevel : tuning.laserManaRegenPerLevel;
+                GetHeroManaBaseAndGrowth(h.heroId, out float bMana, out float mPerLvl, out float bRegen, out float rPerLvl);
 
                 h.rcrStat = Mathf.Max(0f, itemRcr + ovRcr);
                 h.rcrPct = Mathf.Clamp(tuning.resourceCostReductionFormula.Evaluate(1, h.rcrStat), 0f, 0.99f);
-                h.maxMana = Mathf.Max(1f, bMana + mPerLvl * effLvlOffset + itemMaxMana + ovMaxMana);
+                h.maxMana = Mathf.Max(1f, bMana + mPerLvl * manaEffLvl + itemMaxMana + ovMaxMana);
                 float passivePctManaRegen = h.HasPassive(ItemPassiveFlags.AstralSurge)
                     ? tuning.astralSurgePctManaRegen
                     : (h.HasPassive(ItemPassiveFlags.Wellspring) ? tuning.wellspringPctManaRegen : 0f);
                 h.percentManaRegenPerSec = Mathf.Max(0f, itemPctManaRegen + ovPctManaRegen + passivePctManaRegen);
-                float flatRegen = Mathf.Max(0f, bRegen + rPerLvl * effLvlOffset + itemManaRegen + ovManaRegen);
+                float flatRegen = Mathf.Max(0f, bRegen + rPerLvl * manaRegenEffLvl + itemManaRegen + ovManaRegen);
                 h.manaRegen = flatRegen + h.maxMana * h.percentManaRegenPerSec;
                 h.mana = preserveHpRatio ? Mathf.Clamp(h.maxMana * manaRatio, 0f, h.maxMana) : h.maxMana;
                 h.netManaRegen = h.manaRegen;
@@ -347,6 +395,11 @@ namespace Moba.LaneSlice
                     h.laserEStepPending = false;
                     h.swordsmanLastStrikeHeavy = false;
                     h.firstStrikeIdleTimer = tuning.firstStrikeInactivitySeconds;
+                    h.silenceTimer = 0f;
+                    h.rootTimer = 0f;
+                    h.invulnerableTimer = 0f;
+                    h.unstoppableTimer = 0f;
+                    h.wasWandererOoc = false;
                 }
                 return;
             }
@@ -359,6 +412,10 @@ namespace Moba.LaneSlice
             h.lastHeroDamageAge += dt;
             h.lastCombatDealtHeroAge += dt;
             if (h.bushRevealTimer > 0f) h.bushRevealTimer = Mathf.Max(0f, h.bushRevealTimer - dt);
+            if (h.silenceTimer > 0f) h.silenceTimer = Mathf.Max(0f, h.silenceTimer - dt);
+            if (h.rootTimer > 0f) h.rootTimer = Mathf.Max(0f, h.rootTimer - dt);
+            if (h.invulnerableTimer > 0f) h.invulnerableTimer = Mathf.Max(0f, h.invulnerableTimer - dt);
+            if (h.unstoppableTimer > 0f) h.unstoppableTimer = Mathf.Max(0f, h.unstoppableTimer - dt);
 
             bool stageFBuffChanged = false;
             if (h.vitalityBuffTimer > 0f)
@@ -370,6 +427,12 @@ namespace Moba.LaneSlice
             {
                 h.wandererBuffTimer = Mathf.Max(0f, h.wandererBuffTimer - dt);
                 if (h.wandererBuffTimer <= 0f) stageFBuffChanged = true;
+            }
+            bool isWandererOoc = h.wandererBuffTimer > 0f && h.lastHeroDamageAge >= 4.0f && h.lastCombatDealtHeroAge >= 4.0f;
+            if (isWandererOoc != h.wasWandererOoc)
+            {
+                h.wasWandererOoc = isWandererOoc;
+                stageFBuffChanged = true;
             }
             if (h.trailblazerTimer > 0f)
             {
@@ -437,7 +500,10 @@ namespace Moba.LaneSlice
                 if (Mathf.Abs(targetM - h.momentumFactor) > 0.0001f)
                 {
                     h.momentumFactor = targetM;
-                    float nextBonus = tuning.momentumGreavesFormula.Evaluate(1, h.agility) * h.momentumFactor;
+                    StatFormula windFormula = (tuning.balanceProfile != null && tuning.balanceProfile.useStandardItemMoveSpeedOverrides)
+                        ? tuning.balanceProfile.standardMomentumGreavesFormula
+                        : tuning.momentumGreavesFormula;
+                    float nextBonus = windFormula.Evaluate(1, h.agility) * h.momentumFactor;
                     if (Mathf.Abs(nextBonus - h.momentumBonus) > 0.02f) momentumChanged = true;
                     h.momentumBonus = nextBonus;
                 }
@@ -642,20 +708,24 @@ namespace Moba.LaneSlice
                 if (other.team == h.team && other.itemAlliedAuraRegen > 0f && d <= tuning.kindredAuraRadius)
                 {
                     allyAura += other.itemAlliedAuraRegen * other.healPower;
+                    if (other.id != h.id && h.hp < h.maxHp) RecordAlliedHelper(h, other.id);
                 }
 
                 if (other.heroId != LaneHeroId.Miravel) continue;
                 float mirRadius = tuning.luisAuraRadiusFormula.Evaluate(1, other.intelligence);
                 if (d > mirRadius) continue;
 
+                float auraLvlScale = tuning.isStandardMode ? tuning.levelStatGrowthScale : 1.0f;
                 if (other.team == h.team)
                 {
-                    allyAura += (tuning.luisAllyAuraRegenBase + 0.35f * (other.level - 1)) * other.healPower;
+                    allyAura += (tuning.luisAllyAuraRegenBase + 0.35f * auraLvlScale * (other.level - 1)) * other.healPower;
+                    if (other.id != h.id && h.hp < h.maxHp) RecordAlliedHelper(h, other.id);
                 }
                 else
                 {
-                    enemyPenalty += (tuning.luisEnemyAuraRegenPenaltyBase + 0.35f * (other.level - 1)) * other.healPower;
+                    enemyPenalty += (tuning.luisEnemyAuraRegenPenaltyBase + 0.35f * auraLvlScale * (other.level - 1)) * other.healPower;
                     drainSource = other;
+                    RecordEnemyAssistTouch(h, other.id);
                 }
             }
 
@@ -960,6 +1030,11 @@ namespace Moba.LaneSlice
 
         private void AdvanceMotor(HeroState h, float dt, float speedScale = 1f)
         {
+            if (h.rootTimer > 0f && !IsCcImmune(h))
+            {
+                h.motor.Stop();
+                return;
+            }
             float rushMult = (h.fountainRushTimer > 0f && tuning.fountainDepartureDuration > 0.01f)
                 ? (1f + tuning.fountainDepartureBonusRatio * (h.fountainRushTimer / tuning.fountainDepartureDuration))
                 : 1f;
@@ -974,6 +1049,16 @@ namespace Moba.LaneSlice
             };
             h.motor.Tick(dt, mt);
             ResolveLaserDecoyBlocking(h);
+        }
+
+        private float GetBaseBasicWindup(LaneHeroId heroId)
+        {
+            switch (heroId)
+            {
+                case LaneHeroId.Miravel: return tuning.luisBasicWindup;
+                case LaneHeroId.LaserShooter: return tuning.laserBasicWindup;
+                default: return tuning.swordsmanHit1Windup;
+            }
         }
 
         private void StartBasicWindup(HeroState h, Vector2 targetPos)
@@ -991,8 +1076,7 @@ namespace Moba.LaneSlice
             h.activeSlot = LaneAbilitySlot.None;
             h.twinSecondPending = false;
             h.swordsmanLastStrikeHeavy = false;
-            float rawWindup = h.heroId == LaneHeroId.Miravel ? tuning.luisBasicWindup
-                : (h.heroId == LaneHeroId.LaserShooter ? tuning.laserBasicWindup : tuning.swordsmanHit1Windup);
+            float rawWindup = GetBaseBasicWindup(h.heroId);
             if (firstStrike)
             {
                 float red = Mathf.Clamp(tuning.firstStrikeReductionFormula.Evaluate(1, h.agility), 0f, 0.75f);
@@ -1249,7 +1333,7 @@ namespace Moba.LaneSlice
                 MonsterState mon = FindMonsterById(targetId);
                 if (mon != null && mon.hp > 0f)
                 {
-                    DealDamageToMonster(mon, dmg, isMagic, attacker.id);
+                    DealDamageToMonster(mon, dmg, isMagic, attacker.id, isAoe: false, isOnHit: isBasicAttack);
                 }
             }
             else if (kind == LaneTargetKind.Ward)
@@ -1416,16 +1500,18 @@ namespace Moba.LaneSlice
 
         private void ApplyMiravelCurse(HeroState victim, HeroState miravel)
         {
+            float rankScale = tuning.isStandardMode ? 0.44f : 1f;
             victim.curseSourceHeroId = miravel.id;
             victim.curseStacks = Mathf.Max(1, victim.curseStacks);
-            victim.curseTimer = Mathf.Max(victim.curseTimer, tuning.luisECurseBaseDuration + 0.4f * Mathf.Max(0, miravel.rankE - 1));
+            victim.curseTimer = Mathf.Max(victim.curseTimer, tuning.luisECurseBaseDuration + 0.4f * rankScale * Mathf.Max(0, miravel.rankE - 1));
             PushEvent(LaneEventKind.LuisCurseProc, miravel.team, victim.motor.Position, Vector2.up, 1.0f, victim.curseStacks, "CURSED");
         }
 
         private void CastMiravelW(HeroState h, Vector2 cursorPoint)
         {
+            float rankScale = tuning.isStandardMode ? 0.44f : 1f;
             h.invisible = true;
-            h.invisTimer = tuning.luisWDuration + 0.4f * (h.rankW - 1);
+            h.invisTimer = tuning.luisWDuration + 0.4f * rankScale * Mathf.Max(0, h.rankW - 1);
             h.cdW = ApplyRankedCdr(h, tuning.luisWCooldown, 1.1f, h.rankW);
             h.maxCdW = h.cdW;
 
@@ -1456,8 +1542,9 @@ namespace Moba.LaneSlice
 
         private void CastMiravelE(HeroState h)
         {
+            float rankScale = tuning.isStandardMode ? 0.44f : 1f;
             // Designer rule: Retribution Ward preserves active W invisibility so stealth ambushes work
-            h.wardTimer = tuning.luisEWardDuration + 0.6f * (h.rankE - 1);
+            h.wardTimer = tuning.luisEWardDuration + 0.6f * rankScale * Mathf.Max(0, h.rankE - 1);
             h.cdE = ApplyRankedCdr(h, tuning.luisECooldown, 0.8f, h.rankE);
             h.maxCdE = h.cdE;
         }
@@ -1901,7 +1988,8 @@ namespace Moba.LaneSlice
         private void ExecuteSwordsmanQ(HeroState h)
         {
             float dmg = tuning.swordsmanQDamageFormula.Evaluate(h.rankQ, h.attackDamage);
-            float slow = tuning.swordsmanQSlow + 0.05f * Mathf.Max(0, h.rankQ - 1);
+            float qRankScale = tuning.isStandardMode ? 0.44f : 1f;
+            float slow = tuning.swordsmanQSlow + 0.05f * qRankScale * Mathf.Max(0, h.rankQ - 1);
             Vector2 fwd = h.aimDir.normalized;
             Vector2 origin = h.motor.Position;
 

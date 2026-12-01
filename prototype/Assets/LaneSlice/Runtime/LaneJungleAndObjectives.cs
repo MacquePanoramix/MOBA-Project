@@ -71,8 +71,9 @@ namespace Moba.LaneSlice
             public Vector2 slamCenter;
             public float slamRadius = 2.35f;
 
-            // Per-hero Woodland Mastery ICD
+            // Per-hero Woodland Mastery ICD & Draconic Blade Heat
             public readonly Dictionary<int, float> woodlandMasteryIcdByHero = new Dictionary<int, float>();
+            public readonly List<HeatEntry> heatEntries = new List<HeatEntry>();
         }
 
         private sealed class RiverShrineState
@@ -310,6 +311,25 @@ namespace Moba.LaneSlice
             float xp,
             bool hasSlam)
         {
+            LaneBalanceProfile bp = tuning.balanceProfile;
+            if (bp != null && bp.useMonsterTimeScaling)
+            {
+                float minsStart = archetype == MonsterArchetype.RiverWanderer ? tuning.riverWandererFirstSpawn : 60f;
+                float elapsedMins = Mathf.Max(0f, (matchTime - minsStart) / 60f);
+                if (elapsedMins > 0f)
+                {
+                    float hpMult = 1f + (archetype == MonsterArchetype.RiverWanderer ? bp.wandererHpGrowthPerMin : bp.monsterHpGrowthPerMin) * elapsedMins;
+                    hp *= hpMult;
+                    dmg *= 1f + bp.monsterDmgGrowthPerMin * elapsedMins;
+                    if (bp.monsterRewardGrowthPerMin > 0f)
+                    {
+                        float rewMult = 1f + bp.monsterRewardGrowthPerMin * elapsedMins;
+                        gold *= rewMult;
+                        xp *= rewMult;
+                    }
+                }
+            }
+
             Vector2 p = map.NearestWalkable(rawPos, BlueMainAlive(), RedMainAlive());
             var m = new MonsterState
             {
@@ -453,6 +473,51 @@ namespace Moba.LaneSlice
                 if (m.slamCooldown > 0f) m.slamCooldown = Mathf.Max(0f, m.slamCooldown - dt);
                 if (m.attackRecoverTimer > 0f) m.attackRecoverTimer = Mathf.Max(0f, m.attackRecoverTimer - dt);
 
+                if (m.heatEntries.Count > 0)
+                {
+                    float hpHalf = Mathf.Max(0.1f, tuning.draconicHeatHalfPoint);
+                    for (int hIdx = m.heatEntries.Count - 1; hIdx >= 0; hIdx--)
+                    {
+                        HeatEntry he = m.heatEntries[hIdx];
+                        if (he.stacks <= 0)
+                        {
+                            m.heatEntries.RemoveAt(hIdx);
+                            continue;
+                        }
+                        he.dotAccum += dt;
+                        while (he.dotAccum >= 0.5f && m.hp > 0f)
+                        {
+                            he.dotAccum -= 0.5f;
+                            HeroState owner = FindHeroById(he.ownerHeroId);
+                            float intel = owner != null ? owner.intelligence : 0f;
+                            float dps = tuning.dragonfireDpsFormula.Evaluate(1, intel);
+                            float stackFactor = he.stacks / (he.stacks + hpHalf);
+                            DealDamageToMonster(m, dps * 0.5f * stackFactor, isMagic: true, he.ownerHeroId, isAoe: false, isOnHit: false);
+                        }
+                        if (m.hp <= 0f) break;
+
+                        if (he.holdTimer > 0f)
+                        {
+                            he.holdTimer -= dt;
+                        }
+                        else
+                        {
+                            he.decayAccum += dt;
+                            if (he.decayAccum >= tuning.draconicHeatDecayStep)
+                            {
+                                he.decayAccum -= tuning.draconicHeatDecayStep;
+                                he.stacks--;
+                                if (he.stacks <= 0) m.heatEntries.RemoveAt(hIdx);
+                            }
+                        }
+                    }
+                    if (m.hp <= 0f)
+                    {
+                        monsters.RemoveAt(i);
+                        continue;
+                    }
+                }
+
                 if (m.isRiverWanderer)
                 {
                     TickRiverWanderer(m, dt);
@@ -508,7 +573,9 @@ namespace Moba.LaneSlice
                             else
                             {
                                 DealDamageToHero(windupTarget, m.attackDamage, isMagic: false, isTrueDamage: false,
-                                    attackerHeroId: 0, attackerTeam: LaneTeam.Red, triggerMiravelWard: false, flags: DamageFlags.None);
+                                    attackerHeroId: 0,
+                                    attackerTeam: windupTarget.team == LaneTeam.Blue ? LaneTeam.Red : LaneTeam.Blue,
+                                    triggerMiravelWard: false, flags: DamageFlags.None);
                             }
                         }
                     }
@@ -627,7 +694,9 @@ namespace Moba.LaneSlice
                 if (Vector2.Distance(h.motor.Position, m.slamCenter) <= m.slamRadius)
                 {
                     DealDamageToHero(h, dmg, isMagic: false, isTrueDamage: false,
-                        attackerHeroId: 0, attackerTeam: LaneTeam.Red, triggerMiravelWard: false, flags: DamageFlags.None);
+                        attackerHeroId: 0,
+                        attackerTeam: h.team == LaneTeam.Blue ? LaneTeam.Red : LaneTeam.Blue,
+                        triggerMiravelWard: false, flags: DamageFlags.None);
                 }
             }
         }
@@ -677,7 +746,7 @@ namespace Moba.LaneSlice
             });
         }
 
-        private void DealDamageToMonster(MonsterState m, float rawDamage, bool isMagic, int attackerHeroId, bool isAoe = false)
+        private void DealDamageToMonster(MonsterState m, float rawDamage, bool isMagic, int attackerHeroId, bool isAoe = false, bool isOnHit = false)
         {
             if (m == null || m.hp <= 0f || rawDamage <= 0f) return;
 
@@ -693,7 +762,9 @@ namespace Moba.LaneSlice
                 }
             }
 
-            float mitigated = (rawDamage + bonusFlat) * ResistanceFactor(m.isRiverWanderer ? 5f : 12f);
+            float moltenShred = ComputeTotalHeatShred(m.heatEntries);
+            float baseRes = (m.isRiverWanderer ? 5f : 12f) - moltenShred;
+            float mitigated = (rawDamage + bonusFlat) * ResistanceFactor(baseRes);
             float actualDmg = Mathf.Min(m.hp, Mathf.Max(0f, mitigated));
             m.hp = Mathf.Max(0f, m.hp - actualDmg);
 
@@ -709,6 +780,18 @@ namespace Moba.LaneSlice
                 {
                     float vamp = actualDmg * tuning.naturesRemedyOmnivamp * (isAoe ? tuning.naturesRemedyAoeScale : 1f);
                     if (vamp > 0.05f) HealHero(attacker, vamp, HealSourceKind.AbilityOrItem);
+                }
+
+                if (isOnHit && m.hp > 0f)
+                {
+                    if (attacker.HasPassive(ItemPassiveFlags.DragonfireAndMoltenEdge))
+                    {
+                        AddOrRefreshHeat(m.heatEntries, attacker.id);
+                    }
+                    if (attacker.HasPassive(ItemPassiveFlags.CrescentStrike))
+                    {
+                        TriggerBananaCrescent(attacker, LaneTargetKind.Monster, m.id, m.motor.Position);
+                    }
                 }
             }
 
@@ -990,6 +1073,12 @@ namespace Moba.LaneSlice
             bool isSiege = obj.kind == MajorObjectiveKind.Siege;
             float hp = isSiege ? (4200f + 120f * mins) : (2600f + 80f * mins);
             float dmg = isSiege ? 82f : 58f;
+            LaneBalanceProfile bp = tuning.balanceProfile;
+            if (bp != null && bp.useMonsterTimeScaling)
+            {
+                float objMins = Mathf.Max(0f, (matchTime - 600f) / 60f);
+                dmg *= 1f + bp.majorObjDmgGrowthPerMin * objMins;
+            }
             float rad = isSiege ? 1.15f : 1.05f;
             Vector2 safe = map.NearestWalkable(obj.pos, BlueMainAlive(), RedMainAlive());
 

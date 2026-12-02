@@ -761,11 +761,14 @@ namespace Moba.LaneSlice
                     break;
                 }
             }
-            mWall.TeleportHeroForTest(1, safeNearBoundary - probeDir * 0.8f);
-            mWall.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.Move, point = safeNearBoundary + probeDir * 1.2f });
-            StepSeconds(mWall, 0.15f);
+            mWall.TeleportHeroForTest(1, safeNearBoundary - probeDir * 1.2f);
+            mWall.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.Move, point = safeNearBoundary });
+            StepSeconds(mWall, 0.30f);
             mWall.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.CastR, point = safeNearBoundary + probeDir * 1.2f });
-            StepSeconds(mWall, 0.9f);
+            HeroSnap startedWallRun = FindHero(mWall.Snapshot(), 1);
+            Assert(startedWallRun.phase == LanePhase.BarricadeRun && startedWallRun.ccImmune,
+                "Wall-collision test must enter Unstoppable BarricadeRun before colliding.");
+            StepSeconds(mWall, 1.55f);
             HeroSnap hitBoundary = FindHero(mWall.Snapshot(), 1);
             Assert(hitBoundary.phase != LanePhase.BarricadeRun && !hitBoundary.ccImmune,
                 "Colliding with terrain/wall must end BarricadeRun and immediately clear Unstoppable.");

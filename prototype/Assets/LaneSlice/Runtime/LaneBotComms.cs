@@ -18,6 +18,80 @@ namespace Moba.LaneSlice
         public float expiresTime;
     }
 
+    public sealed class BotTeamCampRecord
+    {
+        public string campId = string.Empty;
+        public bool expectedAlive = true;
+        public float lastObservedTime = -999f;
+        public float estimatedRespawnTime;
+    }
+
+    public sealed class BotTeamClaim
+    {
+        public int heroId;
+        public float expiresTime;
+    }
+
+    /// <summary>
+    /// Strictly Fog-of-War legal shared team camp observations &amp; soft intent claims.
+    /// Updated ONLY by allied observations and public respawn timers; never reads enemy FoW state.
+    /// </summary>
+    public sealed class BotTeamSharedMemory
+    {
+        private readonly Dictionary<string, BotTeamCampRecord> camps =
+            new Dictionary<string, BotTeamCampRecord>(StringComparer.Ordinal);
+        private readonly Dictionary<string, BotTeamClaim> claims =
+            new Dictionary<string, BotTeamClaim>(StringComparer.Ordinal);
+
+        public void ReportCampObservation(string campId, bool alive, float observedTime, float estimatedRespawnTime)
+        {
+            if (string.IsNullOrEmpty(campId)) return;
+            if (!camps.TryGetValue(campId, out BotTeamCampRecord rec))
+            {
+                rec = new BotTeamCampRecord { campId = campId };
+                camps[campId] = rec;
+            }
+            if (observedTime >= rec.lastObservedTime)
+            {
+                rec.expectedAlive = alive;
+                rec.lastObservedTime = observedTime;
+                rec.estimatedRespawnTime = estimatedRespawnTime;
+            }
+        }
+
+        public bool TryGetCampObservation(string campId, out BotTeamCampRecord rec)
+        {
+            if (string.IsNullOrEmpty(campId))
+            {
+                rec = null;
+                return false;
+            }
+            return camps.TryGetValue(campId, out rec);
+        }
+
+        public void SetClaim(string claimKey, int heroId, float now, float ttlSeconds = 4.5f)
+        {
+            if (string.IsNullOrEmpty(claimKey) || heroId <= 0) return;
+            claims[claimKey] = new BotTeamClaim
+            {
+                heroId = heroId,
+                expiresTime = now + Mathf.Clamp(ttlSeconds, 1.0f, 12.0f),
+            };
+        }
+
+        public int GetActiveClaimant(string claimKey, float now)
+        {
+            if (string.IsNullOrEmpty(claimKey)) return 0;
+            if (!claims.TryGetValue(claimKey, out BotTeamClaim claim)) return 0;
+            if (now >= claim.expiresTime)
+            {
+                claims.Remove(claimKey);
+                return 0;
+            }
+            return claim.heroId;
+        }
+    }
+
     /// <summary>
     /// Decentralized team ping & intent bus (one bus per team).
     /// Bots emit bounded, decaying player-like pings and independently evaluate whether to cooperate.
@@ -30,9 +104,11 @@ namespace Moba.LaneSlice
 
         private readonly List<BotPingMessage> activePings = new List<BotPingMessage>(24);
         private readonly Dictionary<long, float> lastSenderKindEmitTime = new Dictionary<long, float>();
+        private readonly BotTeamSharedMemory sharedMemory = new BotTeamSharedMemory();
         private int nextPingId = 1;
 
         public LaneTeam Team { get; }
+        public BotTeamSharedMemory SharedMemory => sharedMemory;
 
         public BotTeamCommBus(LaneTeam team)
         {

@@ -402,7 +402,17 @@ namespace Moba.LaneSlice
                     if (IsWalkable(cand, ignoreWallsAndTrees, extraBlocked)) return cand;
                 }
             }
-            return Vector2.zero;
+            for (int ring = 15; ring <= 30; ring++)
+            {
+                float r = ring * 0.85f;
+                for (int i = 0; i < 16; i++)
+                {
+                    float ang = i * Mathf.PI * 2f / 16f;
+                    Vector2 cand = ClampInsideBounds(c + new Vector2(Mathf.Cos(ang) * r, Mathf.Sin(ang) * r));
+                    if (IsWalkable(cand, ignoreWallsAndTrees, extraBlocked)) return cand;
+                }
+            }
+            return IsWalkable(Vector2.zero, ignoreWallsAndTrees, extraBlocked) ? Vector2.zero : c;
         }
 
         public Vector2 PushOut(Vector2 start, Vector2 delta) => PushOut(start, delta, false, null);

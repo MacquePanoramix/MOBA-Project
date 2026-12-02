@@ -231,12 +231,14 @@ namespace Moba.LaneSlice
 
                 Vector2 pos = new Vector2(hs.x, hs.y);
                 float moved = st.hasLastPos ? Vector2.Distance(pos, st.lastPos) : 0f;
-                bool activeAction = hs.phase == LanePhase.Windup || hs.phase == LanePhase.Casting ||
-                    hs.phase == LanePhase.Channeling || hs.phase == LanePhase.Recalling ||
-                    hs.phase == LanePhase.ExecuteDash || hs.phase == LanePhase.BarricadeRun ||
-                    hs.phase == LanePhase.ComboSeq || hs.bombWJumping || hs.stunTimer > 0f;
+                bool activeAction = hs.phase == LanePhase.Windup || hs.phase == LanePhase.Recover ||
+                    hs.phase == LanePhase.Casting || hs.phase == LanePhase.Channeling ||
+                    hs.phase == LanePhase.Recalling || hs.phase == LanePhase.ExecuteDash ||
+                    hs.phase == LanePhase.BarricadeRun || hs.phase == LanePhase.ComboSeq ||
+                    hs.bombWJumping || hs.stunTimer > 0f;
 
-                bool didCombatOrFarm = hs.creepScore > st.prevCs || hs.damageDealtToHeroes > st.prevHeroDmg + 0.5f;
+                bool didCombatOrFarm = hs.creepScore > st.prevCs || hs.damageDealtToHeroes > st.prevHeroDmg + 0.5f ||
+                    (hs.attackTargetKind != 0 && (hs.phase == LanePhase.Windup || hs.phase == LanePhase.Recover));
                 st.prevCs = hs.creepScore;
                 st.prevHeroDmg = hs.damageDealtToHeroes;
 
@@ -290,8 +292,9 @@ namespace Moba.LaneSlice
                     else st.unexplainedIdleStreak += dt * 0.5f; // Bounded waits still age so infinite WaitForTiming gets caught
                 }
 
-                // 4. Repeated failed move orders
+                // 4. Repeated failed move orders (strictly Idle with no active auto-attack target)
                 if (bot != null && (bot.LastOrderIssued == LaneOrderKind.Move || bot.LastOrderIssued == LaneOrderKind.AttackMove) &&
+                    hs.phase == LanePhase.Idle && hs.attackTargetKind == 0 &&
                     moved < 0.015f && !activeAction && t >= 0f)
                 {
                     st.failedMoveWindowTimer += dt;
@@ -387,7 +390,7 @@ namespace Moba.LaneSlice
                 {
                     st.recallStartedTime = t;
                 }
-                if (hs.inFountain && st.prevPhase != LanePhase.Recalling && t - st.recallStartedTime < 12f && hs.gold >= 900)
+                if (!fullBuild && hs.inFountain && st.prevPhase != LanePhase.Recalling && t - st.recallStartedTime < 12f && hs.gold >= 900)
                 {
                     if (itemCount == st.prevItemCount && st.prevGold == hs.gold)
                     {

@@ -34,6 +34,7 @@ namespace Moba.LaneSlice
         private readonly BotMemory memory = new BotMemory();
         private readonly LaneBotMacro macro = new LaneBotMacro();
         private readonly BotDiagnosticState diagnostics = new BotDiagnosticState();
+        private readonly LaneBotV060 v060Controller;
         private readonly int[] adaptiveBuildPlan = new int[LaneItems.MaxSlots];
 
         private int lastHandledTimingCheckId;
@@ -95,7 +96,8 @@ namespace Moba.LaneSlice
             BotDifficulty difficulty = BotDifficulty.Advanced,
             BotPersonality? personality = null,
             BotTeamCommBus teamComms = null,
-            string explicitAssignedLane = null)
+            string explicitAssignedLane = null,
+            BotPolicyConfig policyConfig = null)
         {
             this.team = team;
             this.actorHeroId = actorHeroId;
@@ -114,6 +116,14 @@ namespace Moba.LaneSlice
             diagnostics.role = this.role;
             diagnostics.brainKind = this.brainKind;
             diagnostics.difficulty = this.difficulty;
+
+            if (this.brainKind == BotBrainKind.V060)
+            {
+                v060Controller = new LaneBotV060(
+                    this.team, this.actorHeroId, this.role, this.difficulty,
+                    this.personality, this.skill, this.teamComms, this.memory,
+                    this.diagnostics, policyConfig);
+            }
         }
 
         /// <summary>
@@ -194,6 +204,15 @@ namespace Moba.LaneSlice
         public void TickWithView(LaneMatch match, TeamPerceptionView view, float dt)
         {
             if (match == null || view == null || view.GameOver) return;
+
+            if (brainKind == BotBrainKind.V060 && v060Controller != null)
+            {
+                v060Controller.TickWithView(match, view, dt);
+                LastOrderIssued = v060Controller.LastOrderIssued;
+                LastTickSawVisibleEnemy = v060Controller.LastTickSawVisibleEnemy;
+                TimingChecksIssuedCount = v060Controller.TimingChecksIssuedCount;
+                return;
+            }
 
             HeroSnap self = view.FindAlly(actorHeroId);
             if (self == null) return;

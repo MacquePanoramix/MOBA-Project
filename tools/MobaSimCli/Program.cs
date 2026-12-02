@@ -55,6 +55,12 @@ namespace MobaSimCli
                     return CmdReplaySlice(args);
                 case "train-scenarios":
                     return CmdTrainScenarios(args);
+                case "arena-eval":
+                    return CmdArenaEval(args);
+                case "optimize-ai":
+                    return CmdOptimizeAi(args);
+                case "train-learned-policy":
+                    return CmdTrainLearnedPolicy(args);
                 default:
                     Console.Error.WriteLine($"Unknown subcommand: {args[0]}");
                     PrintHelp();
@@ -76,10 +82,13 @@ namespace MobaSimCli
         {
             Console.WriteLine("MobaSimCli subcommands:");
             Console.WriteLine("  parity");
-            Console.WriteLine("  bench-throughput --matches N --threads 1,4,8,12 [--max-mins 95]");
-            Console.WriteLine("  qa-batch --matches N --threads T --preset asym|mirrored|mixed --brain v050|legacy --diff advanced|expert --seed-start S --out <dir>");
-            Console.WriteLine("  replay-slice --seed S --preset asym|mirrored|asymswap --brain v050|legacy --diff advanced|expert --from-sec A --to-sec B --hero-id H --out <file>");
-            Console.WriteLine("  train-scenarios --encounters N --threads T --brain v050|legacy --diff expert --seed-start S --out <dir>");
+            Console.WriteLine("  bench-throughput --matches N --threads 1,4,8,12 [--brain v060|v050|legacy] [--max-mins 95]");
+            Console.WriteLine("  qa-batch --matches N --threads T --preset asym|mirrored|mixed --brain v060|v050|legacy --diff advanced|expert --seed-start S [--policy p.json] [--learned m.json] --out <dir>");
+            Console.WriteLine("  replay-slice --seed S --preset asym|mirrored|asymswap --brain v060|v050|legacy --diff advanced|expert --from-sec A --to-sec B --hero-id H --out <file>");
+            Console.WriteLine("  train-scenarios --encounters N --threads T --brain v060|v050|legacy --diff beginner|intermediate|advanced|expert --seed-start S [--policy p.json] [--learned m.json] --out <dir>");
+            Console.WriteLine("  arena-eval --blue v060|v050|legacy --red v050|legacy|v060 [--blue-diff D] [--red-diff D] [--blue-policy p.json] [--red-policy p.json] [--blue-learned m.json] [--red-learned m.json] --matches N --threads T --seed-start S --out <dir>");
+            Console.WriteLine("  optimize-ai --generations G --pop P --mech-enc M --arena-matches A --threads T --seed-start S --out <dir>");
+            Console.WriteLine("  train-learned-policy --base-policy p.json --iterations I --pairs K --mech-enc M --arena-matches A --threads T --seed-start S --out <dir>");
         }
 
         private static int CmdParityProbe()
@@ -150,6 +159,7 @@ namespace MobaSimCli
         {
             int matches = ParseIntArg(args, "--matches", 12);
             string threadsStr = ParseStrArg(args, "--threads", "1,4,8,12");
+            BotBrainKind brain = ParseBrain(ParseStrArg(args, "--brain", "v050"));
             float maxMins = ParseFloatArg(args, "--max-mins", 95f);
 
             string[] parts = threadsStr.Split(',', StringSplitOptions.RemoveEmptyEntries);
@@ -165,21 +175,21 @@ namespace MobaSimCli
             {
                 configs.Add(new BatchSimConfig
                 {
-                    label = $"bench_{i}",
+                    label = $"bench_{brain}_{i}",
                     seed = 8001 + i,
                     matchMode = MatchModeId.SylvanMeridian_6v6,
                     presetKind = (i & 1) == 0 ? RosterPresetKind.SixVsSixAsymmetricMirrored : RosterPresetKind.SixVsSixMirrored,
                     swapSides = (i % 4) >= 2,
                     referenceMoveSpeed = 2.40f,
                     difficulty = BotDifficulty.Advanced,
-                    brainKind = BotBrainKind.V050,
+                    brainKind = brain,
                     personalityVariation = true,
                     maxMatchMinutes = maxMins,
                     enableAnomalyTracking = true,
                 });
             }
 
-            Console.WriteLine($"=== MobaSimCli Throughput Benchmark ({matches} full 6v6 Sylvan matches, maxMins={maxMins:0.0}) ===");
+            Console.WriteLine($"=== MobaSimCli Throughput Benchmark ({matches} full 6v6 Sylvan matches | Brain={brain} maxMins={maxMins:0.0}) ===");
             double singleThreadWallSec = 0;
             foreach (int t in threadCounts)
             {
@@ -223,6 +233,11 @@ namespace MobaSimCli
             BotDifficulty diff = ParseDiff(ParseStrArg(args, "--diff", "advanced"));
             int seedStart = ParseIntArg(args, "--seed-start", 6001);
             float maxMins = ParseFloatArg(args, "--max-mins", 95f);
+            string policyPath = ParseStrArg(args, "--policy", string.Empty);
+            string learnedPath = ParseStrArg(args, "--learned", string.Empty);
+            BotPolicyConfig customPolicy = !string.IsNullOrEmpty(policyPath) || !string.IsNullOrEmpty(learnedPath)
+                ? BotOptimizer.BuildPolicyConfig(policyPath, learnedPath)
+                : null;
             string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "qa_batch"));
 
             Directory.CreateDirectory(outDir);
@@ -258,6 +273,8 @@ namespace MobaSimCli
                     referenceMoveSpeed = 2.40f,
                     difficulty = diff,
                     brainKind = brain,
+                    bluePolicy = customPolicy,
+                    redPolicy = customPolicy,
                     personalityVariation = true,
                     maxMatchMinutes = maxMins,
                     enableAnomalyTracking = true,
@@ -372,10 +389,15 @@ namespace MobaSimCli
             BotBrainKind brain = ParseBrain(ParseStrArg(args, "--brain", "v050"));
             BotDifficulty diff = ParseDiff(ParseStrArg(args, "--diff", "expert"));
             int seedStart = ParseIntArg(args, "--seed-start", 7001);
+            string policyPath = ParseStrArg(args, "--policy", string.Empty);
+            string learnedPath = ParseStrArg(args, "--learned", string.Empty);
+            BotPolicyConfig customPolicy = !string.IsNullOrEmpty(policyPath) || !string.IsNullOrEmpty(learnedPath)
+                ? BotOptimizer.BuildPolicyConfig(policyPath, learnedPath)
+                : null;
             string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "mech_bench"));
 
             Directory.CreateDirectory(outDir);
-            MechanicalBenchmarkReport rep = LaneMechanicalBenchmarks.RunAllScenarios(encounters, seedStart, brain, diff, threads);
+            MechanicalBenchmarkReport rep = LaneMechanicalBenchmarks.RunAllScenarios(encounters, seedStart, brain, diff, threads, customPolicy, null);
             string jsonPath = Path.Combine(outDir, "mech_report.json");
             string csvPath = Path.Combine(outDir, "mech_summary.csv");
             LaneMechanicalBenchmarks.ExportReport(rep, jsonPath, csvPath);
@@ -390,9 +412,66 @@ namespace MobaSimCli
             return 0;
         }
 
+        private static int CmdArenaEval(string[] args)
+        {
+            BotBrainKind blueBrain = ParseBrain(ParseStrArg(args, "--blue", "v060"));
+            BotBrainKind redBrain = ParseBrain(ParseStrArg(args, "--red", "v050"));
+            BotDifficulty blueDiff = ParseDiff(ParseStrArg(args, "--blue-diff", "advanced"));
+            BotDifficulty redDiff = ParseDiff(ParseStrArg(args, "--red-diff", "advanced"));
+            string bluePolicyPath = ParseStrArg(args, "--blue-policy", string.Empty);
+            string redPolicyPath = ParseStrArg(args, "--red-policy", string.Empty);
+            string blueLearnedPath = ParseStrArg(args, "--blue-learned", string.Empty);
+            string redLearnedPath = ParseStrArg(args, "--red-learned", string.Empty);
+            int matches = ParseIntArg(args, "--matches", 16);
+            int threads = ParseIntArg(args, "--threads", 12);
+            int seedStart = ParseIntArg(args, "--seed-start", 9101);
+            float maxMins = ParseFloatArg(args, "--max-mins", 90f);
+            string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "arena_eval"));
+
+            BotPolicyConfig bluePol = blueBrain == BotBrainKind.V060 || !string.IsNullOrEmpty(bluePolicyPath) || !string.IsNullOrEmpty(blueLearnedPath)
+                ? BotOptimizer.BuildPolicyConfig(bluePolicyPath, blueLearnedPath)
+                : null;
+            BotPolicyConfig redPol = redBrain == BotBrainKind.V060 || !string.IsNullOrEmpty(redPolicyPath) || !string.IsNullOrEmpty(redLearnedPath)
+                ? BotOptimizer.BuildPolicyConfig(redPolicyPath, redLearnedPath)
+                : null;
+
+            BotOptimizer.RunPairedArenaEval(
+                $"{blueBrain}_vs_{redBrain}", blueBrain, blueDiff, bluePol, redBrain, redDiff, redPol,
+                matches, threads, seedStart, outDir, maxMins);
+            return 0;
+        }
+
+        private static int CmdOptimizeAi(string[] args)
+        {
+            int gens = ParseIntArg(args, "--generations", 6);
+            int pop = ParseIntArg(args, "--pop", 6);
+            int mechEnc = ParseIntArg(args, "--mech-enc", 10);
+            int arenaMatches = ParseIntArg(args, "--arena-matches", 4);
+            int threads = ParseIntArg(args, "--threads", 12);
+            int seedStart = ParseIntArg(args, "--seed-start", 20001);
+            string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage2_opt"));
+            return BotOptimizer.CmdRunOptimizeAi(gens, pop, mechEnc, arenaMatches, threads, seedStart, outDir);
+        }
+
+        private static int CmdTrainLearnedPolicy(string[] args)
+        {
+            string basePolicy = ParseStrArg(args, "--base-policy", string.Empty);
+            int iters = ParseIntArg(args, "--iterations", 5);
+            int pairs = ParseIntArg(args, "--pairs", 5);
+            int mechEnc = ParseIntArg(args, "--mech-enc", 10);
+            int arenaMatches = ParseIntArg(args, "--arena-matches", 2);
+            int threads = ParseIntArg(args, "--threads", 12);
+            int seedStart = ParseIntArg(args, "--seed-start", 30001);
+            string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage2_learned"));
+            return BotOptimizer.CmdRunTrainLearnedPolicy(basePolicy, iters, pairs, mechEnc, arenaMatches, threads, seedStart, outDir);
+        }
+
         private static BotBrainKind ParseBrain(string s)
         {
-            return s.ToLowerInvariant().StartsWith("leg") ? BotBrainKind.LegacyV04 : BotBrainKind.V050;
+            string l = (s ?? string.Empty).ToLowerInvariant();
+            if (l.StartsWith("leg")) return BotBrainKind.LegacyV04;
+            if (l.Contains("060") || l == "v6" || l == "v0.6.0") return BotBrainKind.V060;
+            return BotBrainKind.V050;
         }
 
         private static BotDifficulty ParseDiff(string s)

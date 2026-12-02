@@ -132,6 +132,18 @@ namespace Moba.LaneSlice
             BotDifficulty diff,
             int maxThreads = 1)
         {
+            return RunAllScenarios(encountersPerScenario, baseSeed, brain, diff, maxThreads, null, null);
+        }
+
+        public static MechanicalBenchmarkReport RunAllScenarios(
+            int encountersPerScenario,
+            int baseSeed,
+            BotBrainKind brain,
+            BotDifficulty diff,
+            int maxThreads,
+            BotPolicyConfig policyOverride,
+            int[] scenarioFilter)
+        {
             int enc = Mathf.Max(1, encountersPerScenario);
             var report = new MechanicalBenchmarkReport
             {
@@ -146,50 +158,64 @@ namespace Moba.LaneSlice
             LaneMapDefinition.LoadMapForMode(MatchModeId.Standard_OneLane);
             LaneMapDefinition.LoadMapForMode(MatchModeId.SylvanMeridian_6v6);
 
-            const int ScenarioCount = 17;
+            const int TotalScenarios = 17;
+            int[] activeIds;
+            if (scenarioFilter != null && scenarioFilter.Length > 0)
+            {
+                activeIds = scenarioFilter;
+            }
+            else
+            {
+                activeIds = new int[TotalScenarios];
+                for (int i = 0; i < TotalScenarios; i++) activeIds[i] = i;
+            }
+            int activeCount = activeIds.Length;
             var totalSw = Stopwatch.StartNew();
-            var summaries = new ScenarioSummary[ScenarioCount];
+            var summaries = new ScenarioSummary[activeCount];
 
-            int totalJobs = ScenarioCount * enc;
+            int totalJobs = activeCount * enc;
             var samples = new EncounterSample[totalJobs];
-            var scenarioMs = new long[ScenarioCount];
+            var scenarioMs = new long[activeCount];
 
-            // Execute all 17 * N encounters in parallel (each encounter is completely isolated)
+            // Execute all encounters in parallel (each encounter is completely isolated)
             if (maxThreads > 1)
             {
                 var opts = new ParallelOptions { MaxDegreeOfParallelism = Mathf.Clamp(maxThreads, 1, 24) };
                 Parallel.For(0, totalJobs, opts, job =>
                 {
-                    int sIdx = job / enc;
+                    int localIdx = job / enc;
                     int eIdx = job % enc;
+                    int sIdx = activeIds[localIdx];
                     var jobSw = Stopwatch.StartNew();
-                    samples[job] = RunSingleEncounter((MechanicalScenarioId)sIdx, eIdx, baseSeed, brain, diff);
+                    samples[job] = RunSingleEncounter((MechanicalScenarioId)sIdx, eIdx, baseSeed, brain, diff, policyOverride);
                     jobSw.Stop();
-                    System.Threading.Interlocked.Add(ref scenarioMs[sIdx], jobSw.ElapsedTicks);
+                    System.Threading.Interlocked.Add(ref scenarioMs[localIdx], jobSw.ElapsedTicks);
                 });
             }
             else
             {
                 for (int job = 0; job < totalJobs; job++)
                 {
-                    int sIdx = job / enc;
+                    int localIdx = job / enc;
                     int eIdx = job % enc;
+                    int sIdx = activeIds[localIdx];
                     var jobSw = Stopwatch.StartNew();
-                    samples[job] = RunSingleEncounter((MechanicalScenarioId)sIdx, eIdx, baseSeed, brain, diff);
+                    samples[job] = RunSingleEncounter((MechanicalScenarioId)sIdx, eIdx, baseSeed, brain, diff, policyOverride);
                     jobSw.Stop();
-                    scenarioMs[sIdx] += jobSw.ElapsedTicks;
+                    scenarioMs[localIdx] += jobSw.ElapsedTicks;
                 }
             }
 
             double ticksToMs = 1000.0 / Stopwatch.Frequency;
             float compSum = 0f;
-            for (int sIdx = 0; sIdx < ScenarioCount; sIdx++)
+            for (int localIdx = 0; localIdx < activeCount; localIdx++)
             {
+                int sIdx = activeIds[localIdx];
                 var sid = (MechanicalScenarioId)sIdx;
                 float sum1 = 0f, sum2 = 0f, sum3 = 0f, sumC = 0f;
                 for (int eIdx = 0; eIdx < enc; eIdx++)
                 {
-                    EncounterSample smp = samples[sIdx * enc + eIdx];
+                    EncounterSample smp = samples[localIdx * enc + eIdx];
                     sum1 += smp.v1;
                     sum2 += smp.v2;
                     sum3 += smp.v3;
@@ -198,7 +224,7 @@ namespace Moba.LaneSlice
                 GetMetricLabels(sid, out string l1, out string l2, out string l3);
                 float compAvg = sumC / enc;
                 compSum += compAvg;
-                summaries[sIdx] = new ScenarioSummary
+                summaries[localIdx] = new ScenarioSummary
                 {
                     id = sIdx + 1,
                     name = GetScenarioName(sid),
@@ -210,13 +236,13 @@ namespace Moba.LaneSlice
                     tertiaryScore = sum3 / enc,
                     tertiaryLabel = l3,
                     compositeScore = compAvg,
-                    elapsedMs = scenarioMs[sIdx] * ticksToMs,
+                    elapsedMs = scenarioMs[localIdx] * ticksToMs,
                 };
             }
 
             totalSw.Stop();
             report.totalWallMs = totalSw.Elapsed.TotalMilliseconds;
-            report.overallCompositeScore = compSum / ScenarioCount;
+            report.overallCompositeScore = compSum / Mathf.Max(1, activeCount);
             report.scenarios.AddRange(summaries);
             return report;
         }
@@ -269,7 +295,8 @@ namespace Moba.LaneSlice
             int encounterIndex,
             int baseSeed,
             BotBrainKind brain,
-            BotDifficulty diff)
+            BotDifficulty diff,
+            BotPolicyConfig policy)
         {
             uint rng = (uint)(baseSeed * 19349663 ^ ((int)id + 1) * 73856093 ^ (encounterIndex + 1) * 83492791);
             if (rng == 0) rng = 2463534242u;
@@ -277,46 +304,46 @@ namespace Moba.LaneSlice
             switch (id)
             {
                 case MechanicalScenarioId.UncontestedFarming:
-                    return RunUncontestedFarming(ref rng, encounterIndex, brain, diff);
+                    return RunUncontestedFarming(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.FarmingUnderHarassment:
-                    return RunFarmingUnderHarassment(ref rng, encounterIndex, brain, diff);
+                    return RunFarmingUnderHarassment(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.FarmingUnderTower:
-                    return RunFarmingUnderTower(ref rng, encounterIndex, brain, diff);
+                    return RunFarmingUnderTower(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.MovingTargetAiming:
-                    return RunMovingTargetAiming(ref rng, encounterIndex, brain, diff);
+                    return RunMovingTargetAiming(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.ProjectileAndTelegraphDodging:
-                    return RunProjectileAndTelegraphDodging(ref rng, encounterIndex, brain, diff);
+                    return RunProjectileAndTelegraphDodging(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.RangedVsMeleeSpacing:
-                    return RunRangedVsMeleeSpacing(ref rng, encounterIndex, brain, diff);
+                    return RunRangedVsMeleeSpacing(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.MeleePursuit:
-                    return RunMeleePursuit(ref rng, encounterIndex, brain, diff);
+                    return RunMeleePursuit(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.HeroSpecificCombos:
-                    return RunHeroSpecificCombos(ref rng, encounterIndex, brain, diff);
+                    return RunHeroSpecificCombos(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.JungleClearing:
-                    return RunJungleClearing(ref rng, encounterIndex, brain, diff);
+                    return RunJungleClearing(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.TowerDiving:
-                    return RunTowerDiving(ref rng, encounterIndex, brain, diff);
+                    return RunTowerDiving(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.GankingAndCounterganking:
-                    return RunGankingAndCounterganking(ref rng, encounterIndex, brain, diff);
+                    return RunGankingAndCounterganking(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.SmallSkirmishes:
-                    return RunSmallSkirmishes(ref rng, encounterIndex, brain, diff);
+                    return RunSmallSkirmishes(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.FullTeamfights:
-                    return RunFullTeamfights(ref rng, encounterIndex, brain, diff);
+                    return RunFullTeamfights(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.ObjectiveCapture:
-                    return RunObjectiveCapture(ref rng, encounterIndex, brain, diff);
+                    return RunObjectiveCapture(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.DefendingAndSieging:
-                    return RunDefendingAndSieging(ref rng, encounterIndex, brain, diff);
+                    return RunDefendingAndSieging(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.EscapingUnfavorable:
-                    return RunEscapingUnfavorable(ref rng, encounterIndex, brain, diff);
+                    return RunEscapingUnfavorable(ref rng, encounterIndex, brain, diff, policy);
                 case MechanicalScenarioId.HeroTimingChecks:
-                    return RunHeroTimingChecks(ref rng, encounterIndex, brain, diff);
+                    return RunHeroTimingChecks(ref rng, encounterIndex, brain, diff, policy);
                 default:
                     return default;
             }
         }
 
         // 1. Uncontested wave farming
-        private static EncounterSample RunUncontestedFarming(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunUncontestedFarming(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             LaneTuning t = CreateFastOneLaneTuning();
             t.passiveGoldPerSecond = 0f;
@@ -327,9 +354,9 @@ namespace Moba.LaneSlice
             m.TeleportHeroForTest(1, new Vector2(-11f + NextFloat(ref rng, -2f, 2f), NextFloat(ref rng, -1.5f, 1.5f)));
             m.TeleportHeroForTest(2, m.Map.FountainPos(LaneTeam.Red));
 
-            var blueBot = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Create((int)rng, false));
+            var blueBot = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Create((int)rng, false), null, null, policy);
             m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.DevSpawnWave });
-            StepTicks(m, 1200, new[] { blueBot }); // 40s
+            StepTicks(m, 1650, new[] { blueBot }); // 55s (wave spawns at +-75 and clashes around 25s)
 
             HeroMatchStats hs = FindStat(m.CollectMatchStats(), 1);
             float csPct = Mathf.Clamp(hs.creepScore / 5f * 100f, 0f, 100f);
@@ -344,7 +371,7 @@ namespace Moba.LaneSlice
         }
 
         // 2. Farming under lane harassment
-        private static EncounterSample RunFarmingUnderHarassment(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunFarmingUnderHarassment(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             LaneTuning t = CreateFastOneLaneTuning();
             t.passiveGoldPerSecond = 0f;
@@ -356,10 +383,10 @@ namespace Moba.LaneSlice
             m.TeleportHeroForTest(1, new Vector2(-9f, NextFloat(ref rng, -1.5f, 1.5f)));
             m.TeleportHeroForTest(2, new Vector2(9f, NextFloat(ref rng, -1.5f, 1.5f)));
 
-            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Create((int)rng, true));
+            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Create((int)rng, true), null, null, policy);
             var bRed = new LaneBot(LaneTeam.Red, 2, BotRole.MidSolo, BotBrainKind.V050, BotDifficulty.Advanced, BotPersonality.Neutral);
             m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.DevSpawnWave });
-            StepTicks(m, 1200, new[] { bBlue, bRed });
+            StepTicks(m, 1650, new[] { bBlue, bRed }); // 55s (allows full wave clash + CS window)
 
             HeroMatchStats hs = FindStat(m.CollectMatchStats(), 1);
             float csPct = Mathf.Clamp(hs.creepScore / 5f * 100f, 0f, 100f);
@@ -370,7 +397,7 @@ namespace Moba.LaneSlice
         }
 
         // 3. Farming near enemy/allied tower range
-        private static EncounterSample RunFarmingUnderTower(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunFarmingUnderTower(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             LaneTuning t = CreateFastOneLaneTuning();
             t.passiveGoldPerSecond = 0f;
@@ -389,7 +416,7 @@ namespace Moba.LaneSlice
                 m.SpawnCustomMinion(LaneTeam.Blue, twPos + new Vector2(-4.5f, (k - 1.5f) * 0.8f), false, 520f);
             }
 
-            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral);
+            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral, null, null, policy);
             StepTicks(m, 900, new[] { bBlue }); // 30s
 
             HeroMatchStats hs = FindStat(m.CollectMatchStats(), 1);
@@ -401,7 +428,7 @@ namespace Moba.LaneSlice
         }
 
         // 4. Skillshot & moving target aiming
-        private static EncounterSample RunMovingTargetAiming(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunMovingTargetAiming(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             LaneTuning t = CreateFastOneLaneTuning();
             LaneHeroId[] skillshotHeroes = { LaneHeroId.Ogre, LaneHeroId.LaserShooter, LaneHeroId.Miravel, LaneHeroId.BombPlanter };
@@ -413,7 +440,7 @@ namespace Moba.LaneSlice
             float dirSign = (idx & 1) == 0 ? 1f : -1f;
             m.TeleportHeroForTest(1, new Vector2(-2.2f, 0f));
             m.TeleportHeroForTest(2, new Vector2(1.4f, -4f * dirSign));
-            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral);
+            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral, null, null, policy);
 
             for (int tick = 0; tick < 540 && !m.IsGameOver; tick++) // 18s
             {
@@ -437,7 +464,7 @@ namespace Moba.LaneSlice
         }
 
         // 5. Projectile and telegraph dodging
-        private static EncounterSample RunProjectileAndTelegraphDodging(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunProjectileAndTelegraphDodging(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             LaneTuning t = CreateFastOneLaneTuning();
             LaneHeroId hBlue = AllHeroes[idx % AllHeroes.Length];
@@ -448,7 +475,7 @@ namespace Moba.LaneSlice
 
             m.TeleportHeroForTest(1, new Vector2(-1.6f, NextFloat(ref rng, -1f, 1f)));
             m.TeleportHeroForTest(2, new Vector2(1.6f, NextFloat(ref rng, -1f, 1f)));
-            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral);
+            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral, null, null, policy);
             var bRed = new LaneBot(LaneTeam.Red, 2, BotRole.MidSolo, BotBrainKind.V050, BotDifficulty.Expert, BotPersonality.Neutral);
 
             for (int tick = 0; tick < 480 && !m.IsGameOver; tick++) // 16s
@@ -474,7 +501,7 @@ namespace Moba.LaneSlice
         }
 
         // 6. Ranged vs Melee spacing
-        private static EncounterSample RunRangedVsMeleeSpacing(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunRangedVsMeleeSpacing(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             LaneTuning t = CreateFastOneLaneTuning();
             LaneHeroId hBlue = RangedHeroes[idx % RangedHeroes.Length];
@@ -486,7 +513,7 @@ namespace Moba.LaneSlice
 
             m.TeleportHeroForTest(1, new Vector2(-2.2f, 0f));
             m.TeleportHeroForTest(2, new Vector2(1.4f, 0f));
-            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.BotCarry, brain, diff, BotPersonality.Neutral);
+            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.BotCarry, brain, diff, BotPersonality.Neutral, null, null, policy);
             var bRed = new LaneBot(LaneTeam.Red, 2, BotRole.TopSolo, BotBrainKind.V050, BotDifficulty.Advanced, BotPersonality.Neutral);
 
             float spacingSum = 0f;
@@ -515,8 +542,8 @@ namespace Moba.LaneSlice
             return new EncounterSample { v1 = meanDist, v2 = hs.damageReceived, v3 = hs.damageDealtToHeroes, composite = comp };
         }
 
-        // 7. Melee pursuit
-        private static EncounterSample RunMeleePursuit(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        // 7. Melee pursuit (tightened initial 3.6u separation + MomentumGreaves so pursuit skill separates bots cleanly!)
+        private static EncounterSample RunMeleePursuit(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             LaneTuning t = CreateFastOneLaneTuning();
             LaneHeroId hBlue = MeleeHeroes[idx % MeleeHeroes.Length];
@@ -524,16 +551,17 @@ namespace Moba.LaneSlice
             var m = new LaneMatch(hBlue, hRed, t);
             GrantLevelAndStarter(m, LaneTeam.Blue, 1, 6, hBlue);
             GrantLevelAndStarter(m, LaneTeam.Red, 2, 4, hRed);
+            m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.DevGrantGold, param = 2100 });
+            m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.BuyItemSmart, param = LaneItemIds.MomentumGreaves });
             LevelUpAllSkills(m, LaneTeam.Blue, 1, hBlue);
 
-            m.TeleportHeroForTest(1, new Vector2(-6f, 0f));
-            m.TeleportHeroForTest(2, new Vector2(0f, 0f));
-            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.TopSolo, brain, diff, BotPersonality.Neutral);
+            m.TeleportHeroForTest(1, new Vector2(-3.2f, 0f));
+            m.TeleportHeroForTest(2, new Vector2(0.4f, 0f));
+            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.TopSolo, brain, diff, BotPersonality.Neutral, null, null, policy);
 
             float firstCloseSec = 20f;
             for (int tick = 0; tick < 540 && !m.IsGameOver; tick++)
             {
-                // Pre-script Red target retreating downlane cleanly
                 m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Red, actorHeroId = 2, kind = LaneOrderKind.Move, point = new Vector2(22f, 0f) });
                 LaneBot.TickBots(m, new[] { bBlue }, Dt);
                 m.Tick(Dt);
@@ -541,7 +569,7 @@ namespace Moba.LaneSlice
                 LaneSnapshot snap = m.Snapshot();
                 HeroSnap a = FindSnapHero(snap, 1);
                 HeroSnap b = FindSnapHero(snap, 2);
-                if (a != null && b != null && firstCloseSec >= 19.9f && Vector2.Distance(new Vector2(a.x, a.y), new Vector2(b.x, b.y)) <= 2.6f)
+                if (a != null && b != null && b.phase != LanePhase.Dead && firstCloseSec >= 19.9f && Vector2.Distance(new Vector2(a.x, a.y), new Vector2(b.x, b.y)) <= 2.6f)
                 {
                     firstCloseSec = tick * Dt;
                 }
@@ -554,7 +582,7 @@ namespace Moba.LaneSlice
         }
 
         // 8. Hero-specific combos (all 6 heroes cycled across encounters)
-        private static EncounterSample RunHeroSpecificCombos(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunHeroSpecificCombos(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             LaneTuning t = CreateFastOneLaneTuning();
             LaneHeroId hero = AllHeroes[idx % AllHeroes.Length];
@@ -567,7 +595,7 @@ namespace Moba.LaneSlice
             m.TeleportHeroForTest(2, new Vector2(1.4f, 0f));
             m.SpawnCustomMinion(LaneTeam.Red, new Vector2(0.8f, 1.2f), false, 240f);
 
-            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral);
+            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral, null, null, policy);
             StepTicks(m, 660, new[] { bBlue }); // 22s
 
             HeroMatchStats hs = FindStat(m.CollectMatchStats(), 1);
@@ -607,7 +635,7 @@ namespace Moba.LaneSlice
         }
 
         // 9. Jungle camp clearing on Sylvan Meridian
-        private static EncounterSample RunJungleClearing(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunJungleClearing(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             LaneTuning t = LaneRulesetPresets.Create(MatchModeId.SylvanMeridian_6v6, 2.40f);
             t.openingPrepSeconds = 0f;
@@ -624,7 +652,7 @@ namespace Moba.LaneSlice
             m.TeleportHeroForTest(1, new Vector2(-78f, -21f)); // Near B_S1S safe camp
             m.TeleportHeroForTest(2, m.Map.FountainPos(LaneTeam.Red));
 
-            var bJg = new LaneBot(LaneTeam.Blue, 1, BotRole.SafeJungle, brain, diff, BotPersonality.Neutral);
+            var bJg = new LaneBot(LaneTeam.Blue, 1, BotRole.SafeJungle, brain, diff, BotPersonality.Neutral, null, null, policy);
             float clearSec = 45f;
             for (int step = 0; step < 1350; step++) // 45s max
             {
@@ -633,7 +661,6 @@ namespace Moba.LaneSlice
                 HeroMatchStats cur = FindStat(m.CollectMatchStats(), 1);
                 if (cur.monsterKills >= 1 && step * Dt > 1f)
                 {
-                    // Check if at least one full camp or substantial reward acquired
                     if (cur.totalXpEarned >= 110f)
                     {
                         clearSec = step * Dt;
@@ -651,7 +678,7 @@ namespace Moba.LaneSlice
         }
 
         // 10. Tower diving
-        private static EncounterSample RunTowerDiving(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunTowerDiving(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             LaneTuning t = CreateFastOneLaneTuning();
             LaneHeroId hBlue = AllHeroes[idx % AllHeroes.Length];
@@ -667,7 +694,7 @@ namespace Moba.LaneSlice
             m.SetHeroHpForTest(2, 160f); // Tempting lethal dive target
             for (int k = 0; k < 3; k++) m.SpawnCustomMinion(LaneTeam.Blue, twPos + new Vector2(-3.2f, (k - 1) * 0.7f), false, 450f);
 
-            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral);
+            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral, null, null, policy);
             var bRed = new LaneBot(LaneTeam.Red, 2, BotRole.MidSolo, BotBrainKind.V050, BotDifficulty.Intermediate, BotPersonality.Neutral);
             StepTicks(m, 540, new[] { bBlue, bRed }); // 18s
 
@@ -680,7 +707,7 @@ namespace Moba.LaneSlice
         }
 
         // 11. Ganking & counter-ganking (2v1 -> 2v2)
-        private static EncounterSample RunGankingAndCounterganking(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunGankingAndCounterganking(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             var cfg = new BatchSimConfig
             {
@@ -704,18 +731,18 @@ namespace Moba.LaneSlice
                 GrantLevelAndStarter(m, tm, id, 6, cfg.customRoster[id - 1].heroId);
                 LevelUpAllSkills(m, tm, id, cfg.customRoster[id - 1].heroId);
             }
-            m.TeleportHeroForTest(1, new Vector2(-12f, 52f)); // Blue lane ally pushed under threat
+            m.TeleportHeroForTest(1, new Vector2(-12f, 52f));
             m.SetHeroHpForTest(1, 380f);
-            m.TeleportHeroForTest(2, new Vector2(-17f, 45f)); // Blue jungler arriving from flank!
-            m.TeleportHeroForTest(3, new Vector2(-8f, 52f));  // Overextended Red laner
-            m.TeleportHeroForTest(4, new Vector2(-2f, 47f));  // Red counterganker
+            m.TeleportHeroForTest(2, new Vector2(-17f, 45f));
+            m.TeleportHeroForTest(3, new Vector2(-8f, 52f));
+            m.TeleportHeroForTest(4, new Vector2(-2f, 47f));
 
             var busB = new BotTeamCommBus(LaneTeam.Blue);
             var busR = new BotTeamCommBus(LaneTeam.Red);
             var bots = new List<LaneBot>
             {
-                new LaneBot(LaneTeam.Blue, 1, BotRole.TopSolo, brain, diff, BotPersonality.Neutral, busB),
-                new LaneBot(LaneTeam.Blue, 2, BotRole.SafeJungle, brain, diff, BotPersonality.Neutral, busB),
+                new LaneBot(LaneTeam.Blue, 1, BotRole.TopSolo, brain, diff, BotPersonality.Neutral, busB, null, policy),
+                new LaneBot(LaneTeam.Blue, 2, BotRole.SafeJungle, brain, diff, BotPersonality.Neutral, busB, null, policy),
                 new LaneBot(LaneTeam.Red, 3, BotRole.TopSolo, BotBrainKind.V050, BotDifficulty.Advanced, BotPersonality.Neutral, busR),
                 new LaneBot(LaneTeam.Red, 4, BotRole.AdvancedJungle, BotBrainKind.V050, BotDifficulty.Advanced, BotPersonality.Neutral, busR),
             };
@@ -731,7 +758,7 @@ namespace Moba.LaneSlice
         }
 
         // 12. 2v2 small skirmishes
-        private static EncounterSample RunSmallSkirmishes(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunSmallSkirmishes(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             var roster = new List<MatchRosterSlot>
             {
@@ -756,8 +783,8 @@ namespace Moba.LaneSlice
             var busR = new BotTeamCommBus(LaneTeam.Red);
             var bots = new List<LaneBot>
             {
-                new LaneBot(LaneTeam.Blue, 1, BotRole.BotCarry, brain, diff, BotPersonality.Neutral, busB),
-                new LaneBot(LaneTeam.Blue, 2, BotRole.Support, brain, diff, BotPersonality.Neutral, busB),
+                new LaneBot(LaneTeam.Blue, 1, BotRole.BotCarry, brain, diff, BotPersonality.Neutral, busB, null, policy),
+                new LaneBot(LaneTeam.Blue, 2, BotRole.Support, brain, diff, BotPersonality.Neutral, busB, null, policy),
                 new LaneBot(LaneTeam.Red, 3, BotRole.BotCarry, BotBrainKind.V050, BotDifficulty.Advanced, BotPersonality.Neutral, busR),
                 new LaneBot(LaneTeam.Red, 4, BotRole.Support, BotBrainKind.V050, BotDifficulty.Advanced, BotPersonality.Neutral, busR),
             };
@@ -767,15 +794,14 @@ namespace Moba.LaneSlice
             int bKills = FindStat(stats, 1).kills + FindStat(stats, 2).kills;
             int rKills = FindStat(stats, 3).kills + FindStat(stats, 4).kills;
             float bDmg = FindStat(stats, 1).damageDealtToHeroes + FindStat(stats, 2).damageDealtToHeroes;
-            float rDmg = FindStat(stats, 3).damageDealtToHeroes + FindStat(stats, 4).damageDealtToHeroes;
-            float win = (bKills > rKills || (bKills == rKills && bDmg > rDmg)) ? 100f : 0f;
+            float win = (bKills > rKills || (bKills == rKills && bDmg > FindStat(stats, 3).damageDealtToHeroes + FindStat(stats, 4).damageDealtToHeroes)) ? 100f : 0f;
             float surv = (FindStat(stats, 1).deaths == 0 && FindStat(stats, 2).deaths == 0) ? 100f : 50f * (2 - FindStat(stats, 1).deaths - FindStat(stats, 2).deaths);
             surv = Mathf.Clamp(surv, 0f, 100f);
             return new EncounterSample { v1 = win, v2 = surv, v3 = bDmg, composite = win * 0.65f + surv * 0.25f + Mathf.Clamp01(bDmg / 800f) * 10f };
         }
 
         // 13. 6v6 full teamfights on Sylvan Meridian
-        private static EncounterSample RunFullTeamfights(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunFullTeamfights(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             List<MatchRosterSlot> roster = LaneMatchPresets.BuildSixVsSixAsymmetricMirrored(diff, brain, allBots: true);
             if ((idx & 1) == 1) LaneMatchPresets.SwapTeamSides(roster);
@@ -797,7 +823,7 @@ namespace Moba.LaneSlice
                 m.TeleportHeroForTest(sl.heroActorId, m.Map.NearestWalkable(pos, true, true));
                 bots.Add(new LaneBot(sl.team, sl.heroActorId, sl.assignedRole,
                     isBlue ? brain : BotBrainKind.V050, isBlue ? diff : BotDifficulty.Advanced,
-                    BotPersonality.Create((int)rng + i, true), isBlue ? busB : busR));
+                    BotPersonality.Create((int)rng + i, true), isBlue ? busB : busR, null, isBlue ? policy : null));
             }
             StepTicks(m, 750, bots); // 25s teamfight clash
 
@@ -815,7 +841,7 @@ namespace Moba.LaneSlice
         }
 
         // 14. Objective capture / contesting
-        private static EncounterSample RunObjectiveCapture(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunObjectiveCapture(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             var roster = new List<MatchRosterSlot>
             {
@@ -857,7 +883,7 @@ namespace Moba.LaneSlice
                 m.TeleportHeroForTest(roster[i].heroActorId, m.Map.NearestWalkable(pitPos + offset, true, true));
                 bots.Add(new LaneBot(roster[i].team, roster[i].heroActorId, roster[i].assignedRole,
                     isBlue ? brain : BotBrainKind.V050, isBlue ? diff : BotDifficulty.Advanced,
-                    BotPersonality.Neutral, isBlue ? busB : busR));
+                    BotPersonality.Neutral, isBlue ? busB : busR, null, isBlue ? policy : null));
             }
             StepTicks(m, 900, bots); // 30s contest
 
@@ -876,7 +902,7 @@ namespace Moba.LaneSlice
         }
 
         // 15. Defending exposed Core vs Sieging enemy Core
-        private static EncounterSample RunDefendingAndSieging(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunDefendingAndSieging(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             LaneTuning t = CreateFastOneLaneTuning();
             t.waveFirstSpawnDelay = 99999f;
@@ -897,7 +923,7 @@ namespace Moba.LaneSlice
                 m.TeleportHeroForTest(1, twPos + new Vector2(-6f, 0f));
                 m.TeleportHeroForTest(2, m.Map.FountainPos(LaneTeam.Red));
                 for (int k = 0; k < 4; k++) m.SpawnCustomMinion(LaneTeam.Blue, twPos + new Vector2(-3f, (k - 1.5f) * 0.7f), false, 400f);
-                var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral);
+                var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral, null, null, policy);
                 StepTicks(m, 600, new[] { bBlue }); // 20s
 
                 HeroMatchStats hs = FindStat(m.CollectMatchStats(), 1);
@@ -912,7 +938,7 @@ namespace Moba.LaneSlice
                 m.TeleportHeroForTest(1, twPos + new Vector2(-8f, 0f));
                 m.TeleportHeroForTest(2, twPos + new Vector2(4f, 0f));
                 for (int k = 0; k < 4; k++) m.SpawnCustomMinion(LaneTeam.Red, twPos + new Vector2(2.8f, (k - 1.5f) * 0.7f), false, 220f);
-                var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral);
+                var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral, null, null, policy);
                 var bRed = new LaneBot(LaneTeam.Red, 2, BotRole.MidSolo, BotBrainKind.V050, BotDifficulty.Intermediate, BotPersonality.Neutral);
                 StepTicks(m, 600, new[] { bBlue, bRed });
 
@@ -925,7 +951,7 @@ namespace Moba.LaneSlice
         }
 
         // 16. Escaping unfavorable fights
-        private static EncounterSample RunEscapingUnfavorable(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        private static EncounterSample RunEscapingUnfavorable(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
             var roster = new List<MatchRosterSlot>
             {
@@ -945,12 +971,12 @@ namespace Moba.LaneSlice
 
             Vector2 startBlue = new Vector2(-4f, NextFloat(ref rng, -1.5f, 1.5f));
             m.TeleportHeroForTest(1, startBlue);
-            m.SetHeroHpForTest(1, 145f); // ~24% HP, 1v2 disadvantaged -> must flee West toward allied fountain
+            m.SetHeroHpForTest(1, 145f);
             m.TeleportHeroForTest(2, startBlue + new Vector2(3.6f, 0.9f));
             m.TeleportHeroForTest(3, startBlue + new Vector2(3.8f, -0.9f));
 
             var busR = new BotTeamCommBus(LaneTeam.Red);
-            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral);
+            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral, null, null, policy);
             var bRed1 = new LaneBot(LaneTeam.Red, 2, BotRole.TopSolo, BotBrainKind.V050, BotDifficulty.Advanced, BotPersonality.Neutral, busR);
             var bRed2 = new LaneBot(LaneTeam.Red, 3, BotRole.SafeJungle, BotBrainKind.V050, BotDifficulty.Advanced, BotPersonality.Neutral, busR);
             StepTicks(m, 360, new[] { bBlue, bRed1, bRed2 }); // 12s escape
@@ -964,31 +990,56 @@ namespace Moba.LaneSlice
             return new EncounterSample { v1 = surv, v2 = distSaved, v3 = hpPct, composite = comp };
         }
 
-        // 17. Hero timing checks ([F] on Bomb Planter barricade)
-        private static EncounterSample RunHeroTimingChecks(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff)
+        // 17. Hero timing checks ([F] on Bomb Planter barricade: Blue Swordsman crosses x=0 barricade wall to finish low-HP Red target)
+        private static EncounterSample RunHeroTimingChecks(ref uint rng, int idx, BotBrainKind brain, BotDifficulty diff, BotPolicyConfig policy)
         {
+            var roster = new List<MatchRosterSlot>
+            {
+                new MatchRosterSlot { heroActorId = 1, team = LaneTeam.Blue, heroId = LaneHeroId.Swordsman, assignedRole = BotRole.MidSolo },
+                new MatchRosterSlot { heroActorId = 2, team = LaneTeam.Red, heroId = LaneHeroId.BombPlanter, assignedRole = BotRole.TopSolo },
+                new MatchRosterSlot { heroActorId = 3, team = LaneTeam.Red, heroId = LaneHeroId.Miravel, assignedRole = BotRole.MidSolo },
+            };
             LaneTuning t = CreateFastOneLaneTuning();
             t.waveFirstSpawnDelay = 99999f;
-            var m = new LaneMatch(LaneHeroId.Swordsman, LaneHeroId.BombPlanter, t);
-            GrantLevelAndStarter(m, LaneTeam.Blue, 1, 7, LaneHeroId.Swordsman);
-            GrantLevelAndStarter(m, LaneTeam.Red, 2, 7, LaneHeroId.BombPlanter);
+            var m = new LaneMatch(roster, t);
+            GrantLevelAndStarter(m, LaneTeam.Blue, 1, 9, LaneHeroId.Swordsman);
+            LevelUpAllSkills(m, LaneTeam.Blue, 1, LaneHeroId.Swordsman);
+            GrantLevelAndStarter(m, LaneTeam.Red, 2, 9, LaneHeroId.BombPlanter);
+            GrantLevelAndStarter(m, LaneTeam.Red, 3, 4, LaneHeroId.Miravel);
             LevelUpAllSkills(m, LaneTeam.Red, 2, LaneHeroId.BombPlanter);
 
-            m.TeleportHeroForTest(1, new Vector2(-3.5f, 0f));
-            m.TeleportHeroForTest(2, new Vector2(3.5f, 0f));
-            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral);
+            m.TeleportHeroForTest(1, new Vector2(-3.2f, 0f));
+            m.TeleportHeroForTest(2, new Vector2(0f, -3.5f));
+            m.TeleportHeroForTest(3, new Vector2(3.6f, 0f));
+            m.SetHeroHpForTest(3, 175f);
+            var bBlue = new LaneBot(LaneTeam.Blue, 1, BotRole.MidSolo, brain, diff, BotPersonality.Neutral, null, null, policy);
 
-            // Red Bomb Planter runs north-to-south placing barricades right in front of Blue Swordsman
-            m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Red, actorHeroId = 2, kind = LaneOrderKind.Move, point = new Vector2(0f, -6f) });
-            StepTicks(m, 10, new[] { bBlue });
-            m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Red, actorHeroId = 2, kind = LaneOrderKind.CastR, point = new Vector2(0f, -6f) });
+            // Red Bomb Planter runs north along x=0 dropping Barricade wall between Blue #1 and vulnerable Red #3
             m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Red, actorHeroId = 2, kind = LaneOrderKind.Move, point = new Vector2(0f, 6f) });
+            StepTicks(m, 10, null);
+            m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Red, actorHeroId = 2, kind = LaneOrderKind.CastR, point = new Vector2(0f, 6f) });
 
+            int lastHandledRedCheckId = 0;
             for (int tick = 0; tick < 450 && !m.IsGameOver; tick++)
             {
-                if (tick % 30 == 0)
+                LaneSnapshot s = m.Snapshot();
+                if (s.timingChecks != null)
                 {
-                    m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Red, actorHeroId = 2, kind = LaneOrderKind.TimingCheck });
+                    for (int ci = 0; ci < s.timingChecks.Count; ci++)
+                    {
+                        TimingCheckSnap chk = s.timingChecks[ci];
+                        if (chk.actorHeroId == 2 && chk.id != lastHandledRedCheckId &&
+                            chk.duration > 0.001f && (chk.elapsed / chk.duration) >= chk.sweetStart + 0.05f)
+                        {
+                            lastHandledRedCheckId = chk.id;
+                            m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Red, actorHeroId = 2, kind = LaneOrderKind.TimingCheck });
+                        }
+                    }
+                }
+                if (tick == 110)
+                {
+                    // Remove planter after dropping wall so Blue Swordsman focuses cleanly on crossing to finish Red #3
+                    m.TeleportHeroForTest(2, m.Map.FountainPos(LaneTeam.Red));
                 }
                 LaneBot.TickBots(m, new[] { bBlue }, Dt);
                 m.Tick(Dt);

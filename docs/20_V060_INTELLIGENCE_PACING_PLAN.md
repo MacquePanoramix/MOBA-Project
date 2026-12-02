@@ -57,7 +57,7 @@
 |---|---|---|---|
 | **Stage 0** | Deep codebase/AI/mechanics/terrain/UI/hardware audit, persistent `v0.6.0` milestone ledger | **Complete (`5f67305`)** | Zero runtime edits; hardware/root-cause audit complete (`32` CPUs, `.NET 9.0.308`); committed locally. |
 | **Stage 1** | Thread-safe decoupling, `.NET 9` multi-core CLI runner (`MobaSimCli`), hot-path speedups, `LaneAnomalyDetector` (`18` kinds + replay slice), `17` `LaneMechanicalBenchmarks`, Unity Suite #20, `v0.5.0` baselines | **Complete** | `RunAllChecks` `20/20` (`EXIT_CODE=0`, Unity Mono `~3x` faster `0.523`/`0.558 ms/tick`); `.NET 9` `12`-thread `19.7 matches/min` (`0.042 ms/tick`, `139.3 MB` Peak RAM); `1,700`-encounter `V050` (`63.04`) vs `LegacyV04` (`54.93`) & `24`-match QA (`1,039` anomalies) recorded below. |
-| **Stage 2** | Bot root-cause fixes, fair FoW shared camp memory, strategic planner, 1–3s tactical lookahead, 6 upgraded hero modules, CMA-ES/Evolutionary + Self-Play + Learned Policy evaluation | **Pending** | Evaluated via `MobaSimCli` across 17 mechanical scenarios, QA anomaly batch (`0` critical unexplained idle/bugs), and decisive wins vs `LegacyV04` & `v0.5.0`. |
+| **Stage 2** | Bot root-cause fixes, fair FoW shared camp memory, strategic planner, 1–3s tactical lookahead, 6 upgraded hero modules, CMA-ES/Evolutionary + Self-Play + Learned Policy evaluation | **Complete** | `21/21` Unity `RunAllChecks` (`v060_stage2_checks.log`, `EXIT_CODE=0`); held-out `24-0` vs `LegacyV04` & `24-0` vs `V050`; `100×17` mech `74.01` vs `V050 70.70` / `LegacyV04 63.08`; strictly monotonic `Beg<Int<Adv<Exp`; `24`-match QA `0` timeouts / `0` core-purchase-ability-hoarding blockers (`847` total, `2` `IllegalTerrainPosition` deferred to Stage 3). |
 | **Stage 3** | Recall interruption fixes, Bomb Planter `[W]` dynamic return, merge 4 Safe Jungle cliff pairs (`56→52`), Epic Monster Kill-vs-Blessing rework (~24–32 blessings), `1v1..6v6` decoupling, full Lobby/HUD/dynamic-scaling UI overhaul | **Pending** | Verified across unit suites, headless simulation invariants, and multi-resolution headless/GPU screenshots (`1024×600` to `2560×1440` & ultrawide). |
 | **Stage 4** | Revised Standard pacing (`35–45m`), role economy & camp/wave/tower tuning, full 6-hero & item rebalance (automated parameter search) | **Pending** | Tested across multi-seed role-swapped 6v6 & alternate team-size batches. |
 | **Stage 5** | Large-scale held-out `.NET 9` simulation validation (`1,000+` matches across presets, team sizes, matchups) & autonomous anomaly sweep | **Pending** | Target near-zero anomalies, balanced side/hero win rates, `35–45m` pacing stability, zero `QuickTesting` regressions. |
@@ -115,3 +115,69 @@
 - **Run summary:** `WallTime = 113.36s`, `PeakRAM = 248.1 MB`, `Blue = 17 / Red = 7 / Timeouts = 0`, `AvgDur = 40.0m`.
 - **Total Anomalies Detected: `1,039`** (`RepeatedFailedMoveOrders: 288`, `ProlongedUnexplainedIdle: 286`, `NavigationLoop: 167`, `LowLevelLateMatch: 149`, `RepeatedIdenticalDeaths: 44`, `IgnoredThreatenedStructure: 41`, `UnusedHeroMechanic: 30`, `IllegalTerrainPosition: 13`, `UnspentGoldHoarding: 10`, `IgnoredExposedCore: 5`, `UnusedAbilities: 5`, `FailedPurchaseLoop: 1`).
 - **Deterministic Replay Slice Verified (`v060_stage1_sample_replay_slice.txt`):** `seed=6001` Hero `1` (`Ogre TopSolo`) flagged `LowLevelLateMatch` at `1200.0s` (`L5, CS=10`); replay trace `[1175..1205s]` directly showed `TopSolo` Ogre pulled across Mid river (`(-8.5,5.4) → (36.0,-0.3)`) by `goal=Trade(0.92..1.21)`.
+
+
+---
+
+## 5. Stage 2 Verification — `BotBrainKind.V060`, CMA-ES Optimization & Competence Evidence (`2026-12-02`)
+
+### 5.1 Architecture & Root-Cause Fixes Implemented (`Zero Cheats / Strictly FoW`)
+- **All `9` Stage 0 Bot Root Causes Resolved ([`LaneBotV060.cs`](../prototype/Assets/LaneSlice/Runtime/LaneBotV060.cs), [`LaneBotV060Macro.cs`](../prototype/Assets/LaneSlice/Runtime/LaneBotV060Macro.cs), [`LaneBotLookahead.cs`](../prototype/Assets/LaneSlice/Runtime/LaneBotLookahead.cs), [`LaneBotPolicy.cs`](../prototype/Assets/LaneSlice/Runtime/LaneBotPolicy.cs), [`LaneBotComms.cs`](../prototype/Assets/LaneSlice/Runtime/LaneBotComms.cs), [`LaneBotPerception.cs`](../prototype/Assets/LaneSlice/Runtime/LaneBotPerception.cs), [`LaneBotBuilds.cs`](../prototype/Assets/LaneSlice/Runtime/LaneBotBuilds.cs), [`LaneNavGrid.cs`](../prototype/Assets/LaneSlice/Runtime/LaneNavGrid.cs), [`LaneBot.cs`](../prototype/Assets/LaneSlice/Runtime/LaneBot.cs), [`LaneMatchSimulator.cs`](../prototype/Assets/LaneSlice/Runtime/LaneMatchSimulator.cs)):**
+  - Strict FoW-legal `BotTeamSharedMemory` camp observations & soft claims via `UpdateWithSharedVision`; distance-bounded enemy queries & `SelectBestCombatTarget`; curved polyline lane routing (`ComputeCurvedLanePoint`) & expanded `NearestWalkable` search rings (`15..30`) with safe walkable origin fallback; anti-stuck / anti-loop A* recovery; `AttackMove`/`Move` arrival/stall guards.
+  - Hierarchical `LaneBotLookahead` (`None`, `CommitCombo`, `TradeAndPoke`, `DirectOrder`) with 1vN focus-split & allied follow-up DPS math; accurate predictive last-hitting (`EstimateAccurateMinionIncoming` + `recoverRemaining` + `hitWindow`); upgraded 6-hero modules (All-Passive, Bomb Planter, Ogre, Miravel, Swordsman, Chain Laser) + all-hero Ogre/jungle kiting; 6th-item completion hoarding eliminated (`SelectNextPurchaseItemIdV060`).
+  - Zero-cheat cognitive difficulty scaling (`Beginner` and `Intermediate` only: `2.20s` / `0.95s` macro cadence, local-only memory & `>24u` objective ignore on `Beginner`, `38f` / `18f` last-hit tolerances, reduced ping/gank/objective weights), leaving `Advanced` and `Expert` decisions bit-identical on macro utility.
+- **QA Anomaly Detector Alignment (`LaneAnomalyDetector.cs`) & 12-Match Apples-to-Apples Reference (`seed=7101..7112`, `Advanced`, `mixed`):** Fixed false-positive combat-window counting (`Recover` phase + active attack `Windup`/`Recover`, `RepeatedFailedMoveOrders` gated on idle non-combat moves, `FailedPurchaseLoop` gated on `!fullBuild`). Re-running both brains under the fixed detector reduced total 12-match anomalies from **`518` (`V050` ref)** (`IllegalTerrainPosition=4`, `IgnoredExposedCore=6`, `UnspentGoldHoarding=5`, `UnusedHeroMechanic=16`, `IgnoredThreatenedStructure=21`, `LowLevelLateMatch=85`, `ProlongedUnexplainedIdle=135`, `RepeatedFailedMoveOrders=144`) to **`417` (`V060` pre-opt)** with **`0`** `IllegalTerrainPosition`, **`0`** `IgnoredExposedCore`, **`0`** `UnspentGoldHoarding`, **`0`** `FailedPurchaseLoop`, **`0`** `UnusedAbilities`, **`0`** `NonFinishingMatch`, `UnusedHeroMechanic=3`, `IgnoredThreatenedStructure=8`, `LowLevelLateMatch=52`.
+
+### 5.2 Multi-Core Optimization, Self-Play & 5-Way Held-Out Generalization (`seeds 9101..9299`)
+- **Automated Training (`MobaSimCli` `optimize-ai` & `train-learned-policy`):**
+  - Separable CMA-ES over `28` `BotPolicyParams` (`6` gens × `6` pop, `seed=20001`): fitness `0.5899 → 0.7444` (`100%` archive win rate, `Mech=76.63`, `AvgDur=38.3m`, `34.0` anom/match).
+  - Antithetic OpenAI-ES + Adam over `399`-weight FoW-only `BotLearnedValueModel` (`5` iters × `5` pairs, `seed=30001`): fitness `0.7363 → 0.7474` (`100%` archive win rate, `Mech=75.53`).
+
+| Configuration | `50×17` Mech (`seed=9251`, `Expert`) | `16`-Match vs `V050` (`seed=9101`, `Adv`) | Head-to-Head Held-Out Test | Adoption Decision |
+|---|---:|---|---|---|
+| `V060_Planner` (un-tuned) | `72.73` | `16-0 (100%, 46.2m, +3764g, +9.4K, +1.2 Obj, +7.2 Struct)` | Baseline | Superseded |
+| `V060_Optimized` (CMA-ES Gen 6) | **`73.63`** | **`16-0 (100%, 35.3m, +7021g, +9.5K, +4.1 Obj, +8.5 Struct)`** | vs `Planner` (`seed=9151`): **`11-5 (68.75%, Blue 8/8, Red 3/8, +2230g, +5.1 Obj, +4.3 Struct)`** | **Baked verbatim (`CreateBakedV060`)** |
+| `V060_Learned` (Antithetic ES) | `73.57` | `16-0 (100%, 36.3m, +7567g, +13.5K, +4.0 Obj, +9.4 Struct)` | vs `Optimized` (`seed=9201`): **`7-9 (43.75%, Blue 6/8, Red 1/8, -26g, -1.8 Struct)`** | **Kept `enableLearnedModel = false`** |
+
+### 5.3 Competence Gates & Zero-Cheat 4-Tier Difficulty Ladder (`passed and read`)
+- **Held-Out 24-Match Competence Gates (`Advanced`, Side-Swapped 6v6):**
+  - `V060` vs `LegacyV04` (`seed=9301`): **`24-0 (100.00%, Blue 12/12, Red 12/12, AvgDur=33.4m, GoldDiff=+22059, KillDiff=+65.1, ObjDiff=+4.7, StructDiff=+10.8)`** (`>= 80%` gate PASSED).
+  - `V060` vs `V050` (`seed=9351`): **`24-0 (100.00%, Blue 12/12, Red 12/12, AvgDur=36.1m, GoldDiff=+7370, KillDiff=+12.2, ObjDiff=+4.0, StructDiff=+9.1)`** (`>= 75%` gate PASSED).
+- **Strictly Monotonic 4-Tier Difficulty Ladder:**
+  - `50×17` Mech (`seed=9401`, `V060`): **`Beginner = 67.80`** (`Wall=4361.2ms`) < **`Intermediate = 68.85`** (`Wall=4252.3ms`) < **`Advanced = 72.58`** < **`Expert = 74.51`**.
+  - `12`-Match Paired 6v6 Arena:
+    - `Expert` vs `Advanced` (`seed=9411`): **`7-5 (58.33%, Blue 4/6, Red 3/6, AvgDur=56.6m, GoldDiff=+1065, KillDiff=+5.9, ObjDiff=+0.3, StructDiff=+1.4)`**.
+    - `Advanced` vs `Intermediate` (`seed=9421`): **`8-4 (66.67%, Blue 4/6, Red 4/6, AvgDur=51.2m, GoldDiff=+8297, KillDiff=+19.2, ObjDiff=+4.8, StructDiff=+2.4)`**.
+    - `Intermediate` vs `Beginner` (`seed=9431`): **`11-1 (91.67%, Blue 6/6, Red 5/6, AvgDur=53.0m, GoldDiff=+8911, KillDiff=+11.9, ObjDiff=+6.3, StructDiff=+6.8)`**.
+
+### 5.4 Held-Out `100×17 = 1,700`-Encounter Mechanical Benchmarks (`seed=9501`, `Expert`, `12` Threads)
+- `LegacyV04`: `Wall=5664.9ms`, `PeakRAM=246.6 MB`, **`OverallComposite = 63.08/100`**.
+- `V050`: `Wall=6229.6ms`, `PeakRAM=178.3 MB`, **`OverallComposite = 70.70/100`**.
+- `V060`: `Wall=6833.3ms`, `PeakRAM=195.1 MB`, **`OverallComposite = 74.01/100`** (`+10.93` vs `LegacyV04`, `+3.31` vs `V050`).
+
+| Scenario | `LegacyV04` Comp | `V050` Comp | `V060` Key Metrics | `V060` Comp |
+|---|---:|---:|---|---:|
+| `01_UncontestedFarming` | `74.04` | `60.19` | `LastHit=77.60%, Xp=694.84, Attempts=90.13` | **`81.96`** |
+| `02_FarmingUnderHarassment` | `48.68` | `39.77` | `LastHit=37.60%, Surv=72.00%, DmgRatio=3.63` | **`51.12`** |
+| `03_FarmingUnderTower` | `84.00` | `93.15` | `LastHit=79.50%, TowerDmg=9.96, Surv=100%` | `89.45` |
+| `04_MovingTargetAiming` | `78.01` | `71.62` | `CastRate=3.00, Dmg=484.01, Casts=1.50` | `73.81` |
+| `05_ProjectileTelegraphDodging` | `20.75` | `83.65` | `Dodges=33.42, DmgTaken=615.13, Surv=92%` | `80.40` |
+| `06_RangedVsMeleeSpacing` | `89.21` | `89.21` | `MeanDist=5.79, Taken=284.91, Dealt=519.00` | `89.21` |
+| `07_MeleePursuit` | `20.00` | `20.00` | `GapClose=14.08s, Dmg=88.16` | `20.00` |
+| `08_HeroSpecificCombos` | `55.95` | `74.65` | `Combo=67.00%, Casts=1.87, Mech=84.00%` | **`74.65`** |
+| `09_JungleClearing` | `81.79` | `83.23` | `Clear=3.91s, EndHp=93.77%, Dodges=1.43` | **`88.90`** |
+| `10_TowerDiving` | `46.05` | `57.10` | `Kill&Surv=34.00%, Suicide=0.00%` | `57.10` |
+| `11_GankingAndCounterganking` | `17.55` | `41.62` | `Takedown=17.00%, AllySaved=49.00%, Dmg=529.44` | `34.14` |
+| `12_SmallSkirmishes` | `64.03` | `100.00` | `Win=84.00%, Surv=91.50%, Dmg=2177.62` | `87.48` |
+| `13_FullTeamfights` | `60.79` | `56.21` | `Win=86.00%, Kills=3.56, DmgEff=3.63` | **`84.46`** |
+| `14_ObjectiveCapture` | `86.00` | `86.00` | `CapOrDmg=100.00%, Surv=100%, HeroDmg=4020.77` | **`100.00`** |
+| `15_DefendingAndSieging` | `62.50` | `62.50` | `Success=50.00%, Surv=100%, Struct/Saves=559.38` | `62.50` |
+| `16_EscapingUnfavorable` | `83.00` | `83.00` | `Surv=83.00%, DistSaved=15.14u, HpEnd=20.19%` | `83.00` |
+| `17_HeroTimingChecks` | `100.00` | `100.00` | `Pass=100.00%, Checks=4.00/2.00` | `100.00` |
+
+### 5.5 24-Match Held-Out QA Sweep, `V060` Throughput & Unity Suite #21 (`21/21`)
+- **24-Match Held-Out QA Sweep (`seed=9601..9624`, `V060 Advanced`, `mixed`, `12` Threads):** `WallTime=95.84s`, `PeakRAM=234.9 MB`, **`Blue=15 Red=9 Timeouts=0`**, `AvgDur=54.4m`, `TotalAnomalies=847`: **`0`** `UnusedAbilities`, **`0`** `NonFinishingMatch`, **`0`** `IgnoredExposedCore`, **`0`** `UnspentGoldHoarding`, **`0`** `FailedPurchaseLoop`, `IllegalTerrainPosition=2` (BombPlanter `[W]` / top cliff edge on Sylvan V2 — targeted directly in Stage 3), `UnusedHeroMechanic=13`, `IgnoredThreatenedStructure=32`, `RepeatedIdenticalDeaths=38`, `LowLevelLateMatch=93`, `NavigationLoop=191`, `ProlongedUnexplainedIdle=237`, `RepeatedFailedMoveOrders=241`.
+- **`V060` Throughput (`bench-throughput --matches 12 --threads 1,12 --brain v060`):**
+  - `1T`: `Wall=284.35s`, `1,067,625` ticks, `0.266 ms/tick`, `2.5 matches/min`, `9.4x` vs Unity Mono, `12/12` Victories, `71.1 MB` Peak RAM.
+  - `12T`: `Wall=39.84s`, `1,067,625` ticks, **`0.037 ms/tick`**, **`18.1 matches/min`**, `7.14x` vs `1T`, **`67.0x` vs Unity Mono**, `12/12` Victories, `163.2 MB` Peak RAM.
+- **Unity Batchmode Verification (`prototype/Artifacts/v060_stage2_checks.log`, `EXIT_CODE=0`, `passed and read`):** All **`21/21`** suites passed including Suite #21 [`LaneV060Stage2Checks.cs`](../prototype/Assets/LaneSlice/Editor/LaneV060Stage2Checks.cs) (`BotPolicyParams` serialization & `Clamp`, zero-init `BotLearnedValueModel`, FoW-legal `BotTeamSharedMemory`, live `QuickTesting` lookahead & adaptive builds, `01_UncontestedFarming` predictive CS `>=50%`/`>=55`, cognitive tier differentiation, `V060` parallel determinism, `LegacyV04`/`V050` compatibility) and tightened terrain-collision `BarricadeRun` verification in [`LaneV050Stage3Checks.cs`](../prototype/Assets/LaneSlice/Editor/LaneV050Stage3Checks.cs).

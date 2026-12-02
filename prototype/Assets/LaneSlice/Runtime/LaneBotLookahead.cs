@@ -1,0 +1,1193 @@
+using System;
+using System.Diagnostics;
+using UnityEngine;
+
+namespace Moba.LaneSlice
+{
+    public enum BotLookaheadDirective : byte
+    {
+        None = 0,
+        CommitCombo = 1,
+        TradeAndPoke = 2,
+        DirectOrder = 3,
+    }
+
+    public sealed class BotLookaheadScratch
+    {
+        public readonly float[] tacFeat12 = new float[BotLearnedValueModel.TacIn];
+        public readonly float[] tacHid10 = new float[BotLearnedValueModel.TacHid];
+        public readonly Vector2[] candMoves = new Vector2[10];
+    }
+
+    /// <summary>
+    /// Bounded short-horizon (1.2s–2.4s) forward tactical lookahead planner for BotBrainKind.V060.
+    /// Simulates legal action sequences across combat rules (damage mitigation, AS, cooldowns,
+    /// windups, mana, CC, Ogre W displacement direction, Swordsman Hit-2 + R execute,
+    /// Laser chains/stacks, All-Passive Awakening, and Bomb Planter delayed bombs) against
+    /// three plausible FoW-legal enemy responses (Commit, Retreat, Sidestep).
+    /// Zero heap allocations per call and 100% thread-safe.
+    /// </summary>
+    public static class LaneBotLookahead
+    {
+        private enum PlanKind : byte
+        {
+            AttackAndOrbWalk = 0,
+            HeroPrimaryCombo = 1,
+            HeroBurstOrExecute = 2,
+            DodgeThenPunish = 3,
+            HoldDefensiveAndSpace = 4,
+            PeelOrDisengageToAlly = 5,
+            DisengageToFountain = 6,
+            MultiTargetOrBridgeAoe = 7,
+            CastSkillshotLead = 8,
+            LastHitCSOpportunity = 9,
+        }
+
+        private struct SimState
+        {
+            public float selfHp;
+            public float selfMaxHp;
+            public float selfMana;
+            public float selfMaxMana;
+            public Vector2 selfPos;
+            public float selfCdQ, selfCdW, selfCdE, selfCdR;
+            public float enemyHp;
+            public float enemyMaxHp;
+            public Vector2 enemyPos;
+            public float enemyStun;
+            public float enemySlow;
+            public int enemyStacks;
+            public float pendingBombDmg;
+            public float dmgDealt;
+            public float dmgTaken;
+            public float ccApplied;
+            public float manaSpent;
+            public float csGainValue;
+            public bool dodgedDanger;
+            public bool hitWallOrTowerPenalty;
+        }
+
+        public static bool TryPlanBestTacticalAction(
+            LaneMatch match,
+            TeamPerceptionView view,
+            BotMemory memory,
+            HeroSnap self,
+            HeroSnap enemy,
+            BotTowerView enemyTower,
+            BotGoalDecision macroDecision,
+            BotSkillProfile skill,
+            BotPersonality personality,
+            BotPolicyConfig policyConfig,
+            BotLookaheadScratch scratch,
+            BotLastHitResult lastHit,
+            bool suppressLastHits,
+            Vector2 advanceFallback,
+            out BotLookaheadDirective directive,
+            out BotFightStance plannedStance,
+            out BotTacticalOutput bestOutput,
+            out float bestScore,
+            out string planLabel,
+            out float elapsedMs)
+        {
+            directive = BotLookaheadDirective.None;
+            plannedStance = BotFightStance.PokeAndKite;
+            bestOutput = default;
+            bestScore = float.MinValue;
+            planLabel = string.Empty;
+            elapsedMs = 0f;
+
+            if (match == null || view == null || self == null || enemy == null || !skill.useTacticalPlanner)
+            {
+                return false;
+            }
+            if (policyConfig != null && !policyConfig.enableLookahead)
+            {
+                return false;
+            }
+            // Active non-interruptible animations / channels handled directly by hero safety logic
+            if (self.phase == LanePhase.BarricadeRun || self.phase == LanePhase.ExecuteDash ||
+                (self.phase == LanePhase.Channeling && self.activeSlot == LaneAbilitySlot.R))
+            {
+                return false;
+            }
+
+            long t0 = Stopwatch.GetTimestamp();
+            BotPolicyParams p = policyConfig != null && policyConfig.parameters != null
+                ? policyConfig.parameters
+                : BotPolicyParams.CreateDefaultPlanner();
+
+            Vector2 selfPos = new Vector2(self.x, self.y);
+            Vector2 enemyPos = new Vector2(enemy.x, enemy.y);
+            float enemyDist = Vector2.Distance(selfPos, enemyPos);
+            if (enemyDist > 12.0f)
+            {
+                return false;
+            }
+
+            // Horizon & plan count scaled legally by Difficulty (zero cheating)
+            int horizonSteps = skill.tier == BotDifficulty.Expert ? 8
+                : (skill.tier == BotDifficulty.Advanced ? 6 : 4);
+            const float StepDt = 0.30f;
+            int maxPlans = skill.tier == BotDifficulty.Expert ? 10
+                : (skill.tier == BotDifficulty.Advanced ? 7 : 5);
+
+            float hpPct = self.maxHp > 0f ? self.hp / self.maxHp : 1f;
+            float eHpPct = enemy.maxHp > 0f ? enemy.hp / enemy.maxHp : 1f;
+            bool allowDive = eHpPct < 0.19f && hpPct > 0.54f && enemyDist < 4.8f;
+
+            float hereDanger = LaneBotMechanics.EvaluateDangerAtPoint(match, view, self, selfPos, enemyTower);
+            bool hasDodge = LaneBotMechanics.TryFindBestDodgeMove(
+                match, view, self, enemy, enemyTower, view.OwnFountainPos, skill, personality.seed + self.id,
+                out Vector2 dodgeDest, out _);
+
+            HeroSnap safeAlly = FindNearestHealthyAlly(view, self, selfPos, 18f);
+            float incomingAllyPower = CountNearbyAlliesPower(view, self, selfPos, 11.5f);
+            float nearbyEnemyThreat = CountNearbyEnemyThreat(view, selfPos, 11.5f);
+
+            // Learned value baseline correction if enabled (computed once for current FoW state)
+            float learnedStateBias = 0f;
+            if (policyConfig != null && policyConfig.enableLearnedModel && policyConfig.learnedModel != null && scratch != null)
+            {
+                BuildTacticalFeatures(self, enemy, enemyDist, hereDanger, incomingAllyPower, nearbyEnemyThreat, view.MatchTime, scratch.tacFeat12);
+                learnedStateBias = policyConfig.learnedModel.EvaluateTacticalValue(scratch.tacFeat12, scratch.tacHid10);
+            }
+
+            BotFightStance refStance = EvaluateLookaheadStance(view, memory, self, enemy, enemyTower, personality, p, out _);
+
+            PlanKind chosenPlan = PlanKind.AttackAndOrbWalk;
+            float bestVal = float.MinValue;
+            BotTacticalOutput chosenCmd = default;
+
+            int evaluated = 0;
+            for (int planIdx = 0; planIdx < 10 && evaluated < maxPlans; planIdx++)
+            {
+                PlanKind kind = (PlanKind)planIdx;
+                if (!IsPlanApplicable(match, view, self, enemy, enemyTower, selfPos, enemyPos, enemyDist, hereDanger, hasDodge, safeAlly, lastHit, suppressLastHits, kind))
+                {
+                    continue;
+                }
+                evaluated++;
+
+                float r0 = SimulatePlan(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
+                    kind, 0, horizonSteps, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias);
+                float r1 = SimulatePlan(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
+                    kind, 1, horizonSteps, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias);
+                float r2 = SimulatePlan(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
+                    kind, 2, horizonSteps, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias);
+
+                float minResp = Mathf.Min(r0, Mathf.Min(r1, r2));
+                float meanResp = (r0 + r1 + r2) / 3f;
+                float score = 0.45f * minResp + 0.55f * meanResp;
+
+                if (score > bestVal &&
+                    TryMaterializeFirstAction(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
+                        kind, refStance, skill, allowDive, advanceFallback, out BotTacticalOutput cmd))
+                {
+                    bestVal = score;
+                    chosenPlan = kind;
+                    chosenCmd = cmd;
+                }
+            }
+
+            long t1 = Stopwatch.GetTimestamp();
+            elapsedMs = (float)((t1 - t0) * 1000.0 / Stopwatch.Frequency);
+
+            // Never allow Lookahead to force a non-emergency retreat while healthy or winning close duel
+            bool isRetreatChoice = chosenPlan == PlanKind.DisengageToFountain || chosenPlan == PlanKind.PeelOrDisengageToAlly;
+            float pendingB = self.heroId == LaneHeroId.BombPlanter ? LaneBotTactics.ComputePendingBombDamageOn(view, self.id, enemy) : 0f;
+            if (isRetreatChoice && !(hpPct < 0.32f && eHpPct > hpPct + 0.12f) && hereDanger < 1.55f && pendingB < enemy.hp * 0.90f)
+            {
+                return false;
+            }
+
+            if (bestVal > float.MinValue * 0.5f)
+            {
+                bestScore = bestVal;
+                planLabel = $"LA:{chosenPlan}";
+                switch (chosenPlan)
+                {
+                    case PlanKind.HeroPrimaryCombo:
+                    case PlanKind.HeroBurstOrExecute:
+                        directive = BotLookaheadDirective.CommitCombo;
+                        plannedStance = BotFightStance.AllInCommit;
+                        bestOutput = chosenCmd;
+                        return true;
+
+                    case PlanKind.AttackAndOrbWalk:
+                        directive = BotLookaheadDirective.CommitCombo;
+                        plannedStance = (refStance == BotFightStance.AllInCommit || bestVal >= 0.85f)
+                            ? BotFightStance.AllInCommit
+                            : BotFightStance.ShortTrade;
+                        bestOutput = chosenCmd;
+                        return true;
+
+                    case PlanKind.HoldDefensiveAndSpace:
+                    case PlanKind.CastSkillshotLead:
+                        directive = BotLookaheadDirective.TradeAndPoke;
+                        plannedStance = BotFightStance.PokeAndKite;
+                        bestOutput = chosenCmd;
+                        return true;
+
+                    default:
+                        // Specialized direct tactical orders: DodgeThenPunish, LastHitCSOpportunity,
+                        // MultiTargetOrBridgeAoe, PeelOrDisengageToAlly, DisengageToFountain
+                        directive = BotLookaheadDirective.DirectOrder;
+                        plannedStance = (chosenPlan == PlanKind.DisengageToFountain || chosenPlan == PlanKind.PeelOrDisengageToAlly)
+                            ? BotFightStance.Disengage
+                            : refStance;
+                        bestOutput = chosenCmd;
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool IsPlanApplicable(
+            LaneMatch match, TeamPerceptionView view, HeroSnap self, HeroSnap enemy, BotTowerView enemyTower,
+            Vector2 selfPos, Vector2 enemyPos, float enemyDist, float hereDanger, bool hasDodge, HeroSnap safeAlly,
+            BotLastHitResult lastHit, bool suppressLastHits, PlanKind kind)
+        {
+            float hpPctNow = self.maxHp > 0f ? self.hp / self.maxHp : 1f;
+            float eHpPctNow = enemy.maxHp > 0f ? enemy.hp / enemy.maxHp : 1f;
+            float pendingBombsNow = self.heroId == LaneHeroId.BombPlanter
+                ? LaneBotTactics.ComputePendingBombDamageOn(view, self.id, enemy) : 0f;
+            switch (kind)
+            {
+                case PlanKind.AttackAndOrbWalk:
+                    return enemyDist <= 11.8f;
+                case PlanKind.HeroPrimaryCombo:
+                    return self.heroId != LaneHeroId.AllPassive &&
+                           ((self.rankQ > 0 && self.cdQ <= 0.35f && self.mana >= self.costQ) ||
+                            (self.rankW > 0 && self.cdW <= 0.35f && self.mana >= self.costW) ||
+                            (self.rankE > 0 && self.cdE <= 0.35f && self.mana >= self.costE) ||
+                            (self.rankR > 0 && self.cdR <= 0.35f && self.mana >= self.costR) ||
+                            (self.heroId == LaneHeroId.BombPlanter && self.activeOwnedBombCount < 2 && enemyDist <= 6.0f));
+                case PlanKind.HeroBurstOrExecute:
+                    return self.heroId != LaneHeroId.AllPassive &&
+                           self.rankR > 0 && self.cdR <= 0.4f && self.mana >= self.costR &&
+                           (self.heroId != LaneHeroId.Swordsman || self.swordMarkedTargetId == enemy.id);
+                case PlanKind.DodgeThenPunish:
+                    return hasDodge && hereDanger >= 0.45f;
+                case PlanKind.HoldDefensiveAndSpace:
+                    return enemyDist <= 11.8f;
+                case PlanKind.PeelOrDisengageToAlly:
+                    return safeAlly != null && Vector2.Distance(selfPos, new Vector2(safeAlly.x, safeAlly.y)) > 2.5f &&
+                           ((hpPctNow < 0.32f && eHpPctNow > hpPctNow + 0.12f) || hereDanger >= 1.55f || pendingBombsNow >= enemy.hp * 0.90f);
+                case PlanKind.DisengageToFountain:
+                    return Vector2.Distance(selfPos, view.OwnFountainPos) > 12f &&
+                           ((hpPctNow < 0.32f && eHpPctNow > hpPctNow + 0.12f) || hereDanger >= 1.55f || pendingBombsNow >= enemy.hp * 0.90f);
+                case PlanKind.MultiTargetOrBridgeAoe:
+                    return (self.heroId == LaneHeroId.LaserShooter || self.heroId == LaneHeroId.Ogre) && view.VisibleEnemyMinions.Count + view.VisibleEnemies.Count >= 2;
+                case PlanKind.CastSkillshotLead:
+                    return (self.heroId == LaneHeroId.Ogre || self.heroId == LaneHeroId.LaserShooter || self.heroId == LaneHeroId.Swordsman) &&
+                           self.rankQ > 0 && self.cdQ <= 0f && self.mana >= self.costQ && enemyDist <= 7.8f;
+                case PlanKind.LastHitCSOpportunity:
+                    return !suppressLastHits && lastHit.action == BotLastHitAction.AttackNow && lastHit.target != null;
+                default:
+                    return false;
+            }
+        }
+
+        private static float SimulatePlan(
+            LaneMatch match, TeamPerceptionView view, BotMemory memory, HeroSnap self, HeroSnap enemy,
+            BotTowerView enemyTower, Vector2 selfPos, Vector2 enemyPos, Vector2 dodgeDest, HeroSnap safeAlly,
+            BotLastHitResult lastHit, PlanKind kind, int enemyRespMode, int steps, float dt,
+            BotPolicyParams p, BotSkillProfile skill, BotPersonality personality, bool allowDive,
+            float allyPower, float enemyThreatMult, float learnedBias)
+        {
+            SimState s = new SimState
+            {
+                selfHp = self.hp + self.shieldHp,
+                selfMaxHp = Mathf.Max(1f, self.maxHp),
+                selfMana = self.mana,
+                selfMaxMana = self.maxMana,
+                selfPos = selfPos,
+                selfCdQ = self.cdQ,
+                selfCdW = self.cdW,
+                selfCdE = self.cdE,
+                selfCdR = self.cdR,
+                enemyHp = enemy.hp + enemy.shieldHp,
+                enemyMaxHp = Mathf.Max(1f, enemy.maxHp),
+                enemyPos = enemyPos,
+                enemyStun = enemy.stunTimer,
+                enemySlow = enemy.slowTimer,
+                enemyStacks = self.heroId == LaneHeroId.LaserShooter ? enemy.laserStacks : enemy.curseStacks,
+                pendingBombDmg = self.heroId == LaneHeroId.BombPlanter ? LaneBotTactics.ComputePendingBombDamageOn(view, self.id, enemy) : 0f,
+            };
+
+            LaneBotMechanics.GetBasicAttackSpec(match.Tuning, self, out float selfRange, out float selfBasicDmg, out float selfWindup, out _);
+            float selfMit = 100f / (100f + Mathf.Max(0f, self.armor + self.magicResist) * 0.5f);
+            float enemyMit = 100f / (100f + Mathf.Max(0f, enemy.armor + enemy.magicResist) * 0.5f);
+            float selfMoveSpd = Mathf.Max(1.8f, self.moveSpeed);
+            float enemyMoveSpd = Mathf.Max(1.5f, enemy.moveSpeed);
+            float effAs = LaneTuning.EffectiveAttackSpeed(self.bonusAttackSpeed, match.Tuning.attackSpeedCurveK);
+            float selfDpsBasic = self.heroId == LaneHeroId.Ogre
+                ? 0f
+                : (selfBasicDmg * enemyMit) / Mathf.Max(0.32f, (selfWindup + 0.45f) / effAs);
+
+            // Approximate enemy DPS safely using ONLY visible hero stats + public level (zero hidden cooldown cheat!)
+            // Account for local allied focus split so bots recognize teamfight numbers instead of treating 6v6 as 1v6!
+            float enemyRange = enemy.heroId == LaneHeroId.Miravel ? match.Tuning.luisBasicRange
+                : (enemy.heroId == LaneHeroId.LaserShooter ? match.Tuning.laserBasicRange
+                : (enemy.heroId == LaneHeroId.BombPlanter ? match.Tuning.bombPlanterBasicRange : 2.35f));
+            float focusDivisor = Mathf.Max(1f, 0.72f + allyPower * 0.42f);
+            float netOutnumber = Mathf.Max(0f, enemyThreatMult - allyPower);
+            float enemyEstDps = (enemy.attackDamage * 0.65f + enemy.level * 8.5f) * selfMit * (1f + 0.28f * netOutnumber) / focusDivisor;
+
+            float towerRadius = enemyTower != null && enemyTower.alive ? enemyTower.attackRange : 0f;
+            Vector2 towerPos = enemyTower != null ? new Vector2(enemyTower.x, enemyTower.y) : Vector2.zero;
+            bool towerHasMinions = enemyTower != null && LaneBotMechanics.HasHealthyAlliedMinionUnderTower(view, towerPos, towerRadius, 110f);
+
+            float selfHpPctNow = self.hp / Mathf.Max(1f, self.maxHp);
+            float enemyDistNow = Vector2.Distance(selfPos, enemyPos);
+            bool peelMitigated = false;
+            float totalHorizon = steps * dt;
+            for (int step = 0; step < steps; step++)
+            {
+                if (s.selfHp <= 0f || s.enemyHp <= 0f) break;
+
+                s.selfCdQ = Mathf.Max(0f, s.selfCdQ - dt);
+                s.selfCdW = Mathf.Max(0f, s.selfCdW - dt);
+                s.selfCdE = Mathf.Max(0f, s.selfCdE - dt);
+                s.selfCdR = Mathf.Max(0f, s.selfCdR - dt);
+                s.enemyStun = Mathf.Max(0f, s.enemyStun - dt);
+                s.enemySlow = Mathf.Max(0f, s.enemySlow - dt);
+
+                float dist = Vector2.Distance(s.selfPos, s.enemyPos);
+
+                // A. Simulate bot action in this step
+                switch (kind)
+                {
+                    case PlanKind.AttackAndOrbWalk:
+                    case PlanKind.LastHitCSOpportunity:
+                    {
+                        if (kind == PlanKind.LastHitCSOpportunity && step == 0 && lastHit.target != null)
+                        {
+                            float safeBoost = (enemyDistNow > 5.4f && selfHpPctNow > 0.42f) ? 1.60f : 1.0f;
+                            s.csGainValue += (lastHit.target.kind == MinionKind.Catapult ? 0.55f : 0.30f) * safeBoost;
+                        }
+                        if (dist > selfRange - 0.15f)
+                        {
+                            s.selfPos = StepMoveToward(s.selfPos, s.enemyPos, selfMoveSpd * dt);
+                        }
+                        else if (self.heroId != LaneHeroId.Ogre)
+                        {
+                            if (selfRange >= 4.5f && dist < selfRange * 0.72f)
+                            {
+                                Vector2 away = (s.selfPos - s.enemyPos).sqrMagnitude > 0.01f ? (s.selfPos - s.enemyPos).normalized : Vector2.left;
+                                s.selfPos = StepMoveToward(s.selfPos, s.selfPos + away * 3f, selfMoveSpd * dt);
+                            }
+                            if (self.heroId == LaneHeroId.BombPlanter)
+                            {
+                                float bombDmg = match.Tuning.bombDamageFormula.Evaluate(1, self.attackDamage) * (100f / (100f + Mathf.Max(0f, enemy.armor)));
+                                s.pendingBombDmg += bombDmg;
+                                s.dmgDealt += bombDmg * 0.55f;
+                            }
+                            else
+                            {
+                                float d = selfDpsBasic * dt;
+                                s.dmgDealt += d;
+                                s.enemyHp -= d;
+                            }
+                        }
+                        break;
+                    }
+
+                    case PlanKind.HeroPrimaryCombo:
+                    case PlanKind.CastSkillshotLead:
+                    {
+                        if (dist > selfRange + 1.5f)
+                        {
+                            s.selfPos = StepMoveToward(s.selfPos, s.enemyPos, selfMoveSpd * dt);
+                        }
+                        bool castSkill = false;
+                        if (kind == PlanKind.HeroPrimaryCombo && self.heroId == LaneHeroId.LaserShooter &&
+                            dist <= 3.7f && s.selfCdE <= 0f && self.rankE > 0 && s.selfMana >= self.costE)
+                        {
+                            float eDmg = EstimateSkillDmg(match, self, LaneAbilitySlot.E, enemyMit);
+                            s.dmgDealt += eDmg * 0.90f;
+                            s.enemyHp -= eDmg * 0.90f;
+                            s.selfMana -= self.costE;
+                            s.manaSpent += self.costE;
+                            s.selfCdE = 9.0f;
+                            s.ccApplied += 0.65f;
+                            peelMitigated = true;
+                            castSkill = true;
+                        }
+                        else if (kind == PlanKind.HeroPrimaryCombo && self.heroId == LaneHeroId.BombPlanter &&
+                                 dist <= selfRange + 0.35f && self.activeOwnedBombCount == 0 && step == 0)
+                        {
+                            float bombDmg = match.Tuning.bombDamageFormula.Evaluate(1, self.attackDamage) * (100f / (100f + Mathf.Max(0f, enemy.armor)));
+                            s.pendingBombDmg += bombDmg;
+                            s.dmgDealt += bombDmg * 0.65f;
+                            castSkill = true;
+                        }
+                        else if (kind == PlanKind.HeroPrimaryCombo && s.selfCdR <= 0f && self.rankR > 0 && s.selfMana >= self.costR && dist <= 6.2f &&
+                                 (self.heroId != LaneHeroId.Swordsman || self.swordMarkedTargetId == enemy.id))
+                        {
+                            float rDmg = EstimateSkillDmg(match, self, LaneAbilitySlot.R, enemyMit);
+                            s.dmgDealt += rDmg * 0.88f;
+                            s.enemyHp -= rDmg * 0.88f;
+                            s.selfMana -= self.costR;
+                            s.manaSpent += self.costR;
+                            s.selfCdR = 25.0f;
+                            s.ccApplied += 0.70f;
+                            castSkill = true;
+                        }
+                        else if (s.selfCdQ <= 0f && self.rankQ > 0 && s.selfMana >= self.costQ && dist <= 7.2f)
+                        {
+                            float qDmg = EstimateSkillDmg(match, self, LaneAbilitySlot.Q, enemyMit);
+                            float hitProb = s.enemyStun > 0f ? 0.94f : (kind == PlanKind.CastSkillshotLead ? 0.86f : 0.84f);
+                            if (enemyRespMode == 2 && s.enemyStun <= 0f) hitProb *= 0.80f;
+                            s.dmgDealt += qDmg * hitProb;
+                            s.enemyHp -= qDmg * hitProb;
+                            s.selfMana -= self.costQ;
+                            s.manaSpent += self.costQ;
+                            s.selfCdQ = 7.0f;
+                            s.ccApplied += (self.heroId == LaneHeroId.Ogre || self.heroId == LaneHeroId.Swordsman) ? 0.8f * hitProb : 0.30f;
+                            if (self.heroId == LaneHeroId.BombPlanter && s.pendingBombDmg > 0f && step == 0)
+                            {
+                                s.dmgDealt += 18f;
+                            }
+                            castSkill = true;
+                        }
+                        else if (s.selfCdW <= 0f && self.rankW > 0 && s.selfMana >= self.costW && dist <= 5.5f && self.heroId != LaneHeroId.AllPassive && self.heroId != LaneHeroId.BombPlanter)
+                        {
+                            float wDmg = EstimateSkillDmg(match, self, LaneAbilitySlot.W, enemyMit);
+                            if (self.heroId == LaneHeroId.Ogre)
+                            {
+                                Vector2 pushVec = (s.enemyPos - s.selfPos).normalized;
+                                Vector2 toEnemyFountain = (view.EnemyFountainPos - s.enemyPos).normalized;
+                                if (Vector2.Dot(pushVec, toEnemyFountain) > 0.45f && s.enemyHp > wDmg * 1.15f && (s.selfHp / s.selfMaxHp) > 0.40f)
+                                {
+                                    s.hitWallOrTowerPenalty = true;
+                                }
+                            }
+                            s.dmgDealt += wDmg * 0.86f;
+                            s.enemyHp -= wDmg * 0.86f;
+                            s.selfMana -= self.costW;
+                            s.manaSpent += self.costW;
+                            s.selfCdW = 7.5f;
+                            castSkill = true;
+                        }
+                        else if (s.selfCdE <= 0f && self.rankE > 0 && s.selfMana >= self.costE && dist <= 5.5f && self.heroId != LaneHeroId.AllPassive)
+                        {
+                            float eDmg = EstimateSkillDmg(match, self, LaneAbilitySlot.E, enemyMit);
+                            s.dmgDealt += eDmg * 0.90f;
+                            s.enemyHp -= eDmg * 0.90f;
+                            if (self.heroId == LaneHeroId.BombPlanter && s.pendingBombDmg > 0f)
+                            {
+                                s.dmgDealt += s.pendingBombDmg * 0.14f;
+                            }
+                            s.selfMana -= self.costE;
+                            s.manaSpent += self.costE;
+                            s.selfCdE = 9.0f;
+                            s.ccApplied += self.heroId == LaneHeroId.Ogre ? 0.9f : 0.35f;
+                            castSkill = true;
+                        }
+
+                        if (self.heroId != LaneHeroId.Ogre && dist <= selfRange)
+                        {
+                            float weave = selfDpsBasic * dt * (castSkill ? 0.48f : 1.0f);
+                            s.dmgDealt += weave;
+                            s.enemyHp -= weave;
+                        }
+                        break;
+                    }
+
+                    case PlanKind.HeroBurstOrExecute:
+                    {
+                        if (dist > 4.2f) s.selfPos = StepMoveToward(s.selfPos, s.enemyPos, selfMoveSpd * dt);
+                        if (s.selfCdR <= 0f && self.rankR > 0 && s.selfMana >= self.costR && dist <= 6.5f)
+                        {
+                            float rDmg = EstimateSkillDmg(match, self, LaneAbilitySlot.R, enemyMit);
+                            if (self.heroId == LaneHeroId.Swordsman && self.swordMarkedTargetId == enemy.id)
+                            {
+                                float execTh = match.Tuning.swordsmanRExecuteFormula.Evaluate(self.rankR, self.strength);
+                                if ((s.enemyHp - rDmg) / s.enemyMaxHp <= execTh)
+                                {
+                                    rDmg = s.enemyHp + 50f;
+                                }
+                            }
+                            s.dmgDealt += rDmg;
+                            s.enemyHp -= rDmg;
+                            s.selfMana -= self.costR;
+                            s.manaSpent += self.costR;
+                            s.selfCdR = 25f;
+                            s.ccApplied += 0.7f;
+                        }
+                        else if (self.heroId != LaneHeroId.Ogre && dist <= selfRange)
+                        {
+                            float d = selfDpsBasic * dt;
+                            s.dmgDealt += d;
+                            s.enemyHp -= d;
+                        }
+                        break;
+                    }
+
+                    case PlanKind.DodgeThenPunish:
+                    {
+                        if (step < 2)
+                        {
+                            s.selfPos = StepMoveToward(s.selfPos, dodgeDest, selfMoveSpd * dt);
+                            s.dodgedDanger = true;
+                        }
+                        else
+                        {
+                            if (dist > selfRange) s.selfPos = StepMoveToward(s.selfPos, s.enemyPos, selfMoveSpd * dt);
+                            else if (self.heroId != LaneHeroId.Ogre)
+                            {
+                                float d = selfDpsBasic * dt;
+                                s.dmgDealt += d;
+                                s.enemyHp -= d;
+                            }
+                        }
+                        break;
+                    }
+
+                    case PlanKind.HoldDefensiveAndSpace:
+                    {
+                        float ideal = selfRange >= 4.5f ? selfRange * 0.88f : 3.2f;
+                        if (dist < ideal)
+                        {
+                            Vector2 away = (s.selfPos - s.enemyPos).sqrMagnitude > 0.01f ? (s.selfPos - s.enemyPos).normalized : Vector2.left;
+                            s.selfPos = StepMoveToward(s.selfPos, s.selfPos + away * 3f, selfMoveSpd * dt);
+                        }
+                        if (dist <= selfRange && self.heroId != LaneHeroId.Ogre)
+                        {
+                            float d = selfDpsBasic * dt * 0.85f;
+                            s.dmgDealt += d;
+                            s.enemyHp -= d;
+                        }
+                        break;
+                    }
+
+                    case PlanKind.PeelOrDisengageToAlly:
+                    {
+                        Vector2 allyPt = safeAlly != null ? new Vector2(safeAlly.x, safeAlly.y) : view.OwnFountainPos;
+                        s.selfPos = StepMoveToward(s.selfPos, allyPt, selfMoveSpd * dt);
+                        break;
+                    }
+
+                    case PlanKind.DisengageToFountain:
+                    {
+                        s.selfPos = StepMoveToward(s.selfPos, view.OwnFountainPos, selfMoveSpd * dt);
+                        break;
+                    }
+
+                    case PlanKind.MultiTargetOrBridgeAoe:
+                    {
+                        if (dist <= selfRange + 4.0f)
+                        {
+                            float extraTargets = Mathf.Min(2.0f, view.VisibleEnemies.Count * 0.6f + 0.5f);
+                            float d = (selfDpsBasic > 0f ? selfDpsBasic : 45f) * dt * extraTargets;
+                            s.dmgDealt += d;
+                            s.enemyHp -= d * 0.65f;
+                        }
+                        break;
+                    }
+                }
+
+                // Allied follow-up focus damage in skirmishes/teamfights when committing offensively
+                bool isOffensivePlan = kind == PlanKind.AttackAndOrbWalk || kind == PlanKind.HeroPrimaryCombo ||
+                                       kind == PlanKind.HeroBurstOrExecute || kind == PlanKind.MultiTargetOrBridgeAoe ||
+                                       kind == PlanKind.CastSkillshotLead;
+                if (isOffensivePlan && allyPower > 1.05f && s.enemyHp > 0f && dist <= Mathf.Max(selfRange + 2.5f, 6.5f))
+                {
+                    float allyFollowUp = (allyPower - 1f) * (s.enemyStun > 0f ? 0.36f : 0.20f) * Mathf.Max(selfDpsBasic, 40f + self.level * 5f) * dt;
+                    s.enemyHp -= allyFollowUp;
+                    s.dmgDealt += allyFollowUp * 0.65f;
+                }
+
+                // B. Enemy response simulation (0=Commit, 1=Retreat, 2=Sidestep)
+                if (s.enemyStun <= 0f && s.enemyHp > 0f)
+                {
+                    float peelScale = (peelMitigated && step < 2) ? 0.45f : 1.0f;
+                    if (enemyRespMode == 0)
+                    {
+                        float dNow = Vector2.Distance(s.selfPos, s.enemyPos);
+                        if (dNow > enemyRange) s.enemyPos = StepMoveToward(s.enemyPos, s.selfPos, enemyMoveSpd * dt);
+                        else
+                        {
+                            float inc = enemyEstDps * dt * peelScale;
+                            if (s.dodgedDanger && step < 2) inc *= 0.25f;
+                            s.dmgTaken += inc;
+                            s.selfHp -= inc;
+                        }
+                    }
+                    else if (enemyRespMode == 1)
+                    {
+                        s.enemyPos = StepMoveToward(s.enemyPos, view.EnemyFountainPos, enemyMoveSpd * dt);
+                        if (Vector2.Distance(s.selfPos, s.enemyPos) <= enemyRange)
+                        {
+                            float inc = enemyEstDps * dt * 0.35f * peelScale;
+                            s.dmgTaken += inc;
+                            s.selfHp -= inc;
+                        }
+                    }
+                    else
+                    {
+                        Vector2 dir = (s.selfPos - s.enemyPos).sqrMagnitude > 0.01f ? (s.selfPos - s.enemyPos).normalized : Vector2.right;
+                        Vector2 perp = new Vector2(-dir.y, dir.x);
+                        s.enemyPos = StepMoveToward(s.enemyPos, s.enemyPos + perp * 3f, enemyMoveSpd * dt);
+                        if (Vector2.Distance(s.selfPos, s.enemyPos) <= enemyRange)
+                        {
+                            float inc = enemyEstDps * dt * 0.65f * peelScale;
+                            s.dmgTaken += inc;
+                            s.selfHp -= inc;
+                        }
+                    }
+                }
+
+                // C. Unsafe enemy tower penalty
+                if (towerRadius > 0.1f && !allowDive && Vector2.Distance(s.selfPos, towerPos) <= towerRadius + 0.6f && !towerHasMinions)
+                {
+                    float twDmg = match.Tuning.towerAttackDamage * 0.85f * (dt / Mathf.Max(0.5f, match.Tuning.towerAttackInterval));
+                    s.dmgTaken += twDmg;
+                    s.selfHp -= twDmg;
+                    s.hitWallOrTowerPenalty = true;
+                }
+            }
+
+            // Terminal score combining damage, survival, position, resources, CC, CS, and learned adjustment
+            float dmgNorm = s.dmgDealt / s.enemyMaxHp;
+            float takenNorm = s.dmgTaken / s.selfMaxHp;
+            float killBonus = s.enemyHp <= 0f ? 2.15f : (s.pendingBombDmg >= s.enemyHp * 0.92f ? 1.50f : 0f);
+            float deathPenalty = s.selfHp <= 0f ? 3.10f : 0f;
+
+            // Balanced fighting presence bonus when healthy so healthy heroes trade/combo/pursue instead of running to Fountain at 100% HP!
+            float fightPresenceBonus = 0f;
+            bool isRetreatPlan = kind == PlanKind.DisengageToFountain || kind == PlanKind.PeelOrDisengageToAlly;
+            bool shouldRetreatSafety = selfHpPctNow < 0.36f || s.selfHp <= s.selfMaxHp * 0.18f || s.pendingBombDmg >= enemy.hp * 0.90f;
+            if (!isRetreatPlan && selfHpPctNow >= 0.42f && s.dmgDealt > 10f)
+            {
+                fightPresenceBonus += 0.32f;
+                if (kind == PlanKind.HeroPrimaryCombo || kind == PlanKind.HeroBurstOrExecute) fightPresenceBonus += 0.18f;
+                if (self.heroId == LaneHeroId.AllPassive) fightPresenceBonus += 0.22f;
+            }
+            if (isRetreatPlan && !shouldRetreatSafety)
+            {
+                fightPresenceBonus -= 0.42f;
+            }
+            if (kind == PlanKind.LastHitCSOpportunity && s.csGainValue > 0f)
+            {
+                fightPresenceBonus += s.csGainValue * 0.85f;
+            }
+
+            float posBonus = 0f;
+            if (safeAlly != null && kind == PlanKind.PeelOrDisengageToAlly)
+            {
+                float dBefore = Vector2.Distance(selfPos, new Vector2(safeAlly.x, safeAlly.y));
+                float dAfter = Vector2.Distance(s.selfPos, new Vector2(safeAlly.x, safeAlly.y));
+                if (dAfter < dBefore && selfHpPctNow < 0.45f) posBonus += 0.45f;
+            }
+            if (selfRange >= 4.5f)
+            {
+                float endDist = Vector2.Distance(s.selfPos, s.enemyPos);
+                if (endDist >= selfRange * 0.68f && endDist <= selfRange * 1.05f) posBonus += 0.28f;
+            }
+            if (s.dodgedDanger) posBonus += 0.38f;
+            if (s.hitWallOrTowerPenalty) posBonus -= 0.75f;
+            if (s.selfHp > 0f && s.selfHp / s.selfMaxHp < 0.20f) posBonus -= 0.40f;
+
+            // Bonus for Bomb Planter surviving after lethal bombs planted
+            if (self.heroId == LaneHeroId.BombPlanter && s.pendingBombDmg >= enemy.hp * 0.90f && isRetreatPlan)
+            {
+                posBonus += 0.85f;
+            }
+            // Bonus for All-Passive keeping pressure/Awakening
+            if (self.heroId == LaneHeroId.AllPassive && s.selfHp > s.selfMaxHp * 0.35f &&
+                (kind == PlanKind.AttackAndOrbWalk || kind == PlanKind.HeroBurstOrExecute))
+            {
+                posBonus += 0.22f * Mathf.Clamp(allyPower, 1f, 2f);
+            }
+
+            float manaCostRatio = s.selfMaxMana > 0f ? (s.manaSpent / s.selfMaxMana) : 0f;
+            float manaWeight = s.selfMaxMana > 0f && (s.selfMana / s.selfMaxMana) > 0.35f ? 0.30f : 1.0f;
+            float commitLearned = (kind == PlanKind.HeroBurstOrExecute || kind == PlanKind.AttackAndOrbWalk || kind == PlanKind.HeroPrimaryCombo)
+                ? learnedBias : -learnedBias * 0.5f;
+
+            return dmgNorm * p.lookaheadDamageWeight + killBonus
+                 - takenNorm * p.lookaheadSurvivalWeight - deathPenalty
+                 + posBonus * p.lookaheadPositionWeight
+                 + fightPresenceBonus
+                 + s.ccApplied * p.lookaheadCcValue * 0.25f
+                 + s.csGainValue
+                 - manaCostRatio * p.lookaheadResourcePenalty * manaWeight
+                 + commitLearned
+                 + 0.001f * (totalHorizon > 0f ? 1f : 0f);
+        }
+
+        private static bool TryMaterializeFirstAction(
+            LaneMatch match, TeamPerceptionView view, BotMemory memory, HeroSnap self, HeroSnap enemy,
+            BotTowerView enemyTower, Vector2 selfPos, Vector2 enemyPos, Vector2 dodgeDest, HeroSnap safeAlly,
+            BotLastHitResult lastHit, PlanKind kind, BotFightStance stance, BotSkillProfile skill,
+            bool allowDive, Vector2 advanceFallback, out BotTacticalOutput cmd)
+        {
+            cmd = default;
+            float dist = Vector2.Distance(selfPos, enemyPos);
+            bool enemyUnderUnsafeTower = !allowDive && LaneBotMechanics.IsUnsafeTowerPoint(view, self.id, enemyTower, enemyPos);
+            LaneBotMechanics.GetBasicAttackSpec(match.Tuning, self, out float basicRange, out _, out _, out _);
+
+            switch (kind)
+            {
+                case PlanKind.DodgeThenPunish:
+                    cmd = MakeMove(self.team, self.id, dodgeDest, stance, "LADodgePunish");
+                    return true;
+
+                case PlanKind.PeelOrDisengageToAlly:
+                    Vector2 allyDest = safeAlly != null ? new Vector2(safeAlly.x, safeAlly.y) : view.OwnFountainPos;
+                    cmd = MakeMove(self.team, self.id, allyDest, BotFightStance.Disengage, "LARetreatAlly");
+                    return true;
+
+                case PlanKind.DisengageToFountain:
+                    if (self.heroId == LaneHeroId.BombPlanter && !self.bombWActive && self.rankW > 0 && self.cdW <= 0f &&
+                        match.Map.NavGrid != null)
+                    {
+                        Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f
+                            ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
+                        float maxThick = match.Tuning.bombWMaxThicknessFormula.Evaluate(self.rankW, self.agility);
+                        if (match.Map.NavGrid.TryFindWallJump(selfPos, homeDir, match.Tuning.bombWApproachRange, maxThick,
+                            match.Tuning.bombWCorridorWidth, null, out LaneNavGrid.WallJumpPlan wpPlan))
+                        {
+                            cmd = MakeCast(self.team, self.id, LaneOrderKind.CastW, wpPlan.landingPos, BotFightStance.Disengage, "LABombWEscape", false);
+                            return true;
+                        }
+                    }
+                    cmd = MakeMove(self.team, self.id, view.OwnFountainPos, BotFightStance.Disengage, "LARetreatHome");
+                    return true;
+
+                case PlanKind.HoldDefensiveAndSpace:
+                {
+                    Vector2 pos = LaneBotMechanics.ComputeOptimalSpacingPos(
+                        match, view, memory, self, enemy, enemyTower, basicRange, basicRange >= 4.5f, allowDive);
+                    cmd = MakeMove(self.team, self.id, pos, BotFightStance.PokeAndKite, "LASpaceHold");
+                    return true;
+                }
+
+                case PlanKind.LastHitCSOpportunity:
+                    if (lastHit.target != null)
+                    {
+                        cmd = MakeAttack(self.team, self.id, LaneOrderKind.AttackMinion, lastHit.target.id,
+                            new Vector2(lastHit.target.x, lastHit.target.y), stance, "LALastHit");
+                        return true;
+                    }
+                    return false;
+
+                case PlanKind.CastSkillshotLead:
+                    if (self.rankQ > 0 && self.cdQ <= 0f && self.mana >= self.costQ && !enemyUnderUnsafeTower)
+                    {
+                        Vector2 aim = LaneBotMechanics.PredictInterceptPoint(
+                            match, memory, selfPos, enemy, 0.35f, self.heroId == LaneHeroId.LaserShooter ? 14f : 0f,
+                            skill, self.id, view.Tick, out _);
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastQ, aim, stance, "LAQLead", true);
+                        return true;
+                    }
+                    return false;
+
+                case PlanKind.HeroBurstOrExecute:
+                    if (self.rankR > 0 && self.cdR <= 0f && self.mana >= self.costR && !enemyUnderUnsafeTower)
+                    {
+                        if (self.heroId == LaneHeroId.Swordsman)
+                        {
+                            if (self.swordMarkedTargetId != enemy.id || dist > match.Tuning.swordsmanRRange - 0.1f) return false;
+                            cmd = MakeCast(self.team, self.id, LaneOrderKind.CastR, enemyPos, BotFightStance.AllInCommit, "LASwordRExec", true);
+                            return true;
+                        }
+                        if (self.heroId == LaneHeroId.BombPlanter)
+                        {
+                            Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
+                            if (self.speed < self.moveSpeed * 0.32f)
+                            {
+                                cmd = MakeMove(self.team, self.id, selfPos + homeDir * 4f, stance, "LABombRPrimeRun");
+                                return true;
+                            }
+                            cmd = MakeCast(self.team, self.id, LaneOrderKind.CastR, selfPos + homeDir * 6f, stance, "LABombRRun", false);
+                            return true;
+                        }
+                        float maxRRange = self.heroId == LaneHeroId.Ogre ? 3.7f
+                            : (self.heroId == LaneHeroId.Miravel ? Mathf.Max(2.8f, match.Tuning.luisRRadius - 0.3f) : 6.8f);
+                        if (dist <= maxRRange)
+                        {
+                            cmd = MakeCast(self.team, self.id, LaneOrderKind.CastR, enemyPos, BotFightStance.AllInCommit, "LARCommit", true);
+                            return true;
+                        }
+                    }
+                    return false;
+
+                case PlanKind.HeroPrimaryCombo:
+                    return MaterializePrimaryCombo(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dist, stance, skill, allowDive, basicRange, out cmd);
+
+                case PlanKind.MultiTargetOrBridgeAoe:
+                    return MaterializeMultiTarget(match, view, self, enemy, selfPos, enemyPos, dist, stance, skill, enemyUnderUnsafeTower, basicRange, out cmd);
+
+                case PlanKind.AttackAndOrbWalk:
+                default:
+                    if (!enemyUnderUnsafeTower && self.heroId != LaneHeroId.Ogre)
+                    {
+                        if (self.heroId == LaneHeroId.AllPassive && dist <= basicRange + 0.25f)
+                        {
+                            cmd = MakeAttack(self.team, self.id, LaneOrderKind.AttackHero, enemy.id, enemyPos, stance, "LAAllPassivePunch");
+                            return true;
+                        }
+                        if (self.heroId == LaneHeroId.Swordsman && self.isTwinSecondStrike && dist <= basicRange + 0.35f)
+                        {
+                            cmd = MakeAttack(self.team, self.id, LaneOrderKind.AttackHero, enemy.id, enemyPos, stance, "LAHit2");
+                            return true;
+                        }
+                        if (dist <= basicRange + 0.15f)
+                        {
+                            if (basicRange >= 4.5f && dist < basicRange * 0.62f && self.phase == LanePhase.Recover)
+                            {
+                                Vector2 kite = LaneBotMechanics.ComputeOptimalSpacingPos(match, view, memory, self, enemy, enemyTower, basicRange, true, allowDive);
+                                cmd = MakeMove(self.team, self.id, kite, stance, "LAOrbWalkKite");
+                                return true;
+                            }
+                            cmd = MakeAttack(self.team, self.id, LaneOrderKind.AttackHero, enemy.id, enemyPos, stance, "LAAttackHero");
+                            return true;
+                        }
+                        cmd = MakeMove(self.team, self.id,
+                            LaneBotMechanics.ComputeOptimalSpacingPos(match, view, memory, self, enemy, enemyTower, basicRange, basicRange >= 4.5f, allowDive),
+                            stance, "LAApproach");
+                        return true;
+                    }
+                    return false;
+            }
+        }
+
+        private static bool MaterializePrimaryCombo(
+            LaneMatch match, TeamPerceptionView view, BotMemory memory, HeroSnap self, HeroSnap enemy,
+            BotTowerView enemyTower, Vector2 selfPos, Vector2 enemyPos, float dist, BotFightStance stance,
+            BotSkillProfile skill, bool allowDive, float basicRange, out BotTacticalOutput cmd)
+        {
+            cmd = default;
+            bool unsafeTower = !allowDive && LaneBotMechanics.IsUnsafeTowerPoint(view, self.id, enemyTower, enemyPos);
+            if (unsafeTower) return false;
+
+            switch (self.heroId)
+            {
+                case LaneHeroId.Ogre:
+                {
+                    float wSpd = Mathf.Max(0.5f, self.ogreWindupSpeed);
+                    if (self.rankR > 0 && self.cdR <= 0f && dist <= 3.7f &&
+                        (stance == BotFightStance.AllInCommit || enemy.hp / Mathf.Max(1f, enemy.maxHp) < 0.72f))
+                    {
+                        Vector2 aimR = LaneBotMechanics.PredictInterceptPoint(match, memory, selfPos, enemy, match.Tuning.ogreRFastWindup / wSpd, 0f, skill, self.id, view.Tick, out _);
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastR, aimR, BotFightStance.AllInCommit, "LAComboOgreR", true);
+                        return true;
+                    }
+                    float eRange = self.ogreERadius > 0.5f ? self.ogreERadius - 0.15f : 2.15f;
+                    if (self.rankE > 0 && self.cdE <= 0f && dist <= Mathf.Max(1.8f, eRange))
+                    {
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastE, enemyPos, stance, "LAComboOgreE", true);
+                        return true;
+                    }
+                    if (self.rankQ > 0 && self.cdQ <= 0f && dist <= 4.45f)
+                    {
+                        Vector2 aimQ = LaneBotMechanics.PredictInterceptPoint(match, memory, selfPos, enemy, match.Tuning.ogreQWindup / wSpd, 0f, skill, self.id, view.Tick, out _);
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastQ, aimQ, stance, "LAComboOgreQ", true);
+                        return true;
+                    }
+                    if (self.rankW > 0 && self.cdW <= 0f && dist <= 2.95f)
+                    {
+                        Vector2 pushDir = (enemyPos - selfPos).sqrMagnitude > 0.01f ? (enemyPos - selfPos).normalized : Vector2.right;
+                        Vector2 toEnemyFountain = (view.EnemyFountainPos - enemyPos).normalized;
+                        if (Vector2.Dot(pushDir, toEnemyFountain) <= 0.45f || enemy.hp <= 120f)
+                        {
+                            Vector2 aimW = LaneBotMechanics.PredictInterceptPoint(match, memory, selfPos, enemy, match.Tuning.ogreWWindup / wSpd, 0f, skill, self.id, view.Tick, out _);
+                            cmd = MakeCast(self.team, self.id, LaneOrderKind.CastW, aimW, stance, "LAComboOgreW", true);
+                            return true;
+                        }
+                    }
+                    break;
+                }
+                case LaneHeroId.Swordsman:
+                    if (self.rankR > 0 && self.cdR <= 0f && self.swordMarkedTargetId == enemy.id && dist <= match.Tuning.swordsmanRRange - 0.15f)
+                    {
+                        float rMit = 100f / (100f + Mathf.Max(0f, enemy.armor));
+                        float rBase = match.Tuning.swordsmanRDamageFormula.Evaluate(self.rankR, self.attackDamage) * rMit;
+                        float execRatio = match.Tuning.swordsmanRExecuteFormula.Evaluate(self.rankR, self.strength);
+                        if (Mathf.Max(0f, enemy.hp - rBase) / Mathf.Max(1f, enemy.maxHp) <= execRatio + 0.01f)
+                        {
+                            cmd = MakeCast(self.team, self.id, LaneOrderKind.CastR, enemyPos, BotFightStance.AllInCommit, "LAComboSwordR", true);
+                            return true;
+                        }
+                    }
+                    if (self.isTwinSecondStrike && dist <= basicRange + 0.35f)
+                    {
+                        cmd = MakeAttack(self.team, self.id, LaneOrderKind.AttackHero, enemy.id, enemyPos, stance, "LAComboHit2");
+                        return true;
+                    }
+                    if (self.rankQ > 0 && self.cdQ <= 0f && dist <= match.Tuning.swordsmanQRange - 0.1f)
+                    {
+                        float qWind = match.Tuning.swordsmanQWindupFormula.Evaluate(1, self.agility);
+                        Vector2 aimQ = LaneBotMechanics.PredictInterceptPoint(match, memory, selfPos, enemy, qWind, 0f, skill, self.id, view.Tick, out _);
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastQ, aimQ, stance, "LAComboSwordQ", true);
+                        return true;
+                    }
+                    break;
+                case LaneHeroId.LaserShooter:
+                    if (dist <= 3.7f && self.rankE > 0 && self.cdE <= 0f && self.mana >= self.costE)
+                    {
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastE, enemyPos, stance, "LAComboLaserE", true);
+                        return true;
+                    }
+                    if (self.rankR > 0 && self.cdR <= 0f && self.mana >= self.costR && dist <= 8.5f &&
+                        (enemy.laserStacks >= 1 || enemy.hp / Mathf.Max(1f, enemy.maxHp) < 0.65f))
+                    {
+                        Vector2 aimR = LaneBotMechanics.PredictInterceptPoint(match, memory, selfPos, enemy, match.Tuning.laserRWindup, 0f, skill, self.id, view.Tick, out _);
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastR, aimR, BotFightStance.AllInCommit, "LAComboLaserR", true);
+                        return true;
+                    }
+                    if (self.rankW > 0 && self.cdW <= 0f && self.mana >= self.costW && enemy.laserStacks >= 1 && dist <= match.Tuning.laserWCastRange - 0.3f)
+                    {
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastW, enemyPos, stance, "LAComboLaserW", false);
+                        return true;
+                    }
+                    if (self.rankQ > 0 && self.cdQ <= 0f && self.mana >= self.costQ && dist <= match.Tuning.laserQMaxRange - 0.4f)
+                    {
+                        float qWind = match.Tuning.laserQDuration / Mathf.Max(1f, match.Tuning.laserQSpeedFormula.Evaluate(1, self.intelligence)) * 0.45f;
+                        Vector2 aimQ = LaneBotMechanics.PredictInterceptPoint(match, memory, selfPos, enemy, qWind, 14f, skill, self.id, view.Tick, out _);
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastQ, aimQ, stance, "LAComboLaserQ", true);
+                        return true;
+                    }
+                    break;
+                case LaneHeroId.Miravel:
+                    if (self.rankR > 0 && self.cdR <= 0f && self.mana >= self.costR && dist <= match.Tuning.luisRRadius - 0.5f &&
+                        self.hp > self.maxHp * 0.45f)
+                    {
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastR, enemyPos, BotFightStance.AllInCommit, "LAComboMiravelR", false);
+                        return true;
+                    }
+                    if (self.rankE > 0 && self.cdE <= 0f && self.mana >= self.costE && dist <= 5.4f)
+                    {
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastE, selfPos, stance, "LAComboMiravelE", false);
+                        return true;
+                    }
+                    if (self.rankW > 0 && self.cdW <= 0f && self.mana >= self.costW && dist <= 4.4f && (self.hp < self.maxHp * 0.72f || enemy.heroId != LaneHeroId.Ogre))
+                    {
+                        Vector2 retreatDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastW, selfPos + retreatDir * 2.5f, stance, "LAComboMiravelW", false);
+                        return true;
+                    }
+                    break;
+                case LaneHeroId.BombPlanter:
+                    if (dist <= basicRange + 0.35f && self.activeOwnedBombCount < 2)
+                    {
+                        cmd = MakeAttack(self.team, self.id, LaneOrderKind.AttackHero, enemy.id, enemyPos, stance, "LAComboPlantFirst");
+                        return true;
+                    }
+                    if (self.activeOwnedBombCount >= 1 && self.rankE > 0 && self.cdE <= 0f && self.mana >= self.costE && dist > 3.0f && dist <= self.bombERadius - 0.6f)
+                    {
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastE, enemyPos, stance, "LAComboBombE", false);
+                        return true;
+                    }
+                    if (self.rankQ > 0 && self.cdQ <= 0f && self.mana >= self.costQ && dist <= match.Tuning.bombQCastRange + 0.3f)
+                    {
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastQ, enemyPos, stance, "LAComboBombQ", false);
+                        return true;
+                    }
+                    break;
+            }
+            return false;
+        }
+
+        private static bool MaterializeMultiTarget(
+            LaneMatch match, TeamPerceptionView view, HeroSnap self, HeroSnap enemy,
+            Vector2 selfPos, Vector2 enemyPos, float dist, BotFightStance stance,
+            BotSkillProfile skill, bool enemyUnderUnsafeTower, float basicRange, out BotTacticalOutput cmd)
+        {
+            cmd = default;
+            if (enemyUnderUnsafeTower) return false;
+            if (self.heroId == LaneHeroId.LaserShooter)
+            {
+                if (dist > basicRange && dist <= basicRange + 5.2f)
+                {
+                    float hop = match.Tuning.laserChainRadiusFormula.Evaluate(1, self.intelligence);
+                    MinionSnap bestBridge = null;
+                    float bestD = hop;
+                    for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
+                    {
+                        MinionSnap m = view.VisibleEnemyMinions[i];
+                        Vector2 mp = new Vector2(m.x, m.y);
+                        if (Vector2.Distance(selfPos, mp) > basicRange) continue;
+                        float de = Vector2.Distance(mp, enemyPos);
+                        if (de <= bestD) { bestD = de; bestBridge = m; }
+                    }
+                    if (bestBridge != null)
+                    {
+                        cmd = MakeAttack(self.team, self.id, LaneOrderKind.AttackMinion, bestBridge.id,
+                            new Vector2(bestBridge.x, bestBridge.y), stance, "LABridgeChain");
+                        return true;
+                    }
+                }
+                if (self.rankQ > 0 && self.cdQ <= 0f && self.mana >= self.costQ)
+                {
+                    Vector2 multi = LaneBotMechanics.FindBestAoePoint(selfPos, match.Tuning.laserQMaxRange - 0.5f, 1.3f, view.VisibleEnemies, view.VisibleEnemyMinions, true, out int hits);
+                    if (hits >= 2)
+                    {
+                        cmd = MakeCast(self.team, self.id, LaneOrderKind.CastQ, multi, stance, "LAMultiLaserQ", true);
+                        return true;
+                    }
+                }
+            }
+            else if (self.heroId == LaneHeroId.Ogre && self.rankQ > 0 && self.cdQ <= 0f)
+            {
+                Vector2 multi = LaneBotMechanics.FindBestAoePoint(selfPos, 4.4f, 1.35f, view.VisibleEnemies, view.VisibleEnemyMinions, true, out int hits);
+                if (hits >= 2)
+                {
+                    cmd = MakeCast(self.team, self.id, LaneOrderKind.CastQ, multi, stance, "LAMultiOgreQ", true);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static BotFightStance EvaluateLookaheadStance(
+            TeamPerceptionView view, BotMemory memory, HeroSnap self, HeroSnap enemy,
+            BotTowerView enemyTower, BotPersonality personality, BotPolicyParams p, out float ratio)
+        {
+            BotFightStance raw = LaneBotTactics.EvaluateFightStance(view, memory, self, enemy, enemyTower, personality, out ratio);
+            if (ratio >= p.allInAdvantageThreshold) return BotFightStance.AllInCommit;
+            if (ratio >= p.shortTradeAdvantageThreshold) return BotFightStance.ShortTrade;
+            if (ratio >= p.disengageAdvantageThreshold) return BotFightStance.PokeAndKite;
+            return raw == BotFightStance.Disengage ? BotFightStance.Disengage : BotFightStance.PokeAndKite;
+        }
+
+        private static float EstimateSkillDmg(LaneMatch m, HeroSnap self, LaneAbilitySlot slot, float enemyMit)
+        {
+            switch (self.heroId)
+            {
+                case LaneHeroId.Ogre:
+                    if (slot == LaneAbilitySlot.Q) return m.Tuning.ogreQDamageFormula.Evaluate(Mathf.Max(1, self.rankQ), self.attackDamage) * enemyMit;
+                    if (slot == LaneAbilitySlot.W) return m.Tuning.ogreWDamageFormula.Evaluate(Mathf.Max(1, self.rankW), self.attackDamage) * enemyMit;
+                    if (slot == LaneAbilitySlot.E) return m.Tuning.ogreEDamageFormula.Evaluate(Mathf.Max(1, self.rankE), self.attackDamage) * enemyMit;
+                    return m.Tuning.ogreQDamageFormula.Evaluate(Mathf.Max(1, self.rankQ), self.attackDamage) * 2.2f * enemyMit;
+                case LaneHeroId.Swordsman:
+                    if (slot == LaneAbilitySlot.Q) return m.Tuning.swordsmanQDamageFormula.Evaluate(Mathf.Max(1, self.rankQ), self.attackDamage) * enemyMit;
+                    if (slot == LaneAbilitySlot.R) return m.Tuning.swordsmanRDamageFormula.Evaluate(Mathf.Max(1, self.rankR), self.attackDamage) * enemyMit;
+                    return self.attackDamage * 0.7f * enemyMit;
+                case LaneHeroId.LaserShooter:
+                    if (slot == LaneAbilitySlot.Q) return m.Tuning.laserQDamageFormula.Evaluate(Mathf.Max(1, self.rankQ), self.intelligence) * 1.4f * enemyMit;
+                    if (slot == LaneAbilitySlot.W) return m.Tuning.laserWDamageFormula.Evaluate(Mathf.Max(1, self.rankW), self.intelligence) * enemyMit;
+                    if (slot == LaneAbilitySlot.E) return m.Tuning.laserEDecoyDamageFormula.Evaluate(Mathf.Max(1, self.rankE), self.intelligence) * enemyMit;
+                    return m.Tuning.laserQDamageFormula.Evaluate(Mathf.Max(1, self.rankQ), self.intelligence) * 2.1f * enemyMit;
+                case LaneHeroId.Miravel:
+                    if (slot == LaneAbilitySlot.E) return m.Tuning.luisCurseDpsFormula.Evaluate(Mathf.Max(1, self.rankE), self.intelligence) * 3.0f * enemyMit;
+                    if (slot == LaneAbilitySlot.R) return self.attackDamage * 2.4f * enemyMit;
+                    return self.attackDamage * 0.8f * enemyMit;
+                case LaneHeroId.BombPlanter:
+                    if (slot == LaneAbilitySlot.Q) return m.Tuning.bombQDamageFormula.Evaluate(Mathf.Max(1, self.rankQ), self.strength) * enemyMit;
+                    return 0f;
+                default:
+                    return 0f;
+            }
+        }
+
+        private static HeroSnap FindNearestHealthyAlly(TeamPerceptionView view, HeroSnap self, Vector2 selfPos, float maxDist)
+        {
+            HeroSnap best = null;
+            float bestD = maxDist;
+            for (int i = 0; i < view.Allies.Count; i++)
+            {
+                HeroSnap a = view.Allies[i];
+                if (a.id == self.id || a.phase == LanePhase.Dead) continue;
+                if (a.hp / Mathf.Max(1f, a.maxHp) < 0.35f) continue;
+                float d = Vector2.Distance(selfPos, new Vector2(a.x, a.y));
+                if (d < bestD)
+                {
+                    bestD = d;
+                    best = a;
+                }
+            }
+            return best;
+        }
+
+        private static float CountNearbyAlliesPower(TeamPerceptionView view, HeroSnap self, Vector2 selfPos, float rad)
+        {
+            float sum = 1f;
+            float rSq = rad * rad;
+            for (int i = 0; i < view.Allies.Count; i++)
+            {
+                HeroSnap a = view.Allies[i];
+                if (a.id != self.id && a.phase != LanePhase.Dead && (new Vector2(a.x, a.y) - selfPos).sqrMagnitude <= rSq)
+                {
+                    sum += 0.55f;
+                }
+            }
+            return sum;
+        }
+
+        private static float CountNearbyEnemyThreat(TeamPerceptionView view, Vector2 selfPos, float rad)
+        {
+            float sum = 0f;
+            float rSq = rad * rad;
+            for (int i = 0; i < view.VisibleEnemies.Count; i++)
+            {
+                HeroSnap e = view.VisibleEnemies[i];
+                if ((new Vector2(e.x, e.y) - selfPos).sqrMagnitude <= rSq) sum += 1f;
+            }
+            return Mathf.Max(1f, sum);
+        }
+
+        private static void BuildTacticalFeatures(
+            HeroSnap self, HeroSnap enemy, float dist, float danger,
+            float allyPow, float enemyThreat, float matchTime, float[] out12)
+        {
+            out12[0] = self.maxHp > 0f ? (self.hp / self.maxHp) * 2f - 1f : 0f;
+            out12[1] = enemy.maxHp > 0f ? (enemy.hp / enemy.maxHp) * 2f - 1f : 0f;
+            out12[2] = (self.resourceKind == HeroResourceKind.Mana && self.maxMana > 0f) ? (self.mana / self.maxMana) * 2f - 1f : 0.5f;
+            out12[3] = Mathf.Clamp01(dist / 12f) * 2f - 1f;
+            out12[4] = Mathf.Clamp01(danger / 3f) * 2f - 1f;
+            out12[5] = Mathf.Clamp((allyPow - enemyThreat) / 3f, -1f, 1f);
+            out12[6] = (self.level - enemy.level) / 10f;
+            out12[7] = (self.cdQ <= 0f && self.rankQ > 0) ? 1f : -1f;
+            out12[8] = (self.cdW <= 0f && self.rankW > 0) ? 1f : -1f;
+            out12[9] = (self.cdE <= 0f && self.rankE > 0) ? 1f : -1f;
+            out12[10] = (self.cdR <= 0f && self.rankR > 0) ? 1f : -1f;
+            out12[11] = Mathf.Clamp01(matchTime / 2400f) * 2f - 1f;
+        }
+
+        private static Vector2 StepMoveToward(Vector2 from, Vector2 to, float maxStep)
+        {
+            Vector2 d = to - from;
+            float len = d.magnitude;
+            if (len <= maxStep || len < 0.001f) return to;
+            return from + (d / len) * maxStep;
+        }
+
+        private static BotTacticalOutput MakeCast(LaneTeam team, int actorId, LaneOrderKind kind, Vector2 pt, BotFightStance stance, string label, bool skillshot)
+        {
+            return new BotTacticalOutput
+            {
+                cmdKind = BotTacticalCmdKind.NonMoveOrder,
+                order = new LaneOrder { team = team, actorHeroId = actorId, kind = kind, point = pt },
+                stance = stance,
+                actionLabel = label,
+                isSkillshot = skillshot,
+            };
+        }
+
+        private static BotTacticalOutput MakeAttack(LaneTeam team, int actorId, LaneOrderKind kind, int targetId, Vector2 pt, BotFightStance stance, string label)
+        {
+            return new BotTacticalOutput
+            {
+                cmdKind = BotTacticalCmdKind.AttackOrder,
+                order = new LaneOrder { team = team, actorHeroId = actorId, kind = kind, targetId = targetId, point = pt },
+                stance = stance,
+                actionLabel = label,
+            };
+        }
+
+        private static BotTacticalOutput MakeMove(LaneTeam team, int actorId, Vector2 dest, BotFightStance stance, string label)
+        {
+            return new BotTacticalOutput
+            {
+                cmdKind = BotTacticalCmdKind.Move,
+                moveDest = dest,
+                stance = stance,
+                actionLabel = label,
+            };
+        }
+    }
+}

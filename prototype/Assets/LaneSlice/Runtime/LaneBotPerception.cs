@@ -553,6 +553,87 @@ namespace Moba.LaneSlice
             }
         }
 
+        public void UpdateWithSharedVision(TeamPerceptionView view, HeroSnap self, LaneMap map, BotTeamCommBus comms)
+        {
+            Update(view, self, map);
+            if (view == null || self == null || comms == null) return;
+
+            float now = view.MatchTime;
+            BotTeamSharedMemory shared = comms.SharedMemory;
+
+            // Update camp visibility across ALL living allied heroes and allied wards (shared FoW vision)
+            if (view.JungleUnlocked)
+            {
+                for (int ci = 0; ci < camps.Count; ci++)
+                {
+                    BotCampMemory camp = camps[ci];
+                    bool hasVisibleAlive = false;
+                    for (int mi = 0; mi < view.VisibleMonsters.Count; mi++)
+                    {
+                        if (string.Equals(view.VisibleMonsters[mi].campId, camp.campId, StringComparison.Ordinal))
+                        {
+                            hasVisibleAlive = true;
+                            break;
+                        }
+                    }
+
+                    if (!hasVisibleAlive)
+                    {
+                        bool alliedEyeNear = false;
+                        for (int ai = 0; ai < view.Allies.Count; ai++)
+                        {
+                            HeroSnap a = view.Allies[ai];
+                            if (a.phase != LanePhase.Dead &&
+                                (new Vector2(a.x, a.y) - camp.anchor).sqrMagnitude <= 38.44f) // 6.2^2
+                            {
+                                alliedEyeNear = true;
+                                break;
+                            }
+                        }
+                        if (!alliedEyeNear)
+                        {
+                            for (int wi = 0; wi < view.AlliedWards.Count; wi++)
+                            {
+                                WardSnap w = view.AlliedWards[wi];
+                                if ((new Vector2(w.x, w.y) - camp.anchor).sqrMagnitude <= 49.0f) // 7.0^2
+                                {
+                                    alliedEyeNear = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (alliedEyeNear)
+                        {
+                            if (camp.expectedAlive || camp.lastObservedTime < 60f)
+                            {
+                                float respawn = camp.isBuff ? 300f : 150f;
+                                camp.estimatedRespawnTime = now + respawn;
+                            }
+                            camp.expectedAlive = false;
+                            camp.lastObservedTime = now;
+                        }
+                    }
+
+                    if (Mathf.Abs(camp.lastObservedTime - now) < 0.05f)
+                    {
+                        shared.ReportCampObservation(camp.campId, camp.expectedAlive, camp.lastObservedTime, camp.estimatedRespawnTime);
+                    }
+                    else if (shared.TryGetCampObservation(camp.campId, out BotTeamCampRecord rec) &&
+                             rec.lastObservedTime > camp.lastObservedTime)
+                    {
+                        camp.expectedAlive = rec.expectedAlive;
+                        camp.lastObservedTime = rec.lastObservedTime;
+                        camp.estimatedRespawnTime = rec.estimatedRespawnTime;
+                        if (!camp.expectedAlive && now >= camp.estimatedRespawnTime)
+                        {
+                            camp.expectedAlive = true;
+                        }
+                    }
+                }
+            }
+        }
+
         public bool TryGetEnemy(int heroId, out BotEnemyMemory mem) => enemies.TryGetValue(heroId, out mem);
 
         public IEnumerable<BotEnemyMemory> AllTrackedEnemies => enemies.Values;

@@ -289,5 +289,95 @@ namespace Moba.LaneSlice
             }
             return LaneAbilitySlot.None;
         }
+
+        public static LaneAbilitySlot SelectNextSkillToLevelV060(HeroSnap self, BotRole role, LaneTuning tuning)
+        {
+            if (self == null || self.skillPoints <= 0) return LaneAbilitySlot.None;
+
+            int allowedR = tuning != null
+                ? LaneRulesetPresets.MaxAllowedAbilityRank(LaneAbilitySlot.R, self.level, tuning)
+                : (self.level >= 6 ? 1 : 0);
+            if (self.rankR < allowedR)
+            {
+                return LaneAbilitySlot.R;
+            }
+
+            LaneAbilitySlot[] order;
+            switch (self.heroId)
+            {
+                case LaneHeroId.Miravel:
+                    order = role == BotRole.Support
+                        ? new[] { LaneAbilitySlot.Q, LaneAbilitySlot.E, LaneAbilitySlot.W }
+                        : new[] { LaneAbilitySlot.Q, LaneAbilitySlot.W, LaneAbilitySlot.E };
+                    break;
+                case LaneHeroId.Swordsman:
+                    order = new[] { LaneAbilitySlot.Q, LaneAbilitySlot.E, LaneAbilitySlot.W };
+                    break;
+                case LaneHeroId.LaserShooter:
+                    order = new[] { LaneAbilitySlot.Q, LaneAbilitySlot.W, LaneAbilitySlot.E };
+                    break;
+                case LaneHeroId.AllPassive:
+                    order = new[] { LaneAbilitySlot.W, LaneAbilitySlot.Q, LaneAbilitySlot.E };
+                    break;
+                case LaneHeroId.BombPlanter:
+                    order = role == BotRole.Support
+                        ? new[] { LaneAbilitySlot.Q, LaneAbilitySlot.E, LaneAbilitySlot.W }
+                        : new[] { LaneAbilitySlot.Q, LaneAbilitySlot.E, LaneAbilitySlot.W };
+                    break;
+                default: // Ogre
+                    order = role == BotRole.Support
+                        ? new[] { LaneAbilitySlot.Q, LaneAbilitySlot.E, LaneAbilitySlot.W }
+                        : new[] { LaneAbilitySlot.Q, LaneAbilitySlot.W, LaneAbilitySlot.E };
+                    break;
+            }
+
+            // Phase 1: Unlock 1 point in every basic skill first (full kit by level 3)
+            for (int i = 0; i < order.Length; i++)
+            {
+                LaneAbilitySlot slot = order[i];
+                int allowed = tuning != null ? LaneRulesetPresets.MaxAllowedAbilityRank(slot, self.level, tuning) : 1;
+                int cur = slot == LaneAbilitySlot.Q ? self.rankQ : (slot == LaneAbilitySlot.W ? self.rankW : self.rankE);
+                if (cur == 0 && allowed >= 1) return slot;
+            }
+
+            // Phase 2: Max primary ability first, then secondary, then tertiary
+            for (int i = 0; i < order.Length; i++)
+            {
+                LaneAbilitySlot slot = order[i];
+                int allowed = tuning != null ? LaneRulesetPresets.MaxAllowedAbilityRank(slot, self.level, tuning) : (tuning != null ? tuning.maxBasicRank : 3);
+                int cur = slot == LaneAbilitySlot.Q ? self.rankQ : (slot == LaneAbilitySlot.W ? self.rankW : self.rankE);
+                if (cur < allowed) return slot;
+            }
+            return LaneAbilitySlot.None;
+        }
+
+        public static int SelectNextPurchaseItemIdV060(HeroSnap self, int[] buildPlan, bool isStandardMode, out bool completesTarget)
+        {
+            completesTarget = false;
+            if (self == null || buildPlan == null) return 0;
+
+            bool usesMana = LaneMatch.GetHeroResourceKind(self.heroId) == HeroResourceKind.Mana;
+            int pick = SelectNextPurchaseItemId(self, buildPlan, isStandardMode, out bool comp);
+            if (pick > 0)
+            {
+                PurchasePlan check = LaneItems.ResolvePurchase(pick, self.items, self.gold, isStandardMode);
+                if (check.CanPurchase && (usesMana || !IsManaItem(pick)))
+                {
+                    completesTarget = comp;
+                    return pick;
+                }
+            }
+            return 0;
+        }
+
+        public static bool HasMeaningfulShopTripV060(HeroSnap self, int[] buildPlan, bool isStandardMode)
+        {
+            if (SelectNextPurchaseItemIdV060(self, buildPlan, isStandardMode, out bool completesTarget) <= 0)
+            {
+                return false;
+            }
+            if (completesTarget || (self != null && self.gold >= 1600)) return true;
+            return HasMeaningfulShopTrip(self, buildPlan, isStandardMode);
+        }
     }
 }

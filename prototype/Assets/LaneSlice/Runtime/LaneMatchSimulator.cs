@@ -21,6 +21,10 @@ namespace Moba.LaneSlice
         public float referenceMoveSpeed = 2.40f;
         public BotDifficulty difficulty = BotDifficulty.Advanced;
         public BotBrainKind brainKind = BotBrainKind.V050;
+        public BotBrainKind? redBrainOverride;
+        public BotDifficulty? redDifficultyOverride;
+        public BotPolicyConfig bluePolicy;
+        public BotPolicyConfig redPolicy;
         public bool personalityVariation = true;
         public float maxMatchMinutes = 90f;
         public int ticksPerStepBatch = 1; // 1 = 1x step cadence, 8 = 8x step cadence (must stay tick-identical)
@@ -170,8 +174,11 @@ namespace Moba.LaneSlice
                 roster[i].peerId = -1;
                 if (cfg.customRoster == null)
                 {
-                    roster[i].botDifficulty = cfg.difficulty;
-                    roster[i].brainKind = cfg.brainKind;
+                    bool useRedOverride = roster[i].team == LaneTeam.Red;
+                    roster[i].botDifficulty = useRedOverride && cfg.redDifficultyOverride.HasValue
+                        ? cfg.redDifficultyOverride.Value : cfg.difficulty;
+                    roster[i].brainKind = useRedOverride && cfg.redBrainOverride.HasValue
+                        ? cfg.redBrainOverride.Value : cfg.brainKind;
                 }
             }
             return roster;
@@ -213,7 +220,8 @@ namespace Moba.LaneSlice
                 BotTeamCommBus bus = sl.team == LaneTeam.Blue ? blueBus : redBus;
                 int pSeed = unchecked(cfg.seed * 397 ^ (sl.heroActorId * 101 + 7));
                 BotPersonality personality = BotPersonality.Create(pSeed, cfg.personalityVariation);
-                var b = new LaneBot(sl.team, sl.heroActorId, role, sl.brainKind, sl.botDifficulty, personality, bus, lane);
+                BotPolicyConfig pol = sl.team == LaneTeam.Blue ? cfg.bluePolicy : cfg.redPolicy;
+                var b = new LaneBot(sl.team, sl.heroActorId, role, sl.brainKind, sl.botDifficulty, personality, bus, lane, pol);
                 bots.Add(b);
                 botById[sl.heroActorId] = b;
             }

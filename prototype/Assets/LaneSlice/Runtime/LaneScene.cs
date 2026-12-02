@@ -354,7 +354,10 @@ namespace Moba.LaneSlice
         public void CycleRosterSlotBrain(int slotIdx)
         {
             if (slotIdx < 0 || slotIdx >= lobbyRoster.Count) return;
-            lobbyRoster[slotIdx].brainKind = lobbyRoster[slotIdx].brainKind == BotBrainKind.V050 ? BotBrainKind.LegacyV04 : BotBrainKind.V050;
+            BotBrainKind cur = lobbyRoster[slotIdx].brainKind;
+            lobbyRoster[slotIdx].brainKind = cur == BotBrainKind.V060
+                ? BotBrainKind.V050
+                : (cur == BotBrainKind.V050 ? BotBrainKind.LegacyV04 : BotBrainKind.V060);
         }
 
         public void SwapLobbySides()

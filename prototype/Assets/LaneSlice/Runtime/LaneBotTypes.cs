@@ -18,6 +18,7 @@ namespace Moba.LaneSlice
     {
         V050 = 0,
         LegacyV04 = 1,
+        V060 = 2,
     }
 
     public enum BotDifficulty : byte
@@ -264,5 +265,10 @@ namespace Moba.LaneSlice
         public int selectedTargetId;
         public float localThreatScore;
         public string heroDecisionState = string.Empty;
+        public int lookaheadEvaluations;
+        public float lookaheadTotalMs;
+        public string lookaheadBestPlan = string.Empty;
+        public float lookaheadBestScore;
+        public bool usedLearnedPolicy;
     }
 }

@@ -22,7 +22,7 @@ namespace Moba.LaneSlice
 
             // Row 1: Vision Mode + Playback + Follow + Overlays
             GUILayout.BeginHorizontal();
-            GUILayout.Label("<b><color=#88e2ff>SPECTATOR</color></b>", GUILayout.Width(82f));
+            GUILayout.Label("<b><color=#88e2ff>SPECTATOR</color></b>", GUILayout.Width(96f));
 
             foreach (var vm in new[]
             {
@@ -283,17 +283,17 @@ namespace Moba.LaneSlice
             aiDiagScroll = GUILayout.BeginScrollView(aiDiagScroll);
             GUILayout.Label($"<b>Bot #{chosen.ActorHeroId}</b> ({chosen.Team} {LaneNames.ShortName(d.heroId)}) • Role: <b>{BotRoleUtil.ShortLabel(chosen.Role)}</b>", sheetTextStyle);
             GUILayout.Label($"Difficulty: {chosen.Difficulty} • Brain: {chosen.BrainKind} • Seed: {per.seed}", sheetTextStyle);
-            GUILayout.Label($"Personality: Agg {per.aggression:0.2f} Risk {per.riskTolerance:0.2f} Farm {per.farmingPreference:0.2f} Coop {per.teamCooperation:0.2f} Roam {per.roamingPreference:0.2f}", sheetTextStyle);
+            GUILayout.Label($"Personality: Agg {per.aggression:0.00} Risk {per.riskTolerance:0.00} Farm {per.farmingPreference:0.00} Coop {per.teamCooperation:0.00} Roam {per.roamingPreference:0.00}", sheetTextStyle);
             GUILayout.Space(3f);
-            GUILayout.Label($"<b>Goal:</b> <color=#ffe066>{d.currentGoal}</color> ({d.goalScore:0.2f}) Age:{d.goalCommitAge:0.1}s Sw:{d.goalSwitchCount}", sheetTextStyle);
+            GUILayout.Label($"<b>Goal:</b> <color=#ffe066>{d.currentGoal}</color> ({d.goalScore:0.00}) Age:{d.goalCommitAge:0.0}s Sw:{d.goalSwitchCount}", sheetTextStyle);
             GUILayout.Label($"<b>Last Abandon:</b> {(string.IsNullOrEmpty(d.lastAbandonReason) ? "-" : d.lastAbandonReason)}", sheetTextStyle);
             GUILayout.Label($"<b>Top Utility:</b> {d.topUtilitySummary}", sheetTextStyle);
             GUILayout.Label($"<b>Tactical:</b> {d.tacticalAction} | <b>Stance:</b> {d.fightStance}", sheetTextStyle);
-            GUILayout.Label($"<b>Target ID:</b> {d.selectedTargetId} • <b>Route Goal:</b> ({d.goalTargetPos.x:0.1}, {d.goalTargetPos.y:0.1})", sheetTextStyle);
-            GUILayout.Label($"<b>Threat:</b> {d.localThreatScore:0.2f} • <b>Vis/Known Enemies:</b> {d.visibleEnemyCount}/{d.knownEnemyCount}", sheetTextStyle);
+            GUILayout.Label($"<b>Target ID:</b> {d.selectedTargetId} • <b>Route Goal:</b> ({d.goalTargetPos.x:0.0}, {d.goalTargetPos.y:0.0})", sheetTextStyle);
+            GUILayout.Label($"<b>Threat:</b> {d.localThreatScore:0.00} • <b>Vis/Known Enemies:</b> {d.visibleEnemyCount}/{d.knownEnemyCount}", sheetTextStyle);
             GUILayout.Label($"<b>Build:</b> {d.buildArchetype} → <b>Next:</b> {nextItemName}", sheetTextStyle);
             GUILayout.Label($"<b>Kit State:</b> {d.heroDecisionState}", sheetTextStyle);
-            GUILayout.Label($"<b>Perf:</b> CSAtt={d.lastHitAttempts} Dodge={d.dodgesAttempted} Skill={d.skillshotsCast} WindKeep={d.windupsPreserved} Timing={d.timingChecksPassed}/{d.timingChecksTotal} Idle={d.idleTimeSeconds:0.1}s", sheetTextStyle);
+            GUILayout.Label($"<b>Perf:</b> CSAtt={d.lastHitAttempts} Dodge={d.dodgesAttempted} Skill={d.skillshotsCast} WindKeep={d.windupsPreserved} Timing={d.timingChecksPassed}/{d.timingChecksTotal} Idle={d.idleTimeSeconds:0.0}s", sheetTextStyle);
 
             BotTeamCommBus bus = chosen.Team == LaneTeam.Blue ? scene.BlueBotComms : scene.RedBotComms;
             if (bus != null && snap != null)

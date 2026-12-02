@@ -49,6 +49,15 @@
 - **Major Objective Creatures (`O1` Siege, `O2` Prosperity, River Wanderer):** Creature visual themes/names, exact `99%` binary capture duration dials (`~18.0s` full reversal, `2.0s` uncontested final secure), respawn windows (`20:00 / 10m` Siege, `10:00 / 8m` Prosperity, `4:00 / 3m` Wanderer), and derived Level 22 gold/XP tables remain provisional pending real multi-player match pacing feedback.
 - **Permanent Starter Slot (`301–308`):** `-30s` lock timing, Companion's Lantern soft CS-abuse curve, and Forester's Hatchet / Pathfinder's Compass Safe-vs-Advanced jungle reward deltas remain open for live balance tuning.
 
+## `v0.5.0` Open Design & Balance Decisions (Pending Playtest)
+
+- **6v6 Match Clock vs. `60–80m` Standard Target:** Stage 7 headless 6v6 matches (`RunStage7BalanceSuite`) all completed naturally to Core victory in `40.4–55.6m` (`Blue=2, Red=2`) with `Safe/Adv` cycle economy at `1.29x` (`1.60x` live 6v6). Does Luís want to tune late structures / wave spawns upward slightly toward `60–80m`, or keep the current `40–56m` pace?
+- **Standard Item Cost Scaling & Support Gold:** Stage 7 introduced a Standard-only `1.60x` item cost scale (preserving `350g` starters and rounding capstones to `10g`, with provisional capstone floors `1450g–2350g`, e.g. `The Giant's Heart` `3360g`). Should Support vs. Solo Gold ratio (`0.98x` observed vs `~0.70x` target) be adjusted via `Companion's Lantern` or kill-assist gold splits?
+- **All-Passive BotCarry (`AsymSwap` `1454s` Idle) & Hero Balance Outliers:** In Stage 7 `6v6` tests, `Laser` averaged `26.4` kills (`Lv 15.1`) while `Ogre` averaged `4.9` kills (`Lv 9.4`) and `All-Passive` idled `248–322s` in three seeds (`1454s` in `AsymSwap`). Should AI early-game farm priority or Standard hero progression curves be tuned further before adding later heroes?
+- **Bomb Planter (Hero 6) Provisional Decisions:** Confirm `30.0s` fixed bomb delay, `KeyCode.F` default `TimingCheck` binding (`3/4/5/6` opportunities across Ranks 1–4), grounded/dropped bomb retention vs. planter-death global defusal, free `W` wall-hop cooldown starting after return, and `E` duration scaling strictly with Bonus Item HP.
+- **Hero 5 & Hero 6 Final Display Names:** Provisional labels `"All-Passive Hero"` and `"Bomb Planter"` (`"Bomber"`) await official hero names.
+- **Minor UI Polish Queue (`v0.5.0+`):** Shop recipe-tree sub-node names on narrow cards truncate slightly (`Titanston...`), and 1-slot tooltip text in compact windowed resolutions could benefit from a slight layout pass during future HUD refinement.
+
 ## Practical
 
 - Unreal Engine vs other candidate engines: recommended UE5, but first check machine specs and installed tooling.

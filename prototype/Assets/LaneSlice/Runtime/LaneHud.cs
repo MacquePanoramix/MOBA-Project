@@ -1138,7 +1138,7 @@ namespace Moba.LaneSlice
                 {
                     string awTxt = h.passiveAwakenMaintained
                         ? $"AWAKENED (MAINTAINED — {h.lifesteal * 100f:0}% LS, {h.tenacity * 100f:0}% Ten)"
-                        : $"AWAKENED: {h.passiveAwakenTimer:0.1}s / {h.passiveAwakenMaxDuration:0.1}s (+50% Buffs)";
+                        : $"AWAKENED: {h.passiveAwakenTimer:0.0}s / {h.passiveAwakenMaxDuration:0.0}s (+50% Buffs)";
                     GUILayout.Label($"<color=#ffe066><b>{awTxt}</b></color>");
                 }
                 else
@@ -1151,7 +1151,7 @@ namespace Moba.LaneSlice
             else if (h.heroId == LaneHeroId.BombPlanter)
             {
                 string wInfo = h.bombWActive
-                    ? $"<color=#ffcf5c>W CORRIDOR {h.bombWTimeLeft:0.1}s (Press {KeyLabel(ControlCommand.CastW)} return)</color>"
+                    ? $"<color=#ffcf5c>W CORRIDOR {h.bombWTimeLeft:0.0}s (Press {KeyLabel(ControlCommand.CastW)} return)</color>"
                     : (h.bombWCanJump ? $"<color=#5cf2d6>WALL HOP READY ({KeyLabel(ControlCommand.CastW)} Free)</color>" : $"Bombs:{h.activeOwnedBombCount} • ItemHP:+{h.itemBonusHp:0}");
                 GUILayout.Label(wInfo);
             }
@@ -1172,7 +1172,7 @@ namespace Moba.LaneSlice
             {
                 string st = h.passiveAwakenMaintained
                     ? "<b><color=#ffe45e>AWAKENED STATE: ALL 4 PASSIVES OVERLAP (PAUSED — +50% STRENGTH)</color></b>"
-                    : $"<b><color=#ffae42>AWAKENED COUNTDOWN: {h.passiveAwakenTimer:0.1}s / {h.passiveAwakenMaxDuration:0.1}s (+50% STRENGTH)</color></b>";
+                    : $"<b><color=#ffae42>AWAKENED COUNTDOWN: {h.passiveAwakenTimer:0.0}s / {h.passiveAwakenMaxDuration:0.0}s (+50% STRENGTH)</color></b>";
                 GUILayout.Label(st);
             }
             LaneTuning activeT = scene.ActiveTuning;
@@ -1294,28 +1294,28 @@ namespace Moba.LaneSlice
                     {
                         GUILayout.Label($"<color=#ffe066>St {h.passiveQStacks}/{tuning.allPassiveQThreshold}</color>");
                         GUILayout.Label(h.passiveQBuffTimer > 0.05f
-                            ? $"<color=#80ff9f>{(h.passiveAwakened ? "AMP " : "")}{h.passiveQBuffTimer:0.1}s</color>"
+                            ? $"<color=#80ff9f>{(h.passiveAwakened ? "AMP " : "")}{h.passiveQBuffTimer:0.0}s</color>"
                             : "<color=#9de0ff>PASSIVE</color>");
                     }
                     else if (slot == LaneAbilitySlot.W)
                     {
                         GUILayout.Label($"<color=#ff9e66>St {h.passiveWStacks}/{tuning.allPassiveWThreshold}</color>");
                         GUILayout.Label(h.passiveWBuffTimer > 0.05f
-                            ? $"<color=#80ff9f>{(h.passiveAwakened ? "AMP " : "")}{h.passiveWBuffTimer:0.1}s</color>"
+                            ? $"<color=#80ff9f>{(h.passiveAwakened ? "AMP " : "")}{h.passiveWBuffTimer:0.0}s</color>"
                             : "<color=#9de0ff>PASSIVE</color>");
                     }
                     else if (slot == LaneAbilitySlot.E)
                     {
                         GUILayout.Label($"<color=#78e2a0>St {h.passiveEStacks}/{tuning.allPassiveEThreshold} ({h.passiveEStationaryProgress:0.0}s)</color>");
                         GUILayout.Label(h.passiveEBuffTimer > 0.05f
-                            ? $"<color=#80ff9f>{(h.passiveAwakened ? "AMP " : "")}{h.passiveEBuffTimer:0.1}s</color>"
+                            ? $"<color=#80ff9f>{(h.passiveAwakened ? "AMP " : "")}{h.passiveEBuffTimer:0.0}s</color>"
                             : "<color=#9de0ff>PASSIVE</color>");
                     }
                     else
                     {
                         GUILayout.Label("<color=#ffbd59>Takedown</color>");
                         GUILayout.Label(h.passiveRBuffTimer > 0.05f
-                            ? $"<color=#80ff9f>{(h.passiveAwakened ? "AMP " : "")}{h.passiveRBuffTimer:0.1}s</color>"
+                            ? $"<color=#80ff9f>{(h.passiveAwakened ? "AMP " : "")}{h.passiveRBuffTimer:0.0}s</color>"
                             : "<color=#9de0ff>PASSIVE</color>");
                     }
                 }
@@ -1463,9 +1463,10 @@ namespace Moba.LaneSlice
 
         private void DrawDebugBar(HeroSnap self)
         {
+            float debugY = scene.IsSpectator ? (snap != null && snap.isStandardMode ? 132f : 108f) : 76f;
             if (!scene.IsDeveloperControlsAllowed)
             {
-                var ro = new Rect(10f, 76f, Mathf.Min(780f, Screen.width - 20f), 30f);
+                var ro = new Rect(10f, debugY, Mathf.Min(780f, Screen.width - 20f), 30f);
                 TrackPointer(ro);
                 DrawBox(ro, new Color(0.11f, 0.14f, 0.16f, 0.92f));
                 GUILayout.BeginArea(new Rect(ro.x + 8f, ro.y + 4f, ro.width - 16f, ro.height - 6f));
@@ -1480,7 +1481,8 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            var r = new Rect(10f, 76f, Mathf.Min(900f, Screen.width - 20f), 62f);
+            float maxDevW = (AiDiagnosticsOpen && Screen.width >= 1100) ? Screen.width - 394f : Screen.width - 20f;
+            var r = new Rect(10f, debugY, Mathf.Min(886f, maxDevW), 62f);
             TrackPointer(r);
             DrawBox(r, new Color(0.10f, 0.13f, 0.16f, 0.94f));
             GUILayout.BeginArea(new Rect(r.x + 8f, r.y + 4f, r.width - 16f, r.height - 8f));

@@ -272,32 +272,36 @@ namespace Moba.LaneSlice
 
 1. BATTLEFIELD MODES & FLEXIBLE ROSTERS (LOBBY):
    - Quick Testing (Woodland Lane): Preserved fast 1v1 sandbox (Level 6, 3/3/3/2 ranks, outer tower ends match).
-   - Standard 1-Lane (196u x 64u): Full Level 22 Core-victory pacing on a compact 1-lane battlefield with 4 Safe camps + Prosperity pit + River Wanderers.
-   - Standard 2-Lane (220u x 104u): Top Solo & Bot Duo lanes, 8 Safe/Adv camps, both Siege (North) & Prosperity (South) pits, T1->T2->T3->Barracks->T4->Core chain.
-   - Sylvan Meridian V2 (6v6 Explore / Test Map): Full 3-lane hourglass battlefield (T1->T2->T3->Rax->T4->Core, 10 jungle camps, individual destructible/regrowing trees, 3-tier elevation, +10% High-Ground sight bonus, zero uphill misses).
-   - Rosters: Choose 1v1, 2v2, Bot vs Bot (Spectate with free camera & hero jump), or customize Hero/Human/Bot slots and invite 1..3+ friends via Unity Relay or Direct TCP (:47777).
+   - Standard 1-Lane (196u x 64u): Full Level 22 Core-victory pacing with 4 Safe camps + Prosperity pit + River Wanderers.
+   - Standard 2-Lane (220u x 104u): Top Solo & Bot Duo lanes, 8 Safe/Adv camps, Siege (North) & Prosperity (South) pits, T1->T2->T3->Barracks->T4->Core chain.
+   - Sylvan Meridian V2 (6v6): Full 3-lane hourglass battlefield (T1->T2->T3->Rax->T4->Core, 10 jungle camps, destructible/regrowing trees, 3-tier elevation, +10% High-Ground sight, zero uphill misses).
+   - Flexible 6v6 & Custom Rosters: Pick 6v6 Mirrored, 6v6 Asymmetric Mirrored, 6v6 Custom, 6v6 Spectate, 1v1, 2v2, Swap Team Sides, Match Seed, Bot Personality Variation, and per-slot Hero/Role/Difficulty/Brain selectors for up to 12 actors via Unity Relay or Direct TCP (:47777).
 
-2. STANDARD PACING, VISION & OBJECTIVES (v0.4.0):
+2. STANDARD PACING, BALANCE, VISION & OBJECTIVES (v0.5.0):
+   - Provisional v0.5.0 Standard Balance: Separated L22 natural stat growth profiles, item-only Movement Speed diminishing returns, tiered T1-T4/Barracks/Core defenses & Catapult structure bonus, match-time monster scaling, Standard item cost scaling, and multi-layer FoW bot AI.
    - Reference Movement: 2.40 u/s deliberate baseline (speed presets in [F9] Dev Panel for testing). Leaving Fountain grants temporary Fountain Rush speed.
    - Progression & Recall: Level 22 max (6/6/6/4 ranks at 1/3/5/7/9/11 & 6/11/16/21). [T] channels a 10s free Recall to Fountain (10% HP/s + 15% Mana/s). Base Shop supports 100% LIFO [Undo] before leaving Fountain or acting.
-   - Permanent Starter Slot: Buy any 350g starter at -60s (Companion's Lantern, Forester's Hatchet, Pathfinder's Compass, or 301-305) before Base Gates unlock at -30s (Quick Testing preserves 180-250g legacy starters).
+   - Permanent Starter Slot: Buy any 350g starter at -60s (301-308) before Base Gates unlock at -30s (Quick Testing preserves 180-250g legacy starters).
    - Fog of War & Wards: [4] Observer Ward (vision) and [5] stationary Sentry Ward (true sight inside allied vision) share 2 team-independent charges (max 2 active).
    - Major Objectives: River Wanderers roam & flee (river vision); Prosperity (South 10:00) grants team Gold+XP; Siege (North 20:00) grants empowering team wave buff. Slaying opens the 99% Killer Claim binary capture pit (2.0s secure, ~18s full reversal, frozen 1vN contest).
 
 3. CONTROLS (CUSTOMIZABLE IN [F10 / SETTINGS]):
    - Right-Click ground: Move  |  Right-Click enemy: Auto-attack (Ogre approaches instead)
    - [A]: Attack-Move  |  [S]: Stop  |  [Q / W / E / R]: Cast ([Ctrl+key] or [+] to level up)
+   - [F]: Timing Check (Bomb Planter [R] Barricade Run & crossing enemy barricades)
    - [4 / 5]: Observer / Sentry Ward  |  [T]: 10s Recall  |  [C]: Hero Guide  |  [B]: Shop
-   - Camera: Unlocked by default & centered on spawn; Screen-edge / Arrow keys / MMB drag pan across all directions, Left-Click/Drag minimap repositions camera, [Space] centers on your hero, [Y] toggles Lock/Free Cam.
-   - [F9]: Developer Controls Panel (1x/2x/4x Speed, FoW Reveal, +Gold/+XP, Reset CDs, Spawn Wave/Objectives — disabled automatically in connected multiplayer)
-   - [F10]: Personal Settings (saved outside install directory) & Item Compendium in Top Bar.
+   - [Tab]: 12-Hero Scoreboard  |  Camera: Unlocked at start & centered on spawn; Screen-edge / Arrows / MMB drag pan, Left-Click/Drag minimap repositions camera, [Space] centers hero, [Y] toggles Lock/Free Cam.
+   - Spectator Mode: Omniscient / Blue FoW / Red FoW toggle, [Space] Pause/Resume, Step +1, 0.5x-8x speed, Follow Lock/FreeCam, and 12-hero focus buttons.
+   - [F9]: Developer Controls & optional AI Diagnostics overlay (disabled in multiplayer)  |  [F10]: Personal Settings & Item Compendium in Top Bar.
 
-4. FOUR PLAYABLE HEROES, RESOURCE SYSTEM & GLOBAL ATTACK SPEED:
-   - Global Attack Speed: EffectiveAS = sqrt(1 + 2.4 * BonusAS) (unbounded diminishing returns, no hard cap).
+4. SIX PLAYABLE HEROES, RESOURCE SYSTEM & GLOBAL ATTACK SPEED:
+   - Global Attack Speed: EffectiveAS = sqrt(1 + 2.4 * BonusAS) (unbounded diminishing returns, zero universal STR/AGI/INT bonuses).
    - Ogre (Resourceless): No basic attacks; CC-immune during casts; STR scales Q outer width, W knockback, E radius, stuns, and R size area multiplier.
    - Miravel (Hero Luis — Mana): Heal Power scales Passive aura/enemy regen drain (can turn negative for real HP loss!), Q orb, and R amps; W decoy stealth, E stealth-safe curse ward, R continuous Mana sanctum.
    - Old Man Swordsman (Resourceless): Asymmetric Twin-Blade chaining W Stance Temper -> E Vital Draw; Q slow arc; R execute dash.
    - Chain Laser Shooter (Mana): Endless bouncing basic lasers (INT hop/stacks); Q laser pierce; W overlapping slow zones; E stun decoy step-back; R upfront-Mana beam.
+   - All-Passive Hero (Resourceless): Purely passive Q/W/E/R stacks (Q hero-basic AS, W PvP-hit Burning Aura, E stationary MS exempt from item DR, R takedown AD); overlapping all 4 triggers Awakening (basic lifesteal, STR Arm/MR, Tenacity, +50% active buff strength amp).
+   - Bomb Planter (Mana; W completely free): Hero basics deal 0 immediate dmg and plant 30s delayed bombs (AD dmg, INT radius; planter death defuses all pending bombs); minion/monster last-hits trigger unlimited-chain Farming Explosions; Q mutual push-off, W free wall-hop corridor, E item-HP-scaled reveal/bomb-amp channel, R unstoppable barricade run with [F] timing checks.
 
 5. ONE-CLICK UPDATES & DIRECT DOWNLOAD FALLBACK:
    - In the Lobby bottom bar, click 'Check for Updates' (static manifest avoids GitHub REST API rate limits; SHA-256 + ZIP integrity verified).

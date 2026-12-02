@@ -1826,7 +1826,7 @@ namespace Moba.LaneSlice
                     return $"Q={self.cdQ:0.0}s W={self.cdW:0.0}s E={self.cdE:0.0}s R={self.cdR:0.0}s";
                 case LaneHeroId.AllPassive:
                     return self.passiveAwakened
-                        ? $"AWAKENED ({(self.passiveAwakenMaintained ? "Maint" : $"{self.passiveAwakenTimer:0.1}s")})"
+                        ? $"AWAKENED ({(self.passiveAwakenMaintained ? "Maint" : $"{self.passiveAwakenTimer:0.0}s")})"
                         : $"Q{self.passiveQStacks} W{self.passiveWStacks} E{self.passiveEStacks} ({self.passiveEStationaryProgress:0.0})";
                 case LaneHeroId.BombPlanter:
                     return $"Bombs={self.activeOwnedBombCount} W={self.bombWActive} E={self.cdE:0.0}s RStrk={self.bombRStreak}";

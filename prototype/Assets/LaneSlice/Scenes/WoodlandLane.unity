@@ -119,7 +119,7 @@ NavMeshSettings:
     debug:
       m_Flags: 0
   m_NavMeshData: {fileID: 0}
---- !u!1 &889521887
+--- !u!1 &829418020
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -127,8 +127,188 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 889521889}
-  - component: {fileID: 889521888}
+  - component: {fileID: 829418022}
+  - component: {fileID: 829418021}
+  m_Layer: 0
+  m_Name: Directional Light
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!108 &829418021
+Light:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 829418020}
+  m_Enabled: 1
+  serializedVersion: 13
+  m_Type: 1
+  m_Color: {r: 1, g: 0.96, b: 0.88, a: 1}
+  m_Intensity: 1.15
+  m_Range: 10
+  m_SpotAngle: 30
+  m_InnerSpotAngle: 21.80208
+  m_CookieSize2D: {x: 0.5, y: 0.5}
+  m_Shadows:
+    m_Type: 0
+    m_Resolution: -1
+    m_CustomResolution: -1
+    m_Strength: 1
+    m_Bias: 0.05
+    m_NormalBias: 0.4
+    m_NearPlane: 0.2
+    m_CullingMatrixOverride:
+      e00: 1
+      e01: 0
+      e02: 0
+      e03: 0
+      e10: 0
+      e11: 1
+      e12: 0
+      e13: 0
+      e20: 0
+      e21: 0
+      e22: 1
+      e23: 0
+      e30: 0
+      e31: 0
+      e32: 0
+      e33: 1
+    m_UseCullingMatrixOverride: 0
+  m_Cookie: {fileID: 0}
+  m_DrawHalo: 0
+  m_Flare: {fileID: 0}
+  m_RenderMode: 0
+  m_CullingMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  m_RenderingLayerMask: 1
+  m_Lightmapping: 4
+  m_LightShadowCasterMode: 0
+  m_AreaSize: {x: 1, y: 1}
+  m_BounceIntensity: 1
+  m_ColorTemperature: 6570
+  m_UseColorTemperature: 0
+  m_BoundingSphereOverride: {x: 0, y: 0, z: 0, w: 0}
+  m_UseBoundingSphereOverride: 0
+  m_UseViewFrustumForShadowCasterCull: 1
+  m_ForceVisible: 0
+  m_ShapeRadius: 0.025
+  m_ShadowAngle: 0
+  m_LightUnit: 1
+  m_LuxAtDistance: 1
+  m_EnableSpotReflector: 1
+--- !u!4 &829418022
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 829418020}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0.4213894, y: -0.24774122, z: 0.12083147, w: 0.8639763}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &840071071
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 840071073}
+  - component: {fileID: 840071072}
+  m_Layer: 0
+  m_Name: Main Camera
+  m_TagString: MainCamera
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!20 &840071072
+Camera:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 840071071}
+  m_Enabled: 1
+  serializedVersion: 2
+  m_ClearFlags: 1
+  m_BackGroundColor: {r: 0.11, g: 0.14, b: 0.12, a: 1}
+  m_projectionMatrixMode: 1
+  m_GateFitMode: 2
+  m_FOVAxisMode: 0
+  m_Iso: 200
+  m_ShutterSpeed: 0.005
+  m_Aperture: 16
+  m_FocusDistance: 10
+  m_FocalLength: 50
+  m_BladeCount: 5
+  m_Curvature: {x: 2, y: 11}
+  m_BarrelClipping: 0.25
+  m_Anamorphism: 0
+  m_SensorSize: {x: 36, y: 24}
+  m_LensShift: {x: 0, y: 0}
+  m_NormalizedViewPortRect:
+    serializedVersion: 2
+    x: 0
+    y: 0
+    width: 1
+    height: 1
+  near clip plane: 0.3
+  far clip plane: 1000
+  field of view: 45
+  orthographic: 0
+  orthographic size: 5
+  m_Depth: 0
+  m_CullingMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  m_RenderingPath: -1
+  m_TargetTexture: {fileID: 0}
+  m_TargetDisplay: 0
+  m_TargetEye: 3
+  m_HDR: 1
+  m_AllowMSAA: 1
+  m_AllowDynamicResolution: 0
+  m_ForceIntoRT: 0
+  m_OcclusionCulling: 1
+  m_StereoConvergence: 10
+  m_StereoSeparation: 0.022
+--- !u!4 &840071073
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 840071071}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0.4461978, y: 0, z: 0, w: 0.89493436}
+  m_LocalPosition: {x: 0, y: 17.5, z: -13.2}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &1513879843
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1513879845}
+  - component: {fileID: 1513879844}
   m_Layer: 0
   m_Name: LaneController
   m_TagString: Untagged
@@ -136,13 +316,13 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &889521888
+--- !u!114 &1513879844
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 889521887}
+  m_GameObject: {fileID: 1513879843}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: efa4c4f76e3da3e4691312752fe3ed96, type: 3}
@@ -900,6 +1080,61 @@ MonoBehaviour:
     wardChargeNormalSeconds: 180
     wardChargeLanternSeconds: 120
     wardPlacementRange: 6.5
+    balanceProfile:
+      profileId: quick_legacy
+      useSeparatedStandardGrowth: 0
+      hpGrowthScale: 1
+      adGrowthScale: 1
+      armorGrowthScale: 1
+      mrGrowthScale: 1
+      hpRegenGrowthScale: 1
+      asGrowthScale: 1
+      manaGrowthScale: 1
+      manaRegenGrowthScale: 1
+      useItemMoveSpeedDiminishing: 0
+      itemMoveSpeedCurveK: 0.5
+      useStandardItemMoveSpeedOverrides: 0
+      standardSlipperyTricksterFormula:
+        baseValue: 0.35
+        perRank: 0
+        curve: 1
+        coeffOrMaxBonus: 0.85
+        halfPoint: 60
+        minValue: 0
+        maxValue: 0
+      standardMomentumGreavesFormula:
+        baseValue: 0.22
+        perRank: 0
+        curve: 1
+        coeffOrMaxBonus: 0.35
+        halfPoint: 45
+        minValue: 0
+        maxValue: 0
+      useTieredStructures: 0
+      t1Hp: 2800
+      t1Damage: 90
+      t1Armor: 30
+      t2Hp: 3600
+      t2Damage: 135
+      t2Armor: 40
+      t3Hp: 4400
+      t3Damage: 180
+      t3Armor: 50
+      t4Hp: 4800
+      t4Damage: 220
+      t4Armor: 60
+      barracksHp: 3200
+      barracksArmor: 45
+      coreHp: 7000
+      coreArmor: 55
+      towerDamagePerMin: 0
+      catapultStructureDamageMult: 1
+      useMonsterTimeScaling: 0
+      monsterHpGrowthPerMin: 0.015
+      monsterDmgGrowthPerMin: 0.01
+      monsterRewardGrowthPerMin: 0
+      wandererHpGrowthPerMin: 0.015
+      majorObjDmgGrowthPerMin: 0.01
     wardHitsToKill: 3
     prosperityInitialSpawnTime: 600
     prosperityRespawnTime: 480
@@ -916,196 +1151,272 @@ MonoBehaviour:
     siegeMinionDmgMult: 1.35
     siegeMinionSpeedMult: 1.15
     siegeMinionStructMult: 1.25
---- !u!4 &889521889
+    allPassiveSpeed: 3.7
+    allPassiveTurnRate: 540
+    allPassiveBasicRange: 1.9
+    allPassiveBasicWindup: 0.24
+    allPassiveBasicRecover: 0.56
+    allPassiveStackGraceSeconds: 5
+    allPassiveStackDecayInterval: 1.5
+    allPassiveQThreshold: 4
+    allPassiveQAsFormula:
+      baseValue: 0.35
+      perRank: 0.15
+      curve: 0
+      coeffOrMaxBonus: 0
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    allPassiveQDurationFormula:
+      baseValue: 5.5
+      perRank: 0
+      curve: 0
+      coeffOrMaxBonus: 0.04
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    allPassiveWThreshold: 3
+    allPassiveWStackInterval: 1
+    allPassiveWTickInterval: 0.5
+    allPassiveWDpsFormula:
+      baseValue: 28
+      perRank: 12
+      curve: 0
+      coeffOrMaxBonus: 0.45
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    allPassiveWRadiusFormula:
+      baseValue: 2.8
+      perRank: 0
+      curve: 1
+      coeffOrMaxBonus: 1.8
+      halfPoint: 65
+      minValue: 0
+      maxValue: 0
+    allPassiveWDurationFormula:
+      baseValue: 6
+      perRank: 0
+      curve: 0
+      coeffOrMaxBonus: 0.045
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    allPassiveEThreshold: 3
+    allPassiveEStackInterval: 1
+    allPassiveEMsFormula:
+      baseValue: 0.82
+      perRank: 0.14
+      curve: 1
+      coeffOrMaxBonus: 0.8
+      halfPoint: 55
+      minValue: 0
+      maxValue: 0
+    allPassiveEDurationFormula:
+      baseValue: 6.5
+      perRank: 0
+      curve: 0
+      coeffOrMaxBonus: 0.05
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    allPassiveRAdFormula:
+      baseValue: 26
+      perRank: 16
+      curve: 0
+      coeffOrMaxBonus: 0.4
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    allPassiveRDurationFormula:
+      baseValue: 12
+      perRank: 0
+      curve: 0
+      coeffOrMaxBonus: 0.08
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    allPassiveAwakenLifestealBase: 0.15
+    allPassiveAwakenResistFormula:
+      baseValue: 15
+      perRank: 0
+      curve: 1
+      coeffOrMaxBonus: 45
+      halfPoint: 60
+      minValue: 0
+      maxValue: 0
+    allPassiveAwakenTenacity: 0.25
+    allPassiveAwakenAmp: 0.5
+    allPassiveAwakenDurationFormula:
+      baseValue: 6
+      perRank: 0
+      curve: 0
+      coeffOrMaxBonus: 0.06
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    bombPlanterSpeed: 3.95
+    bombPlanterTurnRate: 560
+    bombPlanterBasicRange: 2.85
+    bombPlanterBasicWindup: 0.22
+    bombPlanterBasicRecover: 0.58
+    bombPlanterBaseMana: 310
+    bombPlanterManaPerLevel: 28
+    bombPlanterBaseManaRegen: 2.4
+    bombPlanterManaRegenPerLevel: 0.22
+    bombQManaBase: 40
+    bombQManaPerRank: 6
+    bombEManaBase: 45
+    bombEManaPerRank: 8
+    bombRManaBase: 95
+    bombRManaPerRank: 15
+    bombDelaySeconds: 30
+    bombDamageFormula:
+      baseValue: 48
+      perRank: 0
+      curve: 0
+      coeffOrMaxBonus: 1.25
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    bombRadiusFormula:
+      baseValue: 2.6
+      perRank: 0
+      curve: 1
+      coeffOrMaxBonus: 2.4
+      halfPoint: 65
+      minValue: 0
+      maxValue: 0
+    bombFarmDamageFormula:
+      baseValue: 28
+      perRank: 0
+      curve: 0
+      coeffOrMaxBonus: 0.72
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    bombFarmRadiusFormula:
+      baseValue: 2.45
+      perRank: 0
+      curve: 1
+      coeffOrMaxBonus: 2.05
+      halfPoint: 65
+      minValue: 0
+      maxValue: 0
+    bombQCastRange: 2.65
+    bombQCooldown: 8.5
+    bombQDamageFormula:
+      baseValue: 28
+      perRank: 8
+      curve: 0
+      coeffOrMaxBonus: 0.55
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    bombQEnemyPushFormula:
+      baseValue: 2.2
+      perRank: 0.25
+      curve: 1
+      coeffOrMaxBonus: 2.8
+      halfPoint: 65
+      minValue: 0
+      maxValue: 0
+    bombQSelfPushFormula:
+      baseValue: 1.9
+      perRank: 0.22
+      curve: 1
+      coeffOrMaxBonus: 2.5
+      halfPoint: 65
+      minValue: 0
+      maxValue: 0
+    bombWApproachRange: 2.45
+    bombWCorridorWidth: 2.85
+    bombWMaxCorridorReach: 9.5
+    bombWCooldown: 12
+    bombWMaxThicknessFormula:
+      baseValue: 5.2
+      perRank: 0.2
+      curve: 1
+      coeffOrMaxBonus: 3
+      halfPoint: 65
+      minValue: 0
+      maxValue: 0
+    bombWJumpSpeedFormula:
+      baseValue: 11.5
+      perRank: 0.5
+      curve: 1
+      coeffOrMaxBonus: 14.5
+      halfPoint: 60
+      minValue: 0
+      maxValue: 0
+    bombWDurationFormula:
+      baseValue: 4.5
+      perRank: 0.45
+      curve: 0
+      coeffOrMaxBonus: 0.055
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    bombECooldown: 14
+    bombEAmpPerSecFormula:
+      baseValue: 0.14
+      perRank: 0.03
+      curve: 0
+      coeffOrMaxBonus: 0.0035
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    bombERadiusFormula:
+      baseValue: 8.5
+      perRank: 0.4
+      curve: 1
+      coeffOrMaxBonus: 6.5
+      halfPoint: 70
+      minValue: 0
+      maxValue: 0
+    bombEMaxDurationFormula:
+      baseValue: 2.2
+      perRank: 0.25
+      curve: 0
+      coeffOrMaxBonus: 0.004
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    bombRRunDuration: 2.6
+    bombRCooldown: 48
+    bombRBarricadeWidthFormula:
+      baseValue: 3
+      perRank: 0
+      curve: 1
+      coeffOrMaxBonus: 2.6
+      halfPoint: 65
+      minValue: 0
+      maxValue: 0
+    bombRBarricadeLifespanFormula:
+      baseValue: 4.5
+      perRank: 0
+      curve: 0
+      coeffOrMaxBonus: 0.045
+      halfPoint: 0
+      minValue: 0
+      maxValue: 0
+    bombRStreakLifespanBonus: 0.25
+    bombRCheckSweetStart: 0.5
+    bombRCheckSweetEnd: 0.84
+    bombBarricadeCrossCheckDuration: 0.48
+    bombBarricadeCrossSweetStart: 0.44
+    bombBarricadeCrossSweetEnd: 0.86
+    bombBarricadeHalfThickness: 0.42
+--- !u!4 &1513879845
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 889521887}
+  m_GameObject: {fileID: 1513879843}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1 &1531745646
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 1531745648}
-  - component: {fileID: 1531745647}
-  m_Layer: 0
-  m_Name: Directional Light
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!108 &1531745647
-Light:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1531745646}
-  m_Enabled: 1
-  serializedVersion: 13
-  m_Type: 1
-  m_Color: {r: 1, g: 0.96, b: 0.88, a: 1}
-  m_Intensity: 1.15
-  m_Range: 10
-  m_SpotAngle: 30
-  m_InnerSpotAngle: 21.80208
-  m_CookieSize2D: {x: 0.5, y: 0.5}
-  m_Shadows:
-    m_Type: 0
-    m_Resolution: -1
-    m_CustomResolution: -1
-    m_Strength: 1
-    m_Bias: 0.05
-    m_NormalBias: 0.4
-    m_NearPlane: 0.2
-    m_CullingMatrixOverride:
-      e00: 1
-      e01: 0
-      e02: 0
-      e03: 0
-      e10: 0
-      e11: 1
-      e12: 0
-      e13: 0
-      e20: 0
-      e21: 0
-      e22: 1
-      e23: 0
-      e30: 0
-      e31: 0
-      e32: 0
-      e33: 1
-    m_UseCullingMatrixOverride: 0
-  m_Cookie: {fileID: 0}
-  m_DrawHalo: 0
-  m_Flare: {fileID: 0}
-  m_RenderMode: 0
-  m_CullingMask:
-    serializedVersion: 2
-    m_Bits: 4294967295
-  m_RenderingLayerMask: 1
-  m_Lightmapping: 4
-  m_LightShadowCasterMode: 0
-  m_AreaSize: {x: 1, y: 1}
-  m_BounceIntensity: 1
-  m_ColorTemperature: 6570
-  m_UseColorTemperature: 0
-  m_BoundingSphereOverride: {x: 0, y: 0, z: 0, w: 0}
-  m_UseBoundingSphereOverride: 0
-  m_UseViewFrustumForShadowCasterCull: 1
-  m_ForceVisible: 0
-  m_ShapeRadius: 0.025
-  m_ShadowAngle: 0
-  m_LightUnit: 1
-  m_LuxAtDistance: 1
-  m_EnableSpotReflector: 1
---- !u!4 &1531745648
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1531745646}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0.4213894, y: -0.24774122, z: 0.12083147, w: 0.8639763}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1 &1724327418
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 1724327420}
-  - component: {fileID: 1724327419}
-  m_Layer: 0
-  m_Name: Main Camera
-  m_TagString: MainCamera
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!20 &1724327419
-Camera:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1724327418}
-  m_Enabled: 1
-  serializedVersion: 2
-  m_ClearFlags: 1
-  m_BackGroundColor: {r: 0.11, g: 0.14, b: 0.12, a: 1}
-  m_projectionMatrixMode: 1
-  m_GateFitMode: 2
-  m_FOVAxisMode: 0
-  m_Iso: 200
-  m_ShutterSpeed: 0.005
-  m_Aperture: 16
-  m_FocusDistance: 10
-  m_FocalLength: 50
-  m_BladeCount: 5
-  m_Curvature: {x: 2, y: 11}
-  m_BarrelClipping: 0.25
-  m_Anamorphism: 0
-  m_SensorSize: {x: 36, y: 24}
-  m_LensShift: {x: 0, y: 0}
-  m_NormalizedViewPortRect:
-    serializedVersion: 2
-    x: 0
-    y: 0
-    width: 1
-    height: 1
-  near clip plane: 0.3
-  far clip plane: 1000
-  field of view: 45
-  orthographic: 0
-  orthographic size: 5
-  m_Depth: 0
-  m_CullingMask:
-    serializedVersion: 2
-    m_Bits: 4294967295
-  m_RenderingPath: -1
-  m_TargetTexture: {fileID: 0}
-  m_TargetDisplay: 0
-  m_TargetEye: 3
-  m_HDR: 1
-  m_AllowMSAA: 1
-  m_AllowDynamicResolution: 0
-  m_ForceIntoRT: 0
-  m_OcclusionCulling: 1
-  m_StereoConvergence: 10
-  m_StereoSeparation: 0.022
---- !u!4 &1724327420
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1724327418}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0.4461978, y: 0, z: 0, w: 0.89493436}
-  m_LocalPosition: {x: 0, y: 17.5, z: -13.2}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -1115,6 +1426,6 @@ Transform:
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
-  - {fileID: 1531745648}
-  - {fileID: 1724327420}
-  - {fileID: 889521889}
+  - {fileID: 829418022}
+  - {fileID: 840071073}
+  - {fileID: 1513879845}

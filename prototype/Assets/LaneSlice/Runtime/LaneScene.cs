@@ -80,6 +80,7 @@ namespace Moba.LaneSlice
         private string perfBenchOutPath;
         private string uiShotsOutDir;
         private string v041ShotsOutDir;
+        private string v050ShotsOutDir;
         private bool benchMeasureActive;
         private float benchUpdateMsAccum;
         private float benchOnGuiMsAccum;
@@ -233,6 +234,10 @@ namespace Moba.LaneSlice
                 {
                     v041ShotsOutDir = args[i + 1];
                 }
+                else if (string.Equals(args[i], "-v050Shots", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    v050ShotsOutDir = args[i + 1];
+                }
             }
 
             if (!string.IsNullOrEmpty(tcpHostBind))
@@ -258,6 +263,10 @@ namespace Moba.LaneSlice
             else if (!string.IsNullOrEmpty(v041ShotsOutDir) && !headlessMode)
             {
                 StartCoroutine(RunV041PlayabilityShotsRoutine(v041ShotsOutDir));
+            }
+            else if (!string.IsNullOrEmpty(v050ShotsOutDir) && !headlessMode)
+            {
+                StartCoroutine(RunV050ShowcaseShotsRoutine(v050ShotsOutDir));
             }
         }
 
@@ -2016,6 +2025,23 @@ namespace Moba.LaneSlice
             hud.ItemCompendiumOpen = false;
             abilityPreview?.Deactivate();
 
+            // 8. Live 6v6 Sylvan Meridian Spectator Match (12 Heroes + 12-Bot AI + Minions + Fog/World Render)
+            ReturnToLobby();
+            SetMatchMode(MatchModeId.SylvanMeridian_6v6);
+            ApplyRosterPreset(RosterPresetKind.SixVsSixSpectate);
+            MatchSeed = 5001;
+            StartPractice();
+            hud.DebugBarOpen = false;
+            for (int tick = 0; tick < 900; tick++)
+            {
+                LaneBot.TickBots(match, activeBots, 1f / 30f);
+                match.Tick(1f / 30f);
+            }
+            ApplyLocalSnapshot(match.Snapshot());
+            world.CenterCameraAt(Vector2.zero);
+            yield return MeasurePhase("8_Sylvan6v6_Spectator_Live", 15, 90, null);
+            ReturnToLobby();
+
             if (settingsStore != null) settingsStore.Data.enableAbilityDemos = origDemos;
             mainThreadRec.Dispose();
             gcAllocRec.Dispose();
@@ -2188,6 +2214,224 @@ namespace Moba.LaneSlice
             yield return new WaitForSeconds(0.20f);
             yield return new WaitForEndOfFrame();
             CaptureScreenPng(Path.Combine(outDir, "06_sylvan_standard_starters_350g.png"));
+
+            Application.Quit(0);
+        }
+
+        private IEnumerator RunV050ShowcaseShotsRoutine(string outDir)
+        {
+            if (!Directory.Exists(outDir)) Directory.CreateDirectory(outDir);
+
+            // 1. 6v6 Lobby Preset (Sylvan Meridian Asymmetric Mirrored)
+            SetMatchMode(MatchModeId.SylvanMeridian_6v6);
+            ApplyRosterPreset(RosterPresetKind.SixVsSixAsymmetricMirrored);
+            MatchSeed = 5001;
+            hud.ShopOpen = false;
+            hud.HeroSheetOpen = false;
+            hud.ItemCompendiumOpen = false;
+            hud.SettingsOpen = false;
+            hud.ScoreboardOpen = false;
+            hud.AiDiagnosticsOpen = false;
+            hud.DebugBarOpen = false;
+            yield return null;
+            yield return null;
+            yield return new WaitForEndOfFrame();
+            CaptureScreenPng(Path.Combine(outDir, "01_lobby_6v6_asymmetric.png"));
+
+            // 2. Hero Guide — All-Passive Hero (30 Hz Burning Aura preview)
+            if (settingsStore != null) settingsStore.Data.enableAbilityDemos = true;
+            hud.OpenHeroSheet(LaneHeroId.AllPassive);
+            hud.BenchSelectPreviewSlot(LaneHeroId.AllPassive, LaneAbilitySlot.W, 0);
+            yield return new WaitForSeconds(0.75f);
+            yield return new WaitForEndOfFrame();
+            CaptureScreenPng(Path.Combine(outDir, "02_hero_guide_allpassive.png"));
+
+            // 3. Hero Guide — Bomb Planter (30 Hz W Wall Corridor preview)
+            hud.OpenHeroSheet(LaneHeroId.BombPlanter);
+            hud.BenchSelectPreviewSlot(LaneHeroId.BombPlanter, LaneAbilitySlot.W, 0);
+            yield return new WaitForSeconds(0.85f);
+            yield return new WaitForEndOfFrame();
+            CaptureScreenPng(Path.Combine(outDir, "03_hero_guide_bombplanter.png"));
+
+            // 4. All-Passive Hero Awakening Gameplay (Q + W + E + R active + Awakened aura & HUD)
+            hud.HeroSheetOpen = false;
+            abilityPreview?.Deactivate();
+            localPick = LaneHeroId.AllPassive;
+            botOrRemotePick = LaneHeroId.Ogre;
+            selectedMatchMode = MatchModeId.Standard_OneLane;
+            ApplyRosterPreset(RosterPresetKind.OneVsOne);
+            StartPractice();
+            hud.DebugBarOpen = false;
+            SimPaused = true;
+
+            for (int s = 0; s < 35; s++) match.Tick(1f);
+            match.GrantXpForTest(LaneTeam.Blue, 9000f);
+            for (int r = 0; r < 2; r++)
+            {
+                match.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.LevelAbility, param = (int)LaneAbilitySlot.Q });
+                match.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.LevelAbility, param = (int)LaneAbilitySlot.W });
+                match.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.LevelAbility, param = (int)LaneAbilitySlot.E });
+                match.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.LevelAbility, param = (int)LaneAbilitySlot.R });
+            }
+            match.SetHeroHpForTest(1, 5000f);
+            match.SetHeroHpForTest(2, 5000f);
+            match.TeleportHeroForTest(1, new Vector2(-4f, 0f));
+            match.TeleportHeroForTest(2, new Vector2(-2.5f, 0f));
+            for (int i = 0; i < 32; i++)
+            {
+                match.Tick(0.1f);
+                if (i == 1 || i == 12 || i == 23)
+                {
+                    match.ApplyDamageFromAttackerIdForTest(LaneTeam.Blue, 2, 20f, false, LaneTeam.Red);
+                }
+            }
+            match.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.AttackHero, targetId = 2 });
+            for (int t = 0; t < 90; t++)
+            {
+                match.Tick(0.05f);
+                if (FindHero(match.Snapshot(), LaneTeam.Blue).passiveQBuffTimer > 0f) break;
+            }
+            match.AddExtraHeroForTest(LaneTeam.Red, LaneHeroId.Miravel, new Vector2(-2.2f, 0.7f));
+            match.SetHeroHpForTest(2, 10f);
+            match.ApplyDamageFromAttackerIdForTest(LaneTeam.Red, 1, 250f, false, LaneTeam.Blue);
+            match.Tick(0.05f);
+            LaneSnapshot s4 = match.Snapshot();
+            HeroSnap blueH = FindHero(s4, LaneTeam.Blue);
+            Debug.Log($"[v050Shots] AllPassive Awakened={blueH.passiveAwakened} Q={blueH.passiveQBuffTimer:0.0} W={blueH.passiveWBuffTimer:0.0} E={blueH.passiveEBuffTimer:0.0} R={blueH.passiveRBuffTimer:0.0}");
+            ApplyLocalSnapshot(s4);
+            world.CenterCameraOnHero(FindLocalHero(s4));
+            yield return null;
+            yield return null;
+            yield return new WaitForEndOfFrame();
+            CaptureScreenPng(Path.Combine(outDir, "04_allpassive_awakening_gameplay.png"));
+
+            // 5. Bomb Planter Planted Bombs + Deployed Barricade + Active [F] Timing Check Gauge
+            ReturnToLobby();
+            localPick = LaneHeroId.BombPlanter;
+            botOrRemotePick = LaneHeroId.Ogre;
+            selectedMatchMode = MatchModeId.Standard_OneLane;
+            ApplyRosterPreset(RosterPresetKind.OneVsOne);
+            StartPractice();
+            hud.DebugBarOpen = false;
+            SimPaused = true;
+
+            for (int s = 0; s < 35; s++) match.Tick(1f);
+            match.GrantXpForTest(LaneTeam.Blue, 18000f);
+            for (int r = 0; r < 3; r++)
+            {
+                match.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.LevelAbility, param = (int)LaneAbilitySlot.Q });
+                match.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.LevelAbility, param = (int)LaneAbilitySlot.W });
+                match.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.LevelAbility, param = (int)LaneAbilitySlot.E });
+                match.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.LevelAbility, param = (int)LaneAbilitySlot.R });
+            }
+            match.SetHeroHpForTest(1, 3000f);
+            match.SetHeroHpForTest(2, 3000f);
+            match.TeleportHeroForTest(1, new Vector2(-8f, 0f));
+            match.TeleportHeroForTest(2, new Vector2(-6.2f, 0f));
+            match.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.AttackHero, targetId = 2 });
+            for (int t = 0; t < 90; t++)
+            {
+                match.Tick(1f / 30f);
+                if (FindHero(match.Snapshot(), LaneTeam.Blue).activeOwnedBombCount >= 2) break;
+            }
+            match.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.Move, point = new Vector2(14f, 0f) });
+            for (int t = 0; t < 8; t++) match.Tick(1f / 30f);
+            match.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.CastR, point = new Vector2(14f, 0f) });
+            int barricadesPassed = 0;
+            bool hasCheck = false;
+            for (int t = 0; t < 120; t++)
+            {
+                match.Tick(1f / 30f);
+                if (match.HasActiveTimingCheckForTest(1, out TimingCheckKind tk, out float norm, out float sStart, out _, out _)
+                    && tk == TimingCheckKind.PlanterBarricade)
+                {
+                    if (barricadesPassed == 0 && norm >= sStart + 0.02f)
+                    {
+                        match.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.TimingCheck });
+                        barricadesPassed++;
+                    }
+                    else if (barricadesPassed >= 1 && norm >= 0.35f)
+                    {
+                        hasCheck = true;
+                        break;
+                    }
+                }
+            }
+            LaneSnapshot s5 = match.Snapshot();
+            Debug.Log($"[v050Shots] BombPlanter bombs={s5.bombs.Count} barricades={s5.barricades.Count} activeCheck={hasCheck}");
+            ApplyLocalSnapshot(s5);
+            world.CenterCameraOnHero(FindLocalHero(s5));
+            yield return null;
+            yield return null;
+            yield return new WaitForEndOfFrame();
+            CaptureScreenPng(Path.Combine(outDir, "05_bombplanter_bombs_barricade_f_check.png"));
+
+            // 6. Spectator 6v6 + [Tab] 12-Hero Scoreboard on Sylvan Meridian V2
+            ReturnToLobby();
+            SetMatchMode(MatchModeId.SylvanMeridian_6v6);
+            ApplyRosterPreset(RosterPresetKind.SixVsSixSpectate);
+            MatchSeed = 5001;
+            StartPractice();
+            hud.DebugBarOpen = false;
+            SimPaused = true;
+            for (int t = 0; t < 4200; t++)
+            {
+                LaneBot.TickBots(match, activeBots, 1f / 30f);
+                match.Tick(1f / 30f);
+            }
+            SetSpectatorVision(SpectatorVisionMode.Omniscient);
+            hud.ScoreboardOpen = true;
+            LaneSnapshot s6 = match.Snapshot();
+            ApplyLocalSnapshot(s6);
+            world.CenterCameraAt(Vector2.zero);
+            yield return null;
+            yield return null;
+            yield return new WaitForEndOfFrame();
+            CaptureScreenPng(Path.Combine(outDir, "06_spectator_6v6_teamfight_scoreboard.png"));
+
+            // 7. Spectator Blue FoW + [F9] AI Diagnostics Overlay + World Route Line
+            hud.ScoreboardOpen = false;
+            SetSpectatorVision(SpectatorVisionMode.BlueTeam);
+            HeroSnap focusHero = null;
+            for (int i = 0; i < s6.heroes.Count; i++)
+            {
+                HeroSnap h = s6.heroes[i];
+                if (h.team == LaneTeam.Blue && h.phase != LanePhase.Dead)
+                {
+                    if (focusHero == null || h.id == 2) focusHero = h;
+                    if (h.id == 2) break;
+                }
+            }
+            if (focusHero == null && s6.heroes.Count > 0) focusHero = s6.heroes[0];
+            if (focusHero != null) SelectSpectatorHero(focusHero.id, enableFollow: false);
+            hud.DebugBarOpen = true;
+            hud.AiDiagnosticsOpen = true;
+            RefreshWorldDiagnosticsVisual();
+            ApplyLocalSnapshot(s6);
+            if (focusHero != null) world.CenterCameraOnHero(focusHero);
+            yield return null;
+            yield return null;
+            yield return new WaitForEndOfFrame();
+            CaptureScreenPng(Path.Combine(outDir, "07_spectator_f9_ai_diagnostics.png"));
+
+            // 8. Standard Shop showing Stage 7 v0.5.0 scaled item costs
+            ReturnToLobby();
+            localPick = LaneHeroId.Ogre;
+            botOrRemotePick = LaneHeroId.Miravel;
+            selectedMatchMode = MatchModeId.Standard_OneLane;
+            ApplyRosterPreset(RosterPresetKind.OneVsOne);
+            StartPractice();
+            hud.DebugBarOpen = false;
+            hud.AiDiagnosticsOpen = false;
+            hud.ScoreboardOpen = false;
+            SimPaused = true;
+            match.SetHeroGoldForTest(LaneTeam.Blue, 3600);
+            ApplyLocalSnapshot(match.Snapshot());
+            hud.ShopOpen = true;
+            hud.BenchSelectShopItem(LaneItemIds.GiantsHeart, ItemBrowseTab.Advanced, ItemStatFilter.None, "");
+            yield return new WaitForSeconds(0.25f);
+            yield return new WaitForEndOfFrame();
+            CaptureScreenPng(Path.Combine(outDir, "08_standard_shop_v050_costs.png"));
 
             Application.Quit(0);
         }

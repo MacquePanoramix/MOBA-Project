@@ -38,7 +38,7 @@ namespace Moba.LaneSlice
             }
 
             // Dedicated Starter Slot still accepts purchase even with 6/6 regular slots occupied
-            LaneItems.TryGet(LaneItemIds.SmallAxe, out LaneItemDef axeDef);
+            LaneItems.TryGet(LaneItemIds.SmallAxe, out LaneItemDef axeDef, t.isStandardMode);
             int expectedGold = 3000 - LaneItems.MaxSlots * axeDef.Cost - 350;
             Assert(match.TryBuyItem(LaneTeam.Blue, LaneItemIds.CompanionsLantern, out string buyErr),
                 $"Must buy Lantern into dedicated starter slot with 6/6 regular items ({buyErr})");

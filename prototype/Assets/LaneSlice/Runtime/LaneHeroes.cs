@@ -82,10 +82,10 @@ namespace Moba.LaneSlice
                     armorPerLvl = 1.70f; mrPerLvl = 1.25f; regenPerLvl = 0.34f; asPerLvl = 0.022f;
                     break;
                 case LaneHeroId.BombPlanter:
-                    baseHp = 450f; hpPerLvl = 28f; baseAd = 50f; adPerLvl = 3.6f;
-                    baseArmor = 7f; baseMr = 9f; baseRegen = 1.2f;
+                    baseHp = 510f; hpPerLvl = 32f; baseAd = 50f; adPerLvl = 3.6f;
+                    baseArmor = 10f; baseMr = 11f; baseRegen = 1.4f;
                     baseSpeed = tuning.bombPlanterSpeed; turnRate = tuning.bombPlanterTurnRate;
-                    armorPerLvl = 0.95f; mrPerLvl = 0.85f; regenPerLvl = 0.20f; asPerLvl = 0.020f;
+                    armorPerLvl = 1.15f; mrPerLvl = 1.00f; regenPerLvl = 0.24f; asPerLvl = 0.020f;
                     break;
                 default: // Old Man Swordsman
                     baseHp = 615f; hpPerLvl = 40f; baseAd = 54f; adPerLvl = 4.0f;

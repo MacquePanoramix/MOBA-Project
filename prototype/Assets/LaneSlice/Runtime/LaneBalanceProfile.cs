@@ -136,7 +136,7 @@ namespace Moba.LaneSlice
                 barracksArmor = 45f,
                 coreHp = 7000f,
                 coreArmor = 55f,
-                towerDamagePerMin = 0f,
+                towerDamagePerMin = 1.0f,
                 catapultStructureDamageMult = 1.65f,
                 useMonsterTimeScaling = true,
                 monsterHpGrowthPerMin = 0.015f,

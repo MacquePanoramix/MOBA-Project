@@ -301,9 +301,39 @@ namespace Moba.LaneSlice
     {
         public const int MaxSlots = 6;
         public const float SellRefundRatio = 0.70f;
+        public const float StandardItemCostScale = 1.60f;
         public const int CowardsShieldId = LaneItemIds.CowardsShield;
 
         public static int SellRefund(int cost) => Mathf.RoundToInt(cost * SellRefundRatio);
+
+        public static int GetStandardItemCost(in LaneItemDef def)
+        {
+            if (def.IsStarter || def.Cost <= 0) return def.Cost;
+            switch (def.Id)
+            {
+                case LaneItemIds.KindredCenser: return 1450;
+                case LaneItemIds.BlightedThorn: return 1650;
+                case LaneItemIds.MomentumGreaves: return 1950;
+                case LaneItemIds.TidecallerChalice: return 2050;
+                case LaneItemIds.AstralReservoir: return 2150;
+                case LaneItemIds.EconomistsTome: return 2150;
+                case LaneItemIds.ColossusPauldron: return 2350;
+                default:
+                    return Mathf.Max(10, Mathf.RoundToInt((def.Cost * StandardItemCostScale) / 10f) * 10);
+            }
+        }
+
+        private static LaneItemDef WithCost(in LaneItemDef src, int newCost)
+        {
+            if (src.Cost == newCost) return src;
+            return new LaneItemDef(
+                src.Id, src.Name, newCost, src.Category, src.IsApproved, src.Fantasy,
+                src.AddMaxHp, src.AddAttackDamage, src.AddAttackSpeed, src.AddAbilityHaste,
+                src.AddArmor, src.AddMagicResist, src.AddMoveSpeed, src.AddRegen,
+                src.AddHealPower, src.AddAlliedAuraRegen, src.AddStrength, src.AddAgility,
+                src.AddIntelligence, src.AddMaxMana, src.AddManaRegen, src.AddPercentManaRegen,
+                src.AddResourceCostReduction, src.PassiveFlags, src.Recipe, src.Passives, src.Summary);
+        }
 
         /// <summary>
         /// Safely migrates legacy v0.2.8 item IDs to the permanent v0.3.0 catalog IDs.
@@ -1146,7 +1176,8 @@ namespace Moba.LaneSlice
                 {
                     if (StandardMoveSpeedOverrides[i].Id == migrated)
                     {
-                        def = StandardMoveSpeedOverrides[i];
+                        LaneItemDef msDef = StandardMoveSpeedOverrides[i];
+                        def = WithCost(in msDef, GetStandardItemCost(in msDef));
                         return true;
                     }
                 }
@@ -1155,7 +1186,8 @@ namespace Moba.LaneSlice
             {
                 if (Catalog[i].Id == migrated)
                 {
-                    def = Catalog[i];
+                    LaneItemDef rawDef = Catalog[i];
+                    def = isStandardMode ? WithCost(in rawDef, GetStandardItemCost(in rawDef)) : rawDef;
                     return true;
                 }
             }
@@ -1220,7 +1252,7 @@ namespace Moba.LaneSlice
                 for (int r = 0; r < target.Recipe.Length; r++)
                 {
                     RecipeIngredient req = target.Recipe[r];
-                    ConsumeRecipeIngredient(req.ItemId, req.Quantity, working, plan.ConsumedSlots, ref consumedValue);
+                    ConsumeRecipeIngredient(req.ItemId, req.Quantity, working, plan.ConsumedSlots, ref consumedValue, isStandardMode);
                 }
             }
 
@@ -1248,13 +1280,13 @@ namespace Moba.LaneSlice
             return plan;
         }
 
-        public static int GetCombineCost(in LaneItemDef def)
+        public static int GetCombineCost(in LaneItemDef def, bool isStandardMode = false)
         {
             if (def.Recipe == null || def.Recipe.Length == 0) return 0;
             int childSum = 0;
             for (int i = 0; i < def.Recipe.Length; i++)
             {
-                if (TryGet(def.Recipe[i].ItemId, out LaneItemDef child))
+                if (TryGet(def.Recipe[i].ItemId, out LaneItemDef child, isStandardMode))
                 {
                     childSum += child.Cost * def.Recipe[i].Quantity;
                 }
@@ -1313,7 +1345,7 @@ namespace Moba.LaneSlice
                 OwnedDirectCount = directOwned,
                 SatisfiedByParent = parentSatisfied,
                 DirectRemainingCost = nextCopyPlan.RemainingCost,
-                CombineCost = GetCombineCost(in item),
+                CombineCost = GetCombineCost(in item, isStandardMode),
                 DirectCanAfford = nextCopyPlan.CanAfford,
                 DirectCanPurchase = nextCopyPlan.CanPurchase,
             };
@@ -1585,7 +1617,8 @@ namespace Moba.LaneSlice
             int quantity,
             int[] workingInventory,
             List<int> consumedSlots,
-            ref int consumedValue)
+            ref int consumedValue,
+            bool isStandardMode = false)
         {
             for (int q = 0; q < quantity; q++)
             {
@@ -1594,17 +1627,17 @@ namespace Moba.LaneSlice
                 {
                     workingInventory[directSlot] = -1;
                     consumedSlots.Add(directSlot);
-                    if (TryGet(requiredId, out LaneItemDef ingDef))
+                    if (TryGet(requiredId, out LaneItemDef ingDef, isStandardMode))
                     {
                         consumedValue += ingDef.Cost;
                     }
                 }
-                else if (TryGet(requiredId, out LaneItemDef ingDef) && ingDef.Recipe != null && ingDef.Recipe.Length > 0)
+                else if (TryGet(requiredId, out LaneItemDef ingDef, isStandardMode) && ingDef.Recipe != null && ingDef.Recipe.Length > 0)
                 {
                     for (int s = 0; s < ingDef.Recipe.Length; s++)
                     {
                         RecipeIngredient sub = ingDef.Recipe[s];
-                        ConsumeRecipeIngredient(sub.ItemId, sub.Quantity, workingInventory, consumedSlots, ref consumedValue);
+                        ConsumeRecipeIngredient(sub.ItemId, sub.Quantity, workingInventory, consumedSlots, ref consumedValue, isStandardMode);
                     }
                 }
             }

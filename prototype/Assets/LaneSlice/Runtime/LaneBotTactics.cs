@@ -319,6 +319,10 @@ namespace Moba.LaneSlice
             {
                 var mPos = new Vector2(lastHit.target.x, lastHit.target.y);
                 float d = Vector2.Distance(selfPos, mPos);
+                if (d <= 2.3f && self.rankE >= 1 && self.cdE <= 0f)
+                {
+                    return MakeCast(self.team, self.id, LaneOrderKind.CastE, mPos, stance, "OgreWaveE", false);
+                }
                 if (d <= 2.6f && self.rankW >= 1 && self.cdW <= 0f)
                 {
                     return MakeCast(self.team, self.id, LaneOrderKind.CastW, mPos, stance, "OgreWaveW", true);
@@ -339,6 +343,10 @@ namespace Moba.LaneSlice
             {
                 var mPos = new Vector2(lastHit.target.x, lastHit.target.y);
                 float d = Vector2.Distance(selfPos, mPos);
+                if (d <= 2.3f && self.rankE >= 1 && self.cdE <= 0f)
+                {
+                    return MakeCast(self.team, self.id, LaneOrderKind.CastE, mPos, stance, "OgrePushE", false);
+                }
                 if (d <= 2.5f && self.rankW >= 1 && self.cdW <= 0f)
                 {
                     return MakeCast(self.team, self.id, LaneOrderKind.CastW, mPos, stance, "OgrePushW", true);
@@ -346,7 +354,7 @@ namespace Moba.LaneSlice
                 if (d <= 4.0f && self.rankQ >= 1 && self.cdQ <= 0f)
                 {
                     Vector2 multi = LaneBotMechanics.FindBestAoePoint(selfPos, 4.0f, 2.0f, null, view.VisibleEnemyMinions, true, out int hits);
-                    if (hits >= 2) return MakeCast(self.team, self.id, LaneOrderKind.CastQ, multi, stance, "OgrePushQ", true);
+                    return MakeCast(self.team, self.id, LaneOrderKind.CastQ, hits >= 2 ? multi : mPos, stance, "OgrePushQ", true);
                 }
             }
 
@@ -684,9 +692,9 @@ namespace Moba.LaneSlice
                     new Vector2(lastHit.target.x, lastHit.target.y), stance, "AllPassiveLastHit");
             }
 
-            // Prepare E stationary stacks safely in lane before committing / chasing when healthy and unpressured
-            if (self.passiveEStacks < 3 && self.passiveEBuffTimer <= 0.1f && hpPct > 0.55f &&
-                self.phase == LanePhase.Idle && enemyDist > 6.5f && lastHit.action != BotLastHitAction.AttackNow &&
+            // Prepare E stationary stacks safely in lane only once E is skilled and an enemy is nearby
+            if (self.rankE >= 1 && enemyVisible && self.passiveEStacks < 3 && self.passiveEBuffTimer <= 0.1f && hpPct > 0.55f &&
+                self.phase == LanePhase.Idle && enemyDist > 6.5f && enemyDist <= 14.0f && lastHit.action != BotLastHitAction.AttackNow &&
                 !LaneBotMechanics.IsUnsafeTowerPoint(view, self.id, enemyTower, selfPos))
             {
                 return new BotTacticalOutput
@@ -770,8 +778,8 @@ namespace Moba.LaneSlice
 
             bool enemyUnderUnsafeTower = !allowTowerDive && LaneBotMechanics.IsUnsafeTowerPoint(view, self.id, enemyTower, enemyPos);
 
-            // Survive rule: when planted bombs already deal lethal damage to visible hero, disengage safely so bombs detonate!
-            if (enemyVisible && (stance == BotFightStance.Disengage || (self.activeOwnedBombCount >= 3 && hpPct < 0.55f)))
+            // Survive rule: when planted bombs already deal lethal damage or threat is active, disengage once bombs are planted (or critical HP)
+            if (enemyVisible && ((stance == BotFightStance.Disengage && (self.activeOwnedBombCount >= 1 || hpPct < 0.42f)) || (self.activeOwnedBombCount >= 3 && hpPct < 0.58f)))
             {
                 if (enemyDist <= match.Tuning.bombQCastRange + 0.3f && self.rankQ >= 1 && self.cdQ <= 0f && self.mana >= self.costQ)
                 {
@@ -821,9 +829,14 @@ namespace Moba.LaneSlice
                     new Vector2(lastHit.target.x, lastHit.target.y), stance, "BombChainFarm");
             }
 
-            // Plant delayed bombs via basic attack on heroes when safe
-            if (enemyVisible && !enemyUnderUnsafeTower && enemyDist <= 4.6f)
+            // Plant delayed bombs via basic attack on heroes when safe, or Q mutual knockback if already planted
+            if (enemyVisible && !enemyUnderUnsafeTower && enemyDist <= 5.2f && hpPct > 0.36f)
             {
+                if (self.activeOwnedBombCount >= 1 && enemyDist <= match.Tuning.bombQCastRange + 0.35f &&
+                    self.rankQ >= 1 && self.cdQ <= 0f && self.mana >= self.costQ)
+                {
+                    return MakeCast(self.team, self.id, LaneOrderKind.CastQ, enemyPos, stance, "BombQAfterPlant", false);
+                }
                 return MakeAttack(self.team, self.id, LaneOrderKind.AttackHero, enemy.id, enemyPos, stance, "BombPlantBasic");
             }
 

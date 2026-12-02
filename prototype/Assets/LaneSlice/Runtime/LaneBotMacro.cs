@@ -219,13 +219,33 @@ namespace Moba.LaneSlice
 
             Consider(BotMacroGoalKind.Farm, 0.28f, homeLanePoint, homeLane);
 
-            // Recall / Shop (only when holding meaningful gold or low sustain — avoids wasteful 200g returns!)
+            // Recall / Shop (allow healthy heroes holding a major gold bag to spend items instead of hoarding 8000g,
+            // unless actively closing out a nearby vulnerable enemy Core or Barracks!)
+            bool nearExposedCoreOrRax = false;
+            for (int ti = 0; ti < view.Towers.Count; ti++)
+            {
+                BotTowerView st = view.Towers[ti];
+                if (st.team == view.Team || !st.alive || st.invulnerable) continue;
+                float sd = Vector2.Distance(selfPos, new Vector2(st.x, st.y));
+                if ((st.structureKind == LaneStructureKind.Core && sd <= 45f) ||
+                    (st.structureKind == LaneStructureKind.Barracks && sd <= 16f))
+                {
+                    nearExposedCoreOrRax = true;
+                    break;
+                }
+            }
             bool meaningfulShop = LaneBotBuilds.HasMeaningfulShopTrip(self, buildPlan, view.IsStandardMode);
-            if (!inFountain && (hpPct < 0.40f || (meaningfulShop && hpPct < 0.80f && nearestEnemyDist > 10f)))
+            bool hugeGoldBag = !nearExposedCoreOrRax && meaningfulShop && self.gold >= (view.IsStandardMode ? 2400 : 1600) && nearestEnemyDist > 12f;
+            bool bigGoldBag = !nearExposedCoreOrRax && meaningfulShop && self.gold >= (view.IsStandardMode ? 1700 : 1150) && nearestEnemyDist > 12f;
+            if (!inFountain && (hpPct < 0.40f || hugeGoldBag || bigGoldBag || (meaningfulShop && hpPct < 0.82f && nearestEnemyDist > 10f)))
             {
                 float recallScore = hpPct < 0.36f
                     ? 0.92f
-                    : (meaningfulShop ? 0.62f * personality.farmingPreference : 0.12f);
+                    : (hugeGoldBag
+                        ? 1.06f
+                        : (bigGoldBag
+                            ? 0.94f
+                            : (meaningfulShop ? 0.62f * personality.farmingPreference : 0.12f)));
                 BotMacroGoalKind shopOrRetreat = (view.IsStandardMode && !nearEnemyTower && !towerAggroOnMe &&
                                                  (nearestEnemy == null || nearestEnemyDist > 10f))
                     ? BotMacroGoalKind.Recall
@@ -576,9 +596,9 @@ namespace Moba.LaneSlice
 
         private static float EstimatePowerRatio(HeroSnap self, HeroSnap enemy, int nearbyAllies, int nearbyEnemies)
         {
-            float selfPower = (self.hp * 0.8f + self.maxHp * 0.2f) * (1f + self.attackDamage * 0.008f + self.level * 0.06f) * (1f + 0.35f * nearbyAllies);
-            float enemyPower = (enemy.hp * 0.8f + enemy.maxHp * 0.2f) * (1f + enemy.attackDamage * 0.008f + enemy.level * 0.06f) * (1f + 0.35f * Mathf.Max(0, nearbyEnemies - 1));
-            return Mathf.Clamp(selfPower / Mathf.Max(1f, enemyPower), 0.45f, 1.85f);
+            float selfPower = (self.hp * 0.8f + self.maxHp * 0.2f) * (1f + self.attackDamage * 0.008f + self.level * 0.09f) * (1f + 0.35f * nearbyAllies);
+            float enemyPower = (enemy.hp * 0.8f + enemy.maxHp * 0.2f) * (1f + enemy.attackDamage * 0.008f + enemy.level * 0.09f) * (1f + 0.35f * Mathf.Max(0, nearbyEnemies - 1));
+            return Mathf.Clamp(selfPower / Mathf.Max(1f, enemyPower), 0.35f, 1.85f);
         }
 
         private static BotTowerView FindPriorityEnemyStructure(TeamPerceptionView view, Vector2 selfPos, string homeLane)

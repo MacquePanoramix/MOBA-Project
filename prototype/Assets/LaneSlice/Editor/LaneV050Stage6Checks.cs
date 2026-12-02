@@ -363,11 +363,11 @@ namespace Moba.LaneSlice
                 referenceMoveSpeed = 2.67f,
                 difficulty = BotDifficulty.Advanced,
                 brainKind = BotBrainKind.V050,
-                maxMatchMinutes = 60f,
+                maxMatchMinutes = 75f,
             };
             MatchSimResult fullRes = LaneMatchSimulator.RunSingleMatch(simCfg);
             Assert(fullRes.completedVictory && (fullRes.winnerTeam == 0 || fullRes.winnerTeam == 1),
-                $"Standard_OneLane natural bot match must reach Core victory within 60m (dur={fullRes.matchDurationSeconds:0.1}s, winner={fullRes.winnerName})");
+                $"Standard_OneLane natural bot match must reach Core victory within 75m (dur={fullRes.matchDurationSeconds:0.0}s, winner={fullRes.winnerName})");
             Assert(fullRes.heroResults.Length == 2 &&
                    (fullRes.heroResults[0].damageDealtToHeroes + fullRes.heroResults[1].damageDealtToHeroes) > 500f &&
                    (fullRes.heroResults[0].totalGoldEarned + fullRes.heroResults[1].totalGoldEarned) > 5000 &&

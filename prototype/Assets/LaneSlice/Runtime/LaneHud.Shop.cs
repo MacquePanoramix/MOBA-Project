@@ -576,7 +576,7 @@ namespace Moba.LaneSlice
             for (int s = 0; s < LaneItems.MaxSlots; s++)
             {
                 int itemId = s < h.items.Length ? h.items[s] : 0;
-                if (itemId > 0 && LaneItems.TryGet(itemId, out LaneItemDef ownedDef))
+                if (itemId > 0 && LaneItems.TryGet(itemId, out LaneItemDef ownedDef, std))
                 {
                     int refund = LaneItems.SellRefund(ownedDef.Cost);
                     GUILayout.BeginHorizontal(sheetFactPillStyle, GUILayout.Width(slotW), GUILayout.Height(46f));

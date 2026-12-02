@@ -1239,7 +1239,7 @@ namespace Moba.LaneSlice
                     int idx = row * 3 + col;
                     int id = h.items[idx];
                     LaneItemDef def = default;
-                    bool hasItem = id > 0 && LaneItems.TryGet(id, out def);
+                    bool hasItem = id > 0 && LaneItems.TryGet(id, out def, stdMode);
                     if (hasItem)
                     {
                         GUILayout.Box(GUIContent.none, sheetFactPillStyle, GUILayout.Width(58f), GUILayout.Height(28f));

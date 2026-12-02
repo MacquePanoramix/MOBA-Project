@@ -383,7 +383,17 @@ namespace Moba.LaneSlice
             {
                 bool towerClear = enemyTower == null || !enemyTower.alive ||
                     Vector2.Distance(selfPos, new Vector2(enemyTower.x, enemyTower.y)) > enemyTower.attackRange + 1.5f;
-                if (!inFountain && self.phase == LanePhase.Idle && towerClear &&
+                bool monsterClear = true;
+                for (int mi = 0; mi < view.VisibleMonsters.Count; mi++)
+                {
+                    MonsterSnap mon = view.VisibleMonsters[mi];
+                    if (mon.hp > 0f && Vector2.Distance(selfPos, new Vector2(mon.x, mon.y)) <= 5.5f)
+                    {
+                        monsterClear = false;
+                        break;
+                    }
+                }
+                if (!inFountain && self.phase == LanePhase.Idle && towerClear && monsterClear &&
                     (!enemyVisible || enemyDist > 9.5f))
                 {
                     SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.Recall });
@@ -1640,7 +1650,7 @@ namespace Moba.LaneSlice
                 for (int s = 0; s < remaining.Length; s++) treeWorking[s] = remaining[s];
 
                 var candidates = new List<(int itemId, int depth)>();
-                int maxDepth = CollectMissingRecipeCandidates(targetId, treeWorking, 1, candidates);
+                int maxDepth = CollectMissingRecipeCandidates(targetId, treeWorking, 1, candidates, isStandardMode);
                 for (int d = 1; d <= maxDepth; d++)
                 {
                     for (int c = 0; c < candidates.Count; c++)
@@ -1655,9 +1665,9 @@ namespace Moba.LaneSlice
             return 0;
         }
 
-        private static int CollectMissingRecipeCandidates(int targetId, int[] workingInventory, int depth, List<(int itemId, int depth)> candidates)
+        private static int CollectMissingRecipeCandidates(int targetId, int[] workingInventory, int depth, List<(int itemId, int depth)> candidates, bool isStandardMode = false)
         {
-            if (!LaneItems.TryGet(targetId, out LaneItemDef def) || def.Recipe == null || def.Recipe.Length == 0)
+            if (!LaneItems.TryGet(targetId, out LaneItemDef def, isStandardMode) || def.Recipe == null || def.Recipe.Length == 0)
             {
                 return depth - 1;
             }
@@ -1685,7 +1695,7 @@ namespace Moba.LaneSlice
                     else
                     {
                         candidates.Add((req.ItemId, depth));
-                        int subDepth = CollectMissingRecipeCandidates(req.ItemId, workingInventory, depth + 1, candidates);
+                        int subDepth = CollectMissingRecipeCandidates(req.ItemId, workingInventory, depth + 1, candidates, isStandardMode);
                         if (subDepth > maxDepth) maxDepth = subDepth;
                     }
                 }

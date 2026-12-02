@@ -77,7 +77,14 @@ namespace Moba.LaneSlice
             LaneV050Stage4Checks.Run();
             LaneV050Stage5Checks.Run();
             LaneV050Stage6Checks.Run();
+            LaneV050Stage7Checks.Run();
             Debug.Log("[LaneEditor] All WoodlandLane & Sylvan V2 automated checks PASSED.");
+        }
+
+        [MenuItem("Moba/Woodland Lane/Run Stage 7 Balance Suite")]
+        public static void RunStage7BalanceSuite()
+        {
+            LaneV050Stage7BalanceExperiments.Run();
         }
 
         [MenuItem("Moba/Woodland Lane/Run Stage 6 Batch Sim")]

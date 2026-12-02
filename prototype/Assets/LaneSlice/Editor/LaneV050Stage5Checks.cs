@@ -253,6 +253,7 @@ namespace Moba.LaneSlice
             // 3) AllPassive pre-fight E stacking when unpressured & failed enemy Barricade detouring
             var mPassive = new LaneMatch(LaneHeroId.AllPassive, LaneHeroId.BombPlanter, t);
             StepSeconds(mPassive, 32f);
+            mPassive.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.LevelAbility, param = (int)LaneAbilitySlot.E });
             mPassive.TeleportHeroForTest(1, new Vector2(-6f, 0f));
             mPassive.TeleportHeroForTest(2, new Vector2(6.5f, 0f)); // > 6.5u
             mPassive.Tick(Dt);

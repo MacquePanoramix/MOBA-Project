@@ -252,8 +252,8 @@ namespace Moba.LaneSlice
             camp.alive = true;
 
             bool isSafe = string.Equals(camp.zone, "Safe", StringComparison.OrdinalIgnoreCase);
-            float baseGold = isSafe ? 82f : 76f;
-            float baseXp = isSafe ? 148f : 134f;
+            float baseGold = isSafe ? 74f : 86f;
+            float baseXp = isSafe ? 132f : 154f;
 
             if (camp.primaryArchetype == MonsterArchetype.VitalityBuff || camp.primaryArchetype == MonsterArchetype.WandererBuff)
             {

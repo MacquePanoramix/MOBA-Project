@@ -225,7 +225,7 @@ namespace Moba.LaneSlice
             if (auto == null || !auto.CanBuyAnything) return false;
             if (auto.BuysCompleteTarget) return true;
 
-            int minMeaningfulSpend = self.level >= 7 ? 750 : 520;
+            int minMeaningfulSpend = isStandardMode ? (self.level >= 7 ? 1050 : 680) : (self.level >= 7 ? 750 : 520);
             return auto.TotalGoldSpent >= minMeaningfulSpend;
         }
 

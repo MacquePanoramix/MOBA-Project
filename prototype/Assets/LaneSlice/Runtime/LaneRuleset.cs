@@ -281,6 +281,13 @@ namespace Moba.LaneSlice
             t.miravelRManaPerSecPerRank *= ultRankScale;
             t.laserQManaPerRank *= basicRankScale;
             t.laserWManaPerRank *= basicRankScale;
+            t.laserChainDecay = 0.58f;
+            t.laserChainMinRatio = 0.18f;
+            t.laserBasicRecover = 0.74f;
+            t.laserRProcInterval = 0.50f;
+            t.ogreQCooldown = 5.6f;
+            t.ogreWCooldown = 5.2f;
+            t.ogreECooldown = 7.4f;
         }
 
         /// <summary>

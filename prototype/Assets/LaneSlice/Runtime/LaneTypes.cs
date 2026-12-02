@@ -897,7 +897,7 @@ namespace Moba.LaneSlice
         // Hero 6: Bomb Planter (Provisional / Experimental Values; approved scaling curve families only)
         public float bombPlanterSpeed = 3.95f;
         public float bombPlanterTurnRate = 560f;
-        public float bombPlanterBasicRange = 2.25f;
+        public float bombPlanterBasicRange = 2.85f;
         public float bombPlanterBasicWindup = 0.22f;
         public float bombPlanterBasicRecover = 0.58f;
 
@@ -913,7 +913,7 @@ namespace Moba.LaneSlice
         public float bombRManaPerRank = 15f;
 
         public float bombDelaySeconds = 30.0f;
-        public StatFormula bombDamageFormula = new StatFormula(38f, 0f, ScalingCurve.Linear, 1.15f);
+        public StatFormula bombDamageFormula = new StatFormula(48f, 0f, ScalingCurve.Linear, 1.25f);
         public StatFormula bombRadiusFormula = new StatFormula(2.60f, 0f, ScalingCurve.Diminishing, 2.40f, 65f);
         public StatFormula bombFarmDamageFormula = new StatFormula(28f, 0f, ScalingCurve.Linear, 0.72f);
         public StatFormula bombFarmRadiusFormula = new StatFormula(2.45f, 0f, ScalingCurve.Diminishing, 2.05f, 65f);

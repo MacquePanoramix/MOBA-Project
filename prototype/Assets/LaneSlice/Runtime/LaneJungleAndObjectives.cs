@@ -544,7 +544,7 @@ namespace Moba.LaneSlice
                     HeroState windupTarget = FindHeroById(m.aggroHeroId);
                     if (windupTarget != null && windupTarget.phase != LanePhase.Dead)
                     {
-                        m.motor.TurnToward(windupTarget.motor.Position, new MovementTuning { TurnRate = 480f }, dt);
+                        m.motor.TurnToward(windupTarget.motor.Position, ResetMoveTuning(turnRate: 480f), dt);
                     }
                     m.attackWindupTimer -= dt;
                     if (m.attackWindupTimer <= 0f)
@@ -601,14 +601,12 @@ namespace Moba.LaneSlice
                         {
                             map.SetMotorDestination(m.motor, m.homePos, BlueMainAlive(), RedMainAlive());
                         }
-                        m.motor.Tick(dt, new MovementTuning
-                        {
-                            MaxSpeed = m.moveSpeed * 1.45f,
-                            Acceleration = 18f,
-                            Deceleration = 24f,
-                            TurnRate = 480f,
-                            TurnSlowdownAngle = 90f,
-                        });
+                        m.motor.Tick(dt, ResetMoveTuning(
+                            m.moveSpeed * 1.45f,
+                            18f,
+                            24f,
+                            480f,
+                            90f));
                     }
                     continue;
                 }
@@ -645,7 +643,7 @@ namespace Moba.LaneSlice
                 if (dToTarget <= m.attackRange + LaneMap.UnitRadius + 0.15f)
                 {
                     m.motor.Stop();
-                    m.motor.TurnToward(target.motor.Position, new MovementTuning { TurnRate = 420f }, dt);
+                    m.motor.TurnToward(target.motor.Position, ResetMoveTuning(turnRate: 420f), dt);
                     if (m.attackRecoverTimer > 0f) continue;
 
                     if (m.hasSlam && m.slamCooldown <= 0f)
@@ -673,14 +671,12 @@ namespace Moba.LaneSlice
                     {
                         map.SetMotorDestination(m.motor, safeChase, BlueMainAlive(), RedMainAlive());
                     }
-                    m.motor.Tick(dt, new MovementTuning
-                    {
-                        MaxSpeed = m.moveSpeed,
-                        Acceleration = 14f,
-                        Deceleration = 18f,
-                        TurnRate = 420f,
-                        TurnSlowdownAngle = 85f,
-                    });
+                    m.motor.Tick(dt, ResetMoveTuning(
+                        m.moveSpeed,
+                        14f,
+                        18f,
+                        420f,
+                        85f));
                 }
             }
         }
@@ -717,14 +713,12 @@ namespace Moba.LaneSlice
                 {
                     map.SetMotorDestination(m.motor, fleeDest, BlueMainAlive(), RedMainAlive());
                 }
-                m.motor.Tick(dt, new MovementTuning
-                {
-                    MaxSpeed = m.moveSpeed,
-                    Acceleration = 16f,
-                    Deceleration = 20f,
-                    TurnRate = 480f,
-                    TurnSlowdownAngle = 80f,
-                });
+                m.motor.Tick(dt, ResetMoveTuning(
+                    m.moveSpeed,
+                    16f,
+                    20f,
+                    480f,
+                    80f));
                 return;
             }
 
@@ -737,14 +731,12 @@ namespace Moba.LaneSlice
             {
                 map.SetMotorDestination(m.motor, patrol, BlueMainAlive(), RedMainAlive());
             }
-            m.motor.Tick(dt, new MovementTuning
-            {
-                MaxSpeed = m.moveSpeed * 0.65f,
-                Acceleration = 10f,
-                Deceleration = 14f,
-                TurnRate = 320f,
-                TurnSlowdownAngle = 85f,
-            });
+            m.motor.Tick(dt, ResetMoveTuning(
+                m.moveSpeed * 0.65f,
+                10f,
+                14f,
+                320f,
+                85f));
         }
 
         private void DealDamageToMonster(MonsterState m, float rawDamage, bool isMagic, int attackerHeroId, bool isAoe = false, bool isOnHit = false)

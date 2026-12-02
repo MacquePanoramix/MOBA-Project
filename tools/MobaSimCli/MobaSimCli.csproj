@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);MOBA_HEADLESS_CLI</DefineConstants>
+    <TieredCompilation>true</TieredCompilation>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)'=='Release'">
+    <Optimize>true</Optimize>
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="UnityShim.cs" />
+    <Compile Include="Program.cs" />
+
+    <!-- Exact MovementLab pure simulation types -->
+    <Compile Include="..\..\prototype\Assets\MovementLab\Runtime\MovementMotor.cs" />
+    <Compile Include="..\..\prototype\Assets\MovementLab\Runtime\MovementCourse.cs" />
+
+    <!-- Exact LaneSlice pure simulation + AI + QA runtime modules -->
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneAnomalyDetector.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBalanceProfile.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBot.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotBuilds.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotComms.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotDifficulty.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotMacro.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotMechanics.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotPerception.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotTactics.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotTypes.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneControls.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneHeroBombPlanter.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneHeroes.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneHeroLaser.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneItems.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneJungleAndObjectives.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneMap.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneMapDefinition.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneMatch.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneMatch.Progression.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneMatchPresets.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneMatchSimulator.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneMechanicalBenchmarks.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneMinionsAndTowers.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneNavGrid.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneRuleset.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneSettings.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneStandardMaps.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneTypes.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneVisionAndFog.cs" />
+  </ItemGroup>
+</Project>

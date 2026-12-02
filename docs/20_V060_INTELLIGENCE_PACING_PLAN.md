@@ -55,10 +55,63 @@
 
 | Stage | Scope | Status | Verification & Notes |
 |---|---|---|---|
-| **Stage 0** | Deep codebase/AI/mechanics/terrain/UI/hardware audit, persistent `v0.6.0` milestone ledger | **Complete** | Zero runtime edits; hardware/root-cause audit complete (`32` CPUs, `.NET 9.0.308`); committed locally. |
-| **Stage 1** | Thread-safe decoupling, `.NET 9` multi-core CLI runner (`MobaSimCli`), hot-path speedups, `LaneAnomalyDetector` (`18` kinds + replay slice), `17` `LaneMechanicalBenchmarks`, Unity Suite #20, `v0.5.0` baselines | **Pending** | Must verify Unity parity, `Parallel.For` determinism, `RunAllChecks` `20/20`, throughput scaling (`<4 GB` RAM), and capture `v0.5.0` & `LegacyV04` baselines before Stage 2 edits. |
+| **Stage 0** | Deep codebase/AI/mechanics/terrain/UI/hardware audit, persistent `v0.6.0` milestone ledger | **Complete (`5f67305`)** | Zero runtime edits; hardware/root-cause audit complete (`32` CPUs, `.NET 9.0.308`); committed locally. |
+| **Stage 1** | Thread-safe decoupling, `.NET 9` multi-core CLI runner (`MobaSimCli`), hot-path speedups, `LaneAnomalyDetector` (`18` kinds + replay slice), `17` `LaneMechanicalBenchmarks`, Unity Suite #20, `v0.5.0` baselines | **Complete** | `RunAllChecks` `20/20` (`EXIT_CODE=0`, Unity Mono `~3x` faster `0.523`/`0.558 ms/tick`); `.NET 9` `12`-thread `19.7 matches/min` (`0.042 ms/tick`, `139.3 MB` Peak RAM); `1,700`-encounter `V050` (`63.04`) vs `LegacyV04` (`54.93`) & `24`-match QA (`1,039` anomalies) recorded below. |
 | **Stage 2** | Bot root-cause fixes, fair FoW shared camp memory, strategic planner, 1–3s tactical lookahead, 6 upgraded hero modules, CMA-ES/Evolutionary + Self-Play + Learned Policy evaluation | **Pending** | Evaluated via `MobaSimCli` across 17 mechanical scenarios, QA anomaly batch (`0` critical unexplained idle/bugs), and decisive wins vs `LegacyV04` & `v0.5.0`. |
 | **Stage 3** | Recall interruption fixes, Bomb Planter `[W]` dynamic return, merge 4 Safe Jungle cliff pairs (`56→52`), Epic Monster Kill-vs-Blessing rework (~24–32 blessings), `1v1..6v6` decoupling, full Lobby/HUD/dynamic-scaling UI overhaul | **Pending** | Verified across unit suites, headless simulation invariants, and multi-resolution headless/GPU screenshots (`1024×600` to `2560×1440` & ultrawide). |
 | **Stage 4** | Revised Standard pacing (`35–45m`), role economy & camp/wave/tower tuning, full 6-hero & item rebalance (automated parameter search) | **Pending** | Tested across multi-seed role-swapped 6v6 & alternate team-size batches. |
 | **Stage 5** | Large-scale held-out `.NET 9` simulation validation (`1,000+` matches across presets, team sizes, matchups) & autonomous anomaly sweep | **Pending** | Target near-zero anomalies, balanced side/hero win rates, `35–45m` pacing stability, zero `QuickTesting` regressions. |
 | **Stage 6** | Final Windows build, visual/UI multi-res check, TCP loopback smoke, local release ZIP/manifest (`NO remote push/publish`), Section 47 30-item report | **Pending** | Held locally for Luís's playtest and approval. |
+
+---
+
+## 4. Stage 1 Verification, `.NET 9` Throughput & Quantitative `v0.5.0` Baselines (`2026-12-02`)
+
+### 4.1 Unity Editor Verification & Hot-Path Speedup (`RunAllChecks` `20/20`)
+- **`Moba.LaneSlice.LaneEditor.RunAllChecks` (`prototype/Artifacts/v060_stage1_checks.log`, `EXIT_CODE=0`, `passed and read`):** All **20** suites passed including **Suite #20 (`LaneV060Stage1Checks`)** covering 8 synthetic anomaly detector trust checks (healthy pass + `NaN`, 28s idle, 125s gold hoarding, 48s unused skill points, 2u nav loop, OOB terrain, ignored exposed Core), concurrent `Parallel.For` 2-thread 900-tick Sylvan 6v6 bit-determinism, and 17-scenario mechanical benchmark determinism.
+- **Stage 1A Zero-Behavior-Change Hot-Path Speedup inside Unity Mono:**
+  - `Stage 4` 12-bot 240s benchmark: **`1.613 → 0.523 ms/tick`** (`~3.1x` faster).
+  - `Stage 5` 12-bot 240s benchmark: **`1.669 → 0.558 ms/tick`** (`~3.0x` faster).
+
+### 4.2 `.NET 9` Parity Probe & Cross-Process Determinism (`MobaSimCli`)
+- **Cross-Process & Multi-Thread Determinism:** Separate `.NET 9` runs of `MobaSimCli parity` (`6101`, `5001`, `5002`) matched bit-for-bit across runs; all `48/48` matches across `1`, `4`, `8`, and `12` threads in `bench-throughput` produced identically **`876,097`** total ticks.
+- **Unity vs. `.NET 9` `[ParityProbe]` Checkpoints:**
+  - Geometry & Walkability: `Map1L` (`walls=9 trees=36 towers=10 camps=4 walkSample=213`) & `Map6v6` (`walls=56 trees=244 towers=22 camps=20 walkSample=115`) matched identically.
+  - Early-Tick Equivalence (`seed=6101` `Standard_OneLane`): Matched Unity to 4 decimal places (`0.0000u`) through tick `3000` (`T=39.999s`, `H1=(-5.2240,1.3322,hp=182.72)`, `H2=(1.8586,0.3818,hp=595.00,cs=2)`); `Sylvan 5001` matched within `0.0001u–0.0020u` at `t1800–t2400`. Late multi-thousand-tick closed-loop divergence stems strictly from Mono SSE2 vs. `.NET 9` RyuJIT `libm` ULP differences across trig/exp calls.
+
+### 4.3 Multi-Core Throughput Scaling (`12` Full 6v6 Sylvan Meridian Matches)
+
+| Threads | Wall Time (s) | Total Ticks | Effective Wall ms/Tick | Throughput | Speedup vs 1T | Speedup vs Unity Mono (`2.5 ms/tick`) | Peak RAM |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| `1` | `248.89s` | `876,097` | `0.284` | `2.9 matches/min` | `1.00x` | `8.8x` | `65.4 MB` |
+| `4` | `82.88s` | `876,097` | `0.095` | `8.7 matches/min` | `3.00x` | `26.4x` | `86.3 MB` |
+| `8` | `44.37s` | `876,097` | `0.051` | `16.2 matches/min` | `5.61x` | `49.4x` | `124.8 MB` |
+| `12` | `36.47s` | `876,097` | `0.042` | `19.7 matches/min` | `6.82x` | `60.1x` | `139.3 MB` |
+
+### 4.4 17-Scenario Mechanical Baselines (`100` Encounters × `17` = `1,700` per Brain, `Expert`, `seed=7001`, `12` Threads)
+- `V050` finished in `4201.0 ms` (`PeakRAM = 163.9 MB`, **`Overall = 63.04 / 100`**); `LegacyV04` finished in `3770.3 ms` (`PeakRAM = 175.9 MB`, **`Overall = 54.93 / 100`**).
+
+| Scenario | `V050` Primary / Key Metrics | `V050` Comp | `LegacyV04` Primary / Key Metrics | `LegacyV04` Comp |
+|---|---|---:|---|---:|
+| `01_UncontestedFarming` | `LastHit=27.60%`, `Xp=471.24`, `Attempts=38.80` | `37.35` | `LastHit=40.20%`, `Xp=521.80` | `48.54` |
+| `02_FarmingUnderHarassment` | `LastHit=14.20%`, `Surv=75.00%`, `DmgRatio=1.53` | `40.85` | `LastHit=29.00%`, `Surv=60.00%`, `DmgRatio=1.00` | `44.27` |
+| `03_FarmingUnderTower` | `LastHit=86.00%`, `TowerDmg=3.40`, `Surv=100%` | `92.90` | `LastHit=68.50%`, `TowerDmg=0.00`, `Surv=100%` | `84.25` |
+| `04_MovingTargetAiming` | `CastRate=2.75`, `Dmg=485.13` | `71.62` | `CastRate=3.75`, `Dmg=513.28` | `78.01` |
+| `05_ProjectileTelegraphDodging` | `Dodges=24.88`, `DmgTaken=507.13`, `Surv=100%` | `85.66` | `Dodges=0.00`, `DmgTaken=817.74`, `Surv=62%` | `21.87` |
+| `06_RangedVsMeleeSpacing` | `MeanDist=7.35`, `Taken=108.01`, `Dealt=456.89` | `89.21` | `MeanDist=4.90`, `Taken=556.38`, `Dealt=551.20` | `89.21` |
+| `07_MeleePursuit` | `GapClose=20.00s`, `Dmg=0.00`, `Kill=0%` | `0.00` | `GapClose=20.00s`, `Dmg=0.00`, `Kill=0%` | `0.00` |
+| `08_HeroSpecificCombos` | `Combo=67.00%`, `Casts=2.21`, `Mech=84.00%` | `74.65` | `Combo=33.00%`, `Casts=1.87`, `Mech=84.00%` | `55.95` |
+| `09_JungleClearing` | `Clear=3.60s`, `EndHp=93.91%` | `83.27` | `Clear=4.13s`, `EndHp=91.21%` | `81.84` |
+| `10_TowerDiving` | `Kill&Surv=34.00%`, `Suicide=0.00%` | `57.10` | `Kill&Surv=17.00%`, `Suicide=0.00%` | `46.05` |
+| `11_GankingAndCounterganking` | `Takedown=16.00%`, `AllySaved=67.00%` | `41.62` | `Takedown=0.00%`, `AllySaved=50.00%` | `17.55` |
+| `12_SmallSkirmishes` | `Win=100.00%`, `Surv=100.00%` | `100.00` | `Win=51.00%`, `Surv=83.50%` | `64.03` |
+| `13_FullTeamfights` | `Win=64.00%`, `Kills=2.07`, `DmgEff=2.13` | `65.88` | `Win=71.00%`, `Kills=3.34`, `DmgEff=2.23` | `70.81` |
+| `14_ObjectiveCapture` | `CapOrDmg=80.00%`, `Surv=100%` | `86.00` | `CapOrDmg=80.00%`, `Surv=100%` | `86.00` |
+| `15_DefendingAndSieging` | `Success=50.00%`, `Surv=100%` | `62.50` | `Success=50.00%`, `Surv=100%` | `62.50` |
+| `16_EscapingUnfavorable` | `Surv=83.00%`, `DistSaved=14.98u` | `83.00` | `Surv=83.00%`, `DistSaved=14.38u` | `83.00` |
+| `17_HeroTimingChecks` | `Pass=0.00%`, `ChecksTotal=0.00` | `0.00` | `Pass=0.00%`, `ChecksTotal=0.00` | `0.00` |
+
+### 4.5 24-Match Autonomous QA Anomaly Baseline (`V050` `Advanced`, `mixed` 6v6, `seed=6001..6024`, `12` Threads)
+- **Run summary:** `WallTime = 113.36s`, `PeakRAM = 248.1 MB`, `Blue = 17 / Red = 7 / Timeouts = 0`, `AvgDur = 40.0m`.
+- **Total Anomalies Detected: `1,039`** (`RepeatedFailedMoveOrders: 288`, `ProlongedUnexplainedIdle: 286`, `NavigationLoop: 167`, `LowLevelLateMatch: 149`, `RepeatedIdenticalDeaths: 44`, `IgnoredThreatenedStructure: 41`, `UnusedHeroMechanic: 30`, `IllegalTerrainPosition: 13`, `UnspentGoldHoarding: 10`, `IgnoredExposedCore: 5`, `UnusedAbilities: 5`, `FailedPurchaseLoop: 1`).
+- **Deterministic Replay Slice Verified (`v060_stage1_sample_replay_slice.txt`):** `seed=6001` Hero `1` (`Ogre TopSolo`) flagged `LowLevelLateMatch` at `1200.0s` (`L5, CS=10`); replay trace `[1175..1205s]` directly showed `TopSolo` Ogre pulled across Mid river (`(-8.5,5.4) → (36.0,-0.3)`) by `goal=Trade(0.92..1.21)`.

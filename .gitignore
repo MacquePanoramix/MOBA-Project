@@ -32,4 +32,9 @@ __pycache__/
 *.pyc
 *.tmp
 
+# Standalone .NET simulation runner artifacts
+/tools/*/bin/
+/tools/*/obj/
+/tools/MobaSimCli/out/
+
 # Note: Unreal *.uasset/*.umap / source project config are NOT ignored.

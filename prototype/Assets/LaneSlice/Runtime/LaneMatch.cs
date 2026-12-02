@@ -459,8 +459,24 @@ namespace Moba.LaneSlice
         private readonly List<VisualEventSnap> pendingOrderEvents = new List<VisualEventSnap>();
         private readonly List<LaserBeamSnap> laserBeams = new List<LaserBeamSnap>();
         private readonly List<Vector2> scratchRoute = new List<Vector2>();
+        private readonly MovementTuning scratchMoveTuning = new MovementTuning();
         private readonly Dictionary<LaneTeam, PreviewStatOverrides> previewOverrides = new Dictionary<LaneTeam, PreviewStatOverrides>();
         private readonly Dictionary<int, PreviewStatOverrides> previewActorOverrides = new Dictionary<int, PreviewStatOverrides>();
+
+        private MovementTuning ResetMoveTuning(
+            float maxSpeed = 5f,
+            float acceleration = 8f,
+            float deceleration = 12f,
+            float turnRate = 300f,
+            float turnSlowdownAngle = 85f)
+        {
+            scratchMoveTuning.MaxSpeed = maxSpeed;
+            scratchMoveTuning.Acceleration = acceleration;
+            scratchMoveTuning.Deceleration = deceleration;
+            scratchMoveTuning.TurnRate = turnRate;
+            scratchMoveTuning.TurnSlowdownAngle = turnSlowdownAngle;
+            return scratchMoveTuning;
+        }
 
         private int nextEntityId = 100;
         private int tickCount;

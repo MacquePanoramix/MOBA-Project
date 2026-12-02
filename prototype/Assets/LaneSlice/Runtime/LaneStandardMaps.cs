@@ -10,13 +10,17 @@ namespace Moba.LaneSlice
     /// </summary>
     public static class LaneStandardMaps
     {
+        private static readonly object stdMapLock = new object();
         private static SylvanMapData cachedOneLane;
         private static SylvanMapData cachedTwoLane;
 
         public static SylvanMapData GetOrBuild(MatchModeId mode)
         {
-            if (mode == MatchModeId.Standard_OneLane) return cachedOneLane ??= BuildStandardOneLane();
-            if (mode == MatchModeId.Standard_TwoLane) return cachedTwoLane ??= BuildStandardTwoLane();
+            lock (stdMapLock)
+            {
+                if (mode == MatchModeId.Standard_OneLane) return cachedOneLane ??= BuildStandardOneLane();
+                if (mode == MatchModeId.Standard_TwoLane) return cachedTwoLane ??= BuildStandardTwoLane();
+            }
             return LaneMapDefinition.LoadSylvanMeridianV2();
         }
 

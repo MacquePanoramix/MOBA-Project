@@ -428,12 +428,12 @@ namespace Moba.LaneSlice
             GUILayout.Label("<b>Format:</b>", GUILayout.Width(58f));
             foreach (var rp in new[]
             {
-                (LaneScene.RosterPresetKind.OneVsOne, "1v1", 44f),
-                (LaneScene.RosterPresetKind.TwoVsTwo, "2v2", 44f),
-                (LaneScene.RosterPresetKind.BotVsBotSpectate, "BvB 2v2", 68f),
-                (LaneScene.RosterPresetKind.SixVsSixMirrored, "6v6 Mirrored", 96f),
-                (LaneScene.RosterPresetKind.SixVsSixAsymmetricMirrored, "6v6 Asym", 78f),
-                (LaneScene.RosterPresetKind.SixVsSixSpectate, "6v6 Spectate", 96f),
+                (RosterPresetKind.OneVsOne, "1v1", 44f),
+                (RosterPresetKind.TwoVsTwo, "2v2", 44f),
+                (RosterPresetKind.BotVsBotSpectate, "BvB 2v2", 68f),
+                (RosterPresetKind.SixVsSixMirrored, "6v6 Mirrored", 96f),
+                (RosterPresetKind.SixVsSixAsymmetricMirrored, "6v6 Asym", 78f),
+                (RosterPresetKind.SixVsSixSpectate, "6v6 Spectate", 96f),
             })
             {
                 GUI.backgroundColor = scene.SelectedRosterPreset == rp.Item1 ? new Color(0.35f, 0.78f, 0.52f) : Color.white;

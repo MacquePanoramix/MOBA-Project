@@ -482,14 +482,12 @@ namespace Moba.LaneSlice
                 {
                     if (ill.motor.IsMoving && Vector2.Distance(ill.motor.Position, ill.dest) > 0.12f)
                     {
-                        ill.motor.Tick(dt, new MovementTuning
-                        {
-                            MaxSpeed = Mathf.Max(0.8f, ill.moveSpeed > 0f ? ill.moveSpeed : tuning.luisSpeed),
-                            Acceleration = 26f,
-                            Deceleration = 32f,
-                            TurnRate = tuning.luisTurnRate,
-                            TurnSlowdownAngle = 90f,
-                        });
+                        ill.motor.Tick(dt, ResetMoveTuning(
+                            Mathf.Max(0.8f, ill.moveSpeed > 0f ? ill.moveSpeed : tuning.luisSpeed),
+                            26f,
+                            32f,
+                            tuning.luisTurnRate,
+                            90f));
                         ResolveBarricadeCollisionForIllusion(ill);
                         if (!ill.motor.IsMoving || Vector2.Distance(ill.motor.Position, ill.dest) <= 0.12f)
                         {
@@ -644,7 +642,7 @@ namespace Moba.LaneSlice
                     if (dist <= range + tRad + 0.15f)
                     {
                         m.motor.Stop();
-                        m.motor.TurnToward(tPos, new MovementTuning { TurnRate = 360f }, dt);
+                        m.motor.TurnToward(tPos, ResetMoveTuning(turnRate: 360f), dt);
 
                         if (m.windingUp)
                         {
@@ -701,14 +699,12 @@ namespace Moba.LaneSlice
 
                 float speed = tuning.minionSpeed * (m.kind == MinionKind.Catapult ? 0.94f : 1f) *
                     (m.siegeEmpowered ? tuning.siegeMinionSpeedMult : 1f) * (1f - Mathf.Clamp(m.slowAmount, 0f, 0.7f));
-                m.motor.Tick(dt, new MovementTuning
-                {
-                    MaxSpeed = speed,
-                    Acceleration = 10f,
-                    Deceleration = 14f,
-                    TurnRate = 360f,
-                    TurnSlowdownAngle = 85f,
-                });
+                m.motor.Tick(dt, ResetMoveTuning(
+                    speed,
+                    10f,
+                    14f,
+                    360f,
+                    85f));
                 ResolveBarricadeCollisionForMinion(m);
             }
         }

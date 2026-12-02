@@ -78,6 +78,7 @@ namespace Moba.LaneSlice
             LaneV050Stage5Checks.Run();
             LaneV050Stage6Checks.Run();
             LaneV050Stage7Checks.Run();
+            LaneV060Stage1Checks.Run();
             Debug.Log("[LaneEditor] All WoodlandLane & Sylvan V2 automated checks PASSED.");
         }
 
@@ -97,7 +98,7 @@ namespace Moba.LaneSlice
                     label = "6v6_Mirrored_5001",
                     seed = 5001,
                     matchMode = MatchModeId.SylvanMeridian_6v6,
-                    presetKind = LaneScene.RosterPresetKind.SixVsSixMirrored,
+                    presetKind = RosterPresetKind.SixVsSixMirrored,
                     swapSides = false,
                     referenceMoveSpeed = 2.40f,
                     difficulty = BotDifficulty.Advanced,
@@ -110,7 +111,7 @@ namespace Moba.LaneSlice
                     label = "6v6_Asym_5002",
                     seed = 5002,
                     matchMode = MatchModeId.SylvanMeridian_6v6,
-                    presetKind = LaneScene.RosterPresetKind.SixVsSixAsymmetricMirrored,
+                    presetKind = RosterPresetKind.SixVsSixAsymmetricMirrored,
                     swapSides = false,
                     referenceMoveSpeed = 2.40f,
                     difficulty = BotDifficulty.Advanced,
@@ -123,7 +124,7 @@ namespace Moba.LaneSlice
                     label = "6v6_AsymSwap_5002",
                     seed = 5002,
                     matchMode = MatchModeId.SylvanMeridian_6v6,
-                    presetKind = LaneScene.RosterPresetKind.SixVsSixAsymmetricMirrored,
+                    presetKind = RosterPresetKind.SixVsSixAsymmetricMirrored,
                     swapSides = true,
                     referenceMoveSpeed = 2.40f,
                     difficulty = BotDifficulty.Advanced,

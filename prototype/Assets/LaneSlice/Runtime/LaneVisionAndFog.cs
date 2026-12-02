@@ -197,12 +197,18 @@ namespace Moba.LaneSlice
             int targetBushId,
             bool targetRevealed)
         {
+            float dx = targetPos.x - viewerPos.x;
+            float dy = targetPos.y - viewerPos.y;
+            float maxR = baseRadius * (1f + Mathf.Max(0f, tuning.elevationVisionBonus));
+            float distSq = dx * dx + dy * dy;
+            if (distSq > maxR * maxR) return false;
+
             float viewerElev = map.SampleElevation(viewerPos);
             float radius = viewerElev - targetElev >= 0.25f
                 ? baseRadius * (1f + tuning.elevationVisionBonus)
                 : baseRadius;
 
-            if ((targetPos - viewerPos).sqrMagnitude > radius * radius) return false;
+            if (distSq > radius * radius) return false;
             if (!map.NavGrid.HasVisionLineOfSight(viewerPos, targetPos)) return false;
 
             if (targetInBush && !targetRevealed)

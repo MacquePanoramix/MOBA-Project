@@ -202,6 +202,7 @@ namespace Moba.LaneSlice
 
     public static class LaneMapDefinition
     {
+        private static readonly object sylvanLoadLock = new object();
         private static SylvanMapData cachedSylvanV2;
 
         public static SylvanMapData LoadMapForMode(MatchModeId mode)
@@ -213,20 +214,41 @@ namespace Moba.LaneSlice
             return LoadSylvanMeridianV2();
         }
 
+        public static void SetCachedSylvanMeridianV2Json(string json)
+        {
+            if (string.IsNullOrEmpty(json))
+            {
+                throw new ArgumentException("Sylvan Meridian V2 JSON must not be empty.", nameof(json));
+            }
+            lock (sylvanLoadLock)
+            {
+                SylvanMapData parsed = JsonUtility.FromJson<SylvanMapData>(json);
+                if (parsed == null || parsed.walls == null || parsed.trees == null)
+                {
+                    throw new InvalidOperationException("Failed to deserialize Sylvan Meridian V2 JSON.");
+                }
+                cachedSylvanV2 = parsed;
+            }
+        }
+
         public static SylvanMapData LoadSylvanMeridianV2()
         {
-            if (cachedSylvanV2 != null) return cachedSylvanV2;
-            TextAsset txt = Resources.Load<TextAsset>("Maps/sylvan_meridian_v2");
-            if (txt == null)
+            lock (sylvanLoadLock)
             {
-                throw new InvalidOperationException("Missing Resources/Maps/sylvan_meridian_v2.json! Run Stage B generator first.");
+                if (cachedSylvanV2 != null) return cachedSylvanV2;
+                TextAsset txt = Resources.Load<TextAsset>("Maps/sylvan_meridian_v2");
+                if (txt == null)
+                {
+                    throw new InvalidOperationException("Missing Resources/Maps/sylvan_meridian_v2.json! Run Stage B generator first.");
+                }
+                SylvanMapData parsed = JsonUtility.FromJson<SylvanMapData>(txt.text);
+                if (parsed == null || parsed.walls == null || parsed.trees == null)
+                {
+                    throw new InvalidOperationException("Failed to deserialize Sylvan Meridian V2 JSON.");
+                }
+                cachedSylvanV2 = parsed;
+                return cachedSylvanV2;
             }
-            cachedSylvanV2 = JsonUtility.FromJson<SylvanMapData>(txt.text);
-            if (cachedSylvanV2 == null || cachedSylvanV2.walls == null || cachedSylvanV2.trees == null)
-            {
-                throw new InvalidOperationException("Failed to deserialize Sylvan Meridian V2 JSON.");
-            }
-            return cachedSylvanV2;
         }
 
         public static Vector2[] ToVectorArray(Vec2Dto[] src)

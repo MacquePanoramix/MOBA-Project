@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace Moba.LaneSlice
@@ -13,7 +14,7 @@ namespace Moba.LaneSlice
         public string label = string.Empty;
         public int seed = 1001;
         public MatchModeId matchMode = MatchModeId.SylvanMeridian_6v6;
-        public LaneScene.RosterPresetKind presetKind = LaneScene.RosterPresetKind.SixVsSixAsymmetricMirrored;
+        public RosterPresetKind presetKind = RosterPresetKind.SixVsSixAsymmetricMirrored;
         public bool swapSides;
         public List<MatchRosterSlot> customRoster;
         public LaneBalanceProfile balanceProfile;
@@ -23,6 +24,7 @@ namespace Moba.LaneSlice
         public bool personalityVariation = true;
         public float maxMatchMinutes = 90f;
         public int ticksPerStepBatch = 1; // 1 = 1x step cadence, 8 = 8x step cadence (must stay tick-identical)
+        public bool enableAnomalyTracking = true;
     }
 
     [Serializable]
@@ -104,6 +106,7 @@ namespace Moba.LaneSlice
         public int blueProsperityCaptures;
         public int redProsperityCaptures;
         public HeroSimResult[] heroResults = Array.Empty<HeroSimResult>();
+        public AnomalyRecord[] anomalies = Array.Empty<AnomalyRecord>();
     }
 
     [Serializable]
@@ -116,7 +119,8 @@ namespace Moba.LaneSlice
 
     /// <summary>
     /// Deterministic headless 30 Hz match &amp; batch simulation runner using the exact production
-    /// LaneMatch + LaneBot.TickBots loop, with full Section 28 metrics and CSV/JSON export.
+    /// LaneMatch + LaneBot.TickBots loop, with full Section 28 metrics, thread-safe Parallel execution,
+    /// autonomous anomaly detection, deterministic replay slicing, and CSV/JSON export.
     /// </summary>
     public static class LaneMatchSimulator
     {
@@ -129,11 +133,11 @@ namespace Moba.LaneSlice
             {
                 roster = LaneMatchPresets.CloneRoster(cfg.customRoster);
             }
-            else if (cfg.presetKind == LaneScene.RosterPresetKind.SixVsSixMirrored)
+            else if (cfg.presetKind == RosterPresetKind.SixVsSixMirrored)
             {
                 roster = LaneMatchPresets.BuildSixVsSixMirrored(cfg.difficulty, cfg.brainKind, allBots: true);
             }
-            else if (cfg.presetKind == LaneScene.RosterPresetKind.OneVsOne)
+            else if (cfg.presetKind == RosterPresetKind.OneVsOne)
             {
                 roster = new List<MatchRosterSlot>
                 {
@@ -141,7 +145,7 @@ namespace Moba.LaneSlice
                     new MatchRosterSlot { slotIndex = 1, heroActorId = 2, team = LaneTeam.Red, heroId = LaneHeroId.Miravel, control = RosterControlKind.Bot, assignedRole = BotRole.MidSolo, botDifficulty = cfg.difficulty, brainKind = cfg.brainKind },
                 };
             }
-            else if (cfg.presetKind == LaneScene.RosterPresetKind.TwoVsTwo)
+            else if (cfg.presetKind == RosterPresetKind.TwoVsTwo)
             {
                 roster = new List<MatchRosterSlot>
                 {
@@ -173,24 +177,29 @@ namespace Moba.LaneSlice
             return roster;
         }
 
-        public static MatchSimResult RunSingleMatch(BatchSimConfig cfg, LaneMap reusableMap = null, int maxTicksOverride = -1)
+        private static void SetupMatchAndBots(
+            BatchSimConfig cfg,
+            LaneMap reusableMap,
+            out LaneTuning tuning,
+            out LaneMatch match,
+            out List<LaneBot> bots,
+            out Dictionary<int, LaneBot> botById)
         {
-            if (cfg == null) cfg = new BatchSimConfig();
-            LaneTuning tuning = LaneRulesetPresets.Create(cfg.matchMode, cfg.referenceMoveSpeed);
+            tuning = LaneRulesetPresets.Create(cfg.matchMode, cfg.referenceMoveSpeed);
             if (cfg.balanceProfile != null)
             {
                 tuning.balanceProfile = cfg.balanceProfile;
             }
             List<MatchRosterSlot> roster = BuildRoster(cfg);
-            var match = new LaneMatch(roster, tuning, reusableMap)
+            match = new LaneMatch(roster, tuning, reusableMap)
             {
                 MatchSeed = cfg.seed,
             };
 
             var blueBus = new BotTeamCommBus(LaneTeam.Blue);
             var redBus = new BotTeamCommBus(LaneTeam.Red);
-            var bots = new List<LaneBot>(roster.Count);
-            var botById = new Dictionary<int, LaneBot>(roster.Count);
+            bots = new List<LaneBot>(roster.Count);
+            botById = new Dictionary<int, LaneBot>(roster.Count);
 
             int bIdx = 0, rIdx = 0;
             for (int i = 0; i < roster.Count; i++)
@@ -208,6 +217,16 @@ namespace Moba.LaneSlice
                 bots.Add(b);
                 botById[sl.heroActorId] = b;
             }
+        }
+
+        public static MatchSimResult RunSingleMatch(BatchSimConfig cfg, LaneMap reusableMap = null, int maxTicksOverride = -1)
+        {
+            if (cfg == null) cfg = new BatchSimConfig();
+            SetupMatchAndBots(cfg, reusableMap, out LaneTuning tuning, out LaneMatch match, out List<LaneBot> bots, out Dictionary<int, LaneBot> botById);
+
+            LaneMatchAnomalyTracker tracker = cfg.enableAnomalyTracking
+                ? new LaneMatchAnomalyTracker(cfg.seed, tuning, match.Map)
+                : null;
 
             float maxMatchTimeSec = cfg.maxMatchMinutes * 60f;
             int maxTicksSafety = maxTicksOverride > 0
@@ -220,7 +239,11 @@ namespace Moba.LaneSlice
             {
                 for (int s = 0; s < batchSize && !match.IsGameOver && match.MatchTime < maxMatchTimeSec && match.TickCount < maxTicksSafety; s++)
                 {
-                    LaneBot.TickBots(match, bots, FixedDt);
+                    LaneSnapshot tickSnap = LaneBot.TickBotsWithSnapshot(match, bots, FixedDt);
+                    if (tracker != null && tickSnap != null)
+                    {
+                        tracker.ObserveTick(tickSnap, bots, FixedDt);
+                    }
                     match.Tick(FixedDt);
                 }
             }
@@ -303,7 +326,7 @@ namespace Moba.LaneSlice
 
             double wallMs = sw.Elapsed.TotalMilliseconds;
             int ticks = Mathf.Max(1, match.TickCount);
-            return new MatchSimResult
+            var result = new MatchSimResult
             {
                 label = string.IsNullOrEmpty(cfg.label) ? $"{cfg.presetKind}_{cfg.seed}" : cfg.label,
                 seed = cfg.seed,
@@ -333,6 +356,21 @@ namespace Moba.LaneSlice
                 redProsperityCaptures = match.RedProsperityCaptures,
                 heroResults = heroResults,
             };
+
+            if (tracker != null)
+            {
+                LaneSnapshot finalSnap = match.Snapshot();
+                tracker.ObserveTick(finalSnap, bots, FixedDt);
+                tracker.FinalizeMatch(result, finalSnap);
+                if (tracker.Anomalies.Count > 0)
+                {
+                    var arr = new AnomalyRecord[tracker.Anomalies.Count];
+                    for (int ai = 0; ai < tracker.Anomalies.Count; ai++) arr[ai] = tracker.Anomalies[ai];
+                    result.anomalies = arr;
+                }
+            }
+
+            return result;
         }
 
         public static List<MatchSimResult> RunBatch(IReadOnlyList<BatchSimConfig> configs)
@@ -340,19 +378,175 @@ namespace Moba.LaneSlice
             var results = new List<MatchSimResult>(configs != null ? configs.Count : 0);
             if (configs == null || configs.Count == 0) return results;
 
-            var mapCache = new Dictionary<MatchModeId, LaneMap>();
             for (int i = 0; i < configs.Count; i++)
             {
-                BatchSimConfig cfg = configs[i];
-                if (!mapCache.TryGetValue(cfg.matchMode, out LaneMap sharedMap))
-                {
-                    LaneTuning tmpT = LaneRulesetPresets.Create(cfg.matchMode, cfg.referenceMoveSpeed);
-                    sharedMap = new LaneMap(tmpT);
-                    mapCache[cfg.matchMode] = sharedMap;
-                }
-                results.Add(RunSingleMatch(cfg, sharedMap));
+                // Always isolate per-match LaneMap so mutable LaneNavGrid state never leaks across runs.
+                results.Add(RunSingleMatch(configs[i], reusableMap: null));
             }
             return results;
+        }
+
+        public static List<MatchSimResult> RunBatchParallel(IReadOnlyList<BatchSimConfig> configs, int maxThreads)
+        {
+            if (configs == null || configs.Count == 0) return new List<MatchSimResult>();
+            if (maxThreads <= 1 || configs.Count == 1) return RunBatch(configs);
+
+            // Warm immutable map data once on the calling thread before spawning workers
+            LaneMapDefinition.LoadMapForMode(configs[0].matchMode);
+            var arr = new MatchSimResult[configs.Count];
+            var opts = new ParallelOptions { MaxDegreeOfParallelism = Mathf.Clamp(maxThreads, 1, 24) };
+            Parallel.For(0, configs.Count, opts, i =>
+            {
+                arr[i] = RunSingleMatch(configs[i], reusableMap: null);
+            });
+            return new List<MatchSimResult>(arr);
+        }
+
+        public static string ReplaySlice(BatchSimConfig cfg, float fromSec, float toSec, int focusHeroId = 0)
+        {
+            if (cfg == null) cfg = new BatchSimConfig();
+            SetupMatchAndBots(cfg, null, out LaneTuning tuning, out LaneMatch match, out List<LaneBot> bots, out _);
+
+            float maxMatchTimeSec = Mathf.Min(cfg.maxMatchMinutes * 60f, Mathf.Max(toSec + 1f, fromSec + 1f));
+            int maxTicksSafety = Mathf.CeilToInt((maxMatchTimeSec + tuning.openingPrepSeconds + 30f) * 30f);
+
+            CultureInfo inv = CultureInfo.InvariantCulture;
+            var sb = new StringBuilder();
+            sb.AppendLine($"=== ReplaySlice seed={cfg.seed} preset={cfg.presetKind} brain={cfg.brainKind} diff={cfg.difficulty} range=[{fromSec:0.0}s..{toSec:0.0}s] focusHeroId={focusHeroId} ===");
+
+            int batchSize = Mathf.Max(1, cfg.ticksPerStepBatch);
+            int lastPrintedBucket = -1;
+            while (!match.IsGameOver && match.MatchTime <= toSec && match.TickCount < maxTicksSafety)
+            {
+                for (int s = 0; s < batchSize && !match.IsGameOver && match.MatchTime <= toSec && match.TickCount < maxTicksSafety; s++)
+                {
+                    LaneSnapshot snap = LaneBot.TickBotsWithSnapshot(match, bots, FixedDt);
+                    float t = match.MatchTime;
+                    if (snap != null && t >= fromSec && t <= toSec)
+                    {
+                        int bucket = Mathf.FloorToInt(t * 2f); // 0.5s log resolution
+                        if (bucket != lastPrintedBucket)
+                        {
+                            lastPrintedBucket = bucket;
+                            for (int hi = 0; hi < snap.heroes.Count; hi++)
+                            {
+                                HeroSnap hs = snap.heroes[hi];
+                                if (focusHeroId > 0 && hs.id != focusHeroId) continue;
+                                LaneBot b = null;
+                                for (int bi = 0; bi < bots.Count; bi++)
+                                {
+                                    if (bots[bi].ActorHeroId == hs.id) { b = bots[bi]; break; }
+                                }
+                                string goal = b != null && b.Diagnostics != null ? b.Diagnostics.currentGoal.ToString() : "-";
+                                float gScore = b != null && b.Diagnostics != null ? b.Diagnostics.goalScore : 0f;
+                                string tact = b != null && b.Diagnostics != null ? b.Diagnostics.tacticalAction : "-";
+                                string order = b != null ? b.LastOrderIssued.ToString() : "-";
+                                sb.AppendLine(
+                                    $"t={t.ToString("0.00", inv)}s tick={snap.tick} H{hs.id}({hs.team}/{hs.heroId}) " +
+                                    $"pos=({hs.x.ToString("0.0", inv)},{hs.y.ToString("0.0", inv)}) hp={hs.hp.ToString("0", inv)}/{hs.maxHp.ToString("0", inv)} " +
+                                    $"L{hs.level} CS={hs.creepScore} g={hs.gold} phase={hs.phase} goal={goal}({gScore.ToString("0.00", inv)}) tact={tact} order={order}");
+                            }
+                        }
+                    }
+                    match.Tick(FixedDt);
+                }
+            }
+            return sb.ToString();
+        }
+
+        public static string BuildParityProbeReport()
+        {
+            CultureInfo inv = CultureInfo.InvariantCulture;
+            var sb = new StringBuilder();
+            sb.AppendLine("[ParityProbe]");
+
+            // 1. Check Standard_OneLane map + seed 6101 ticks
+            var cfg1L = new BatchSimConfig
+            {
+                seed = 6101,
+                matchMode = MatchModeId.Standard_OneLane,
+                presetKind = RosterPresetKind.OneVsOne,
+                referenceMoveSpeed = 2.67f,
+                difficulty = BotDifficulty.Advanced,
+                brainKind = BotBrainKind.V050,
+                personalityVariation = true,
+            };
+            SetupMatchAndBots(cfg1L, null, out LaneTuning t1, out LaneMatch m1, out List<LaneBot> bots1, out _);
+            SylvanMapData sd1 = m1.Map.SylvanData;
+            int walk1 = CountSampledWalkable(m1.Map);
+            sb.AppendLine($"Map1L: walls={sd1.walls.Length} trees={sd1.trees.Length} towers={sd1.towers.Length} camps={sd1.camps.Length} walkSample={walk1}");
+
+            int[] ck1 = { 100, 1800, 2100, 3000, 6000 };
+            int nextCk1 = 0;
+            for (int tick = 1; tick <= 6000 && !m1.IsGameOver; tick++)
+            {
+                LaneBot.TickBots(m1, bots1, FixedDt);
+                m1.Tick(FixedDt);
+                if (nextCk1 < ck1.Length && tick == ck1[nextCk1])
+                {
+                    nextCk1++;
+                    sb.AppendLine(FormatProbeTick("1L_6101", tick, m1.Snapshot(), inv));
+                }
+            }
+
+            // 2. Check SylvanMeridian_6v6 map + seed 5001 ticks
+            var cfg6 = new BatchSimConfig
+            {
+                seed = 5001,
+                matchMode = MatchModeId.SylvanMeridian_6v6,
+                presetKind = RosterPresetKind.SixVsSixMirrored,
+                referenceMoveSpeed = 2.40f,
+                difficulty = BotDifficulty.Advanced,
+                brainKind = BotBrainKind.V050,
+                personalityVariation = true,
+            };
+            SetupMatchAndBots(cfg6, null, out _, out LaneMatch m6, out List<LaneBot> bots6, out _);
+            SylvanMapData sd6 = m6.Map.SylvanData;
+            int walk6 = CountSampledWalkable(m6.Map);
+            sb.AppendLine($"Map6v6: walls={sd6.walls.Length} trees={sd6.trees.Length} towers={sd6.towers.Length} camps={sd6.camps.Length} walkSample={walk6}");
+
+            int[] ck6 = { 100, 1800, 2400 };
+            int nextCk6 = 0;
+            for (int tick = 1; tick <= 2400 && !m6.IsGameOver; tick++)
+            {
+                LaneBot.TickBots(m6, bots6, FixedDt);
+                m6.Tick(FixedDt);
+                if (nextCk6 < ck6.Length && tick == ck6[nextCk6])
+                {
+                    nextCk6++;
+                    sb.AppendLine(FormatProbeTick("6v6_5001", tick, m6.Snapshot(), inv));
+                }
+            }
+
+            return sb.ToString();
+        }
+
+        private static int CountSampledWalkable(LaneMap map)
+        {
+            int count = 0;
+            float hx = map.HalfLength;
+            float hy = map.HalfWidth;
+            for (int ix = -10; ix <= 10; ix++)
+            {
+                float x = hx * (ix / 11f);
+                for (int iy = -5; iy <= 5; iy++)
+                {
+                    float y = hy * (iy / 6f);
+                    if (map.IsWalkable(new Vector2(x, y), true, true)) count++;
+                }
+            }
+            return count;
+        }
+
+        private static string FormatProbeTick(string tag, int tick, LaneSnapshot s, CultureInfo inv)
+        {
+            HeroSnap hA = s.heroes.Count > 0 ? s.heroes[0] : new HeroSnap();
+            HeroSnap hB = s.heroes.Count > 6 ? s.heroes[6] : (s.heroes.Count > 1 ? s.heroes[1] : new HeroSnap());
+            float twHp = 0f;
+            for (int i = 0; i < s.towers.Count; i++) twHp += s.towers[i].hp;
+            return $"{tag}@t{tick}: T={s.matchTime.ToString("0.000", inv)} M={s.minions.Count} TwHp={twHp.ToString("0.0", inv)} | " +
+                   $"H{hA.id}=({hA.x.ToString("0.0000", inv)},{hA.y.ToString("0.0000", inv)},hp={hA.hp.ToString("0.00", inv)},g={hA.gold},cs={hA.creepScore},L{hA.level},k={hA.kills}) | " +
+                   $"H{hB.id}=({hB.x.ToString("0.0000", inv)},{hB.y.ToString("0.0000", inv)},hp={hB.hp.ToString("0.00", inv)},g={hB.gold},cs={hB.creepScore},L{hB.level},k={hB.kills})";
         }
 
         public static void ExportCsv(IReadOnlyList<MatchSimResult> results, string matchCsvPath, string heroCsvPath)

@@ -1070,7 +1070,7 @@ namespace Moba.LaneSlice
                     else
                     {
                         h.motor.Stop();
-                        h.motor.TurnToward(tPos, new MovementTuning { TurnRate = h.turnRate }, dt);
+                        h.motor.TurnToward(tPos, ResetMoveTuning(turnRate: h.turnRate), dt);
                     }
                     return;
                 }
@@ -1080,7 +1080,7 @@ namespace Moba.LaneSlice
                 if (dist <= baseRange + tRad)
                 {
                     h.motor.Stop();
-                    h.motor.TurnToward(tPos, new MovementTuning { TurnRate = h.turnRate }, dt);
+                    h.motor.TurnToward(tPos, ResetMoveTuning(turnRate: h.turnRate), dt);
                     StartBasicWindup(h, tPos);
                     return;
                 }
@@ -1108,14 +1108,12 @@ namespace Moba.LaneSlice
                 ? (1f + tuning.fountainDepartureBonusRatio * (h.fountainRushTimer / tuning.fountainDepartureDuration))
                 : 1f;
             float effSpeed = h.moveSpeed * rushMult * speedScale * (1f - Mathf.Clamp(h.slowAmount, 0f, 0.75f));
-            var mt = new MovementTuning
-            {
-                MaxSpeed = Mathf.Max(0.8f, effSpeed),
-                Acceleration = tuning.motorAcceleration,
-                Deceleration = tuning.motorDeceleration,
-                TurnRate = h.turnRate,
-                TurnSlowdownAngle = 90f,
-            };
+            MovementTuning mt = ResetMoveTuning(
+                Mathf.Max(0.8f, effSpeed),
+                tuning.motorAcceleration,
+                tuning.motorDeceleration,
+                h.turnRate,
+                90f);
             h.motor.Tick(dt, mt);
             ResolveLaserDecoyBlocking(h);
             ResolveBarricadeCollisionForHero(h);
@@ -1185,7 +1183,7 @@ namespace Moba.LaneSlice
             }
 
             h.aimDir = DirectionTo(h.motor.Position, tPos, h.aimDir);
-            h.motor.TurnToward(tPos, new MovementTuning { TurnRate = h.turnRate }, dt);
+            h.motor.TurnToward(tPos, ResetMoveTuning(turnRate: h.turnRate), dt);
 
             h.phaseTimer -= dt;
             if (h.phaseTimer > 0f) return;

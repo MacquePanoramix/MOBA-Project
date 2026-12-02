@@ -361,6 +361,15 @@ namespace Moba.LaneSlice
 
         public bool IsWalkable(Vector2 pos) => IsWalkable(pos, false, null);
 
+        public bool IsStaticWalkable(Vector2 pos)
+        {
+            if (pos.x < xMin + 0.5f || pos.x > xMax - 0.5f || pos.y < yMin + 0.5f || pos.y > yMax - 0.5f)
+                return false;
+            int cx = Mathf.Clamp(Mathf.FloorToInt((pos.x - xMin) / cellSize), 0, w - 1);
+            int cy = Mathf.Clamp(Mathf.FloorToInt((pos.y - yMin) / cellSize), 0, h - 1);
+            return !staticBlocked[cy * w + cx];
+        }
+
         public bool IsWalkable(Vector2 pos, bool ignoreWallsAndTrees, Func<Vector2, bool> extraBlocked)
         {
             if (pos.x < xMin + 0.5f || pos.x > xMax - 0.5f || pos.y < yMin + 0.5f || pos.y > yMax - 0.5f)
@@ -531,6 +540,13 @@ namespace Moba.LaneSlice
 
             for (int wi = 0; wi < wallPolys.Count; wi++)
             {
+                Rect wb = wallPolyBounds[wi];
+                float pad = approachMaxDist + 0.5f;
+                if (heroPos.x < wb.xMin - pad || heroPos.x > wb.xMax + pad ||
+                    heroPos.y < wb.yMin - pad || heroPos.y > wb.yMax + pad)
+                {
+                    continue;
+                }
                 ClosestPointOnWallPolygon(wi, heroPos, out float edgeDist);
                 if (edgeDist > approachMaxDist) continue;
                 if (edgeDist < nearestEdgeDist)

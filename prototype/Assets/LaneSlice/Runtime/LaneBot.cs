@@ -18,6 +18,7 @@ namespace Moba.LaneSlice
         private static readonly int[] BombPlanterLegacyBuild = { LaneItemIds.ManaDewVial, LaneItemIds.DraconicBlade, LaneItemIds.GiantsHeart, LaneItemIds.ExecutionersAxe };
 
         // Shared per-TickBots scratch buffers to avoid allocations in 12-bot simulation
+        private static readonly object SharedTickViewLock = new object();
         private static readonly Dictionary<LaneMatch, (int tick, TeamPerceptionView blue, TeamPerceptionView red)> SharedTickViewCache =
             new Dictionary<LaneMatch, (int tick, TeamPerceptionView blue, TeamPerceptionView red)>();
 
@@ -121,9 +122,16 @@ namespace Moba.LaneSlice
         /// </summary>
         public static void TickBots(LaneMatch match, IReadOnlyList<LaneBot> bots, float dt)
         {
-            if (match == null || bots == null || bots.Count == 0 || match.IsGameOver) return;
+            TickBotsWithSnapshot(match, bots, dt);
+        }
+
+        public static LaneSnapshot TickBotsWithSnapshot(LaneMatch match, IReadOnlyList<LaneBot> bots, float dt)
+        {
+            if (match == null || match.IsGameOver) return null;
 
             LaneSnapshot snap = match.Snapshot();
+            if (bots == null || bots.Count == 0) return snap;
+
             TeamPerceptionView blueView = null;
             TeamPerceptionView redView = null;
 
@@ -144,6 +152,7 @@ namespace Moba.LaneSlice
                 }
                 b.TickWithView(match, view, dt);
             }
+            return snap;
         }
 
         public void Tick(LaneMatch match, float dt)
@@ -152,27 +161,30 @@ namespace Moba.LaneSlice
 
             int tick = match.TickCount;
             TeamPerceptionView view = null;
-            if (SharedTickViewCache.TryGetValue(match, out var cached) && cached.tick == tick)
+            lock (SharedTickViewLock)
             {
-                view = team == LaneTeam.Blue ? cached.blue : cached.red;
-            }
-            if (view == null)
-            {
-                LaneSnapshot snap = match.Snapshot();
-                SnapshotBuildCount++;
-                view = TeamPerceptionView.Build(match, snap, team);
-                if (cached.tick == tick)
+                if (SharedTickViewCache.TryGetValue(match, out var cached) && cached.tick == tick)
                 {
-                    if (team == LaneTeam.Blue) cached.blue = view;
-                    else cached.red = view;
-                    SharedTickViewCache[match] = cached;
+                    view = team == LaneTeam.Blue ? cached.blue : cached.red;
                 }
-                else
+                if (view == null)
                 {
-                    SharedTickViewCache[match] = (
-                        tick,
-                        team == LaneTeam.Blue ? view : null,
-                        team == LaneTeam.Red ? view : null);
+                    LaneSnapshot snap = match.Snapshot();
+                    SnapshotBuildCount++;
+                    view = TeamPerceptionView.Build(match, snap, team);
+                    if (cached.tick == tick)
+                    {
+                        if (team == LaneTeam.Blue) cached.blue = view;
+                        else cached.red = view;
+                        SharedTickViewCache[match] = cached;
+                    }
+                    else
+                    {
+                        SharedTickViewCache[match] = (
+                            tick,
+                            team == LaneTeam.Blue ? view : null,
+                            team == LaneTeam.Red ? view : null);
+                    }
                 }
             }
 

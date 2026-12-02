@@ -105,7 +105,7 @@ namespace Moba.LaneSlice
                 label = "det_1x",
                 seed = 4242,
                 matchMode = MatchModeId.SylvanMeridian_6v6,
-                presetKind = LaneScene.RosterPresetKind.SixVsSixAsymmetricMirrored,
+                presetKind = RosterPresetKind.SixVsSixAsymmetricMirrored,
                 personalityVariation = true,
                 ticksPerStepBatch = 1,
             };
@@ -114,7 +114,7 @@ namespace Moba.LaneSlice
                 label = "det_8x",
                 seed = 4242,
                 matchMode = MatchModeId.SylvanMeridian_6v6,
-                presetKind = LaneScene.RosterPresetKind.SixVsSixAsymmetricMirrored,
+                presetKind = RosterPresetKind.SixVsSixAsymmetricMirrored,
                 personalityVariation = true,
                 ticksPerStepBatch = 8,
             };
@@ -123,7 +123,7 @@ namespace Moba.LaneSlice
                 label = "det_9001",
                 seed = 9001,
                 matchMode = MatchModeId.SylvanMeridian_6v6,
-                presetKind = LaneScene.RosterPresetKind.SixVsSixAsymmetricMirrored,
+                presetKind = RosterPresetKind.SixVsSixAsymmetricMirrored,
                 personalityVariation = true,
                 ticksPerStepBatch = 8,
             };
@@ -132,7 +132,7 @@ namespace Moba.LaneSlice
                 label = "det_fixed",
                 seed = 9001,
                 matchMode = MatchModeId.SylvanMeridian_6v6,
-                presetKind = LaneScene.RosterPresetKind.SixVsSixAsymmetricMirrored,
+                presetKind = RosterPresetKind.SixVsSixAsymmetricMirrored,
                 personalityVariation = false,
                 ticksPerStepBatch = 8,
             };
@@ -359,7 +359,7 @@ namespace Moba.LaneSlice
                 label = "stage6_full_1lane_victory",
                 seed = 6101,
                 matchMode = MatchModeId.Standard_OneLane,
-                presetKind = LaneScene.RosterPresetKind.OneVsOne,
+                presetKind = RosterPresetKind.OneVsOne,
                 referenceMoveSpeed = 2.67f,
                 difficulty = BotDifficulty.Advanced,
                 brainKind = BotBrainKind.V050,

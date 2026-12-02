@@ -1554,6 +1554,18 @@ namespace Moba.LaneSlice
         RedTeam = 2,
     }
 
+    public enum RosterPresetKind
+    {
+        OneVsOne = 0,
+        TwoVsTwo = 1,
+        BotVsBotSpectate = 2,
+        Custom = 3,
+        SixVsSixMirrored = 4,
+        SixVsSixAsymmetricMirrored = 5,
+        SixVsSixCustom = 6,
+        SixVsSixSpectate = 7,
+    }
+
     [Serializable]
     public sealed class MatchRosterSlot
     {

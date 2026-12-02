@@ -163,6 +163,7 @@ namespace Moba.LaneSlice
                 radius = radius,
                 ampBonus = 0f,
             });
+            planter.bombsPlanted++;
 
             PushEvent(LaneEventKind.BombPlant, planter.team, carrier.motor.Position, Vector2.up, radius * 0.45f, baseDmg, "BOMB PLANTED");
         }
@@ -289,6 +290,7 @@ namespace Moba.LaneSlice
                 }
             }
 
+            planter.bombsDetonated++;
             PushEvent(LaneEventKind.BombDetonate, planter.team, center, Vector2.up, r, totalDamage, $"BOOM! {Mathf.RoundToInt(totalDamage)}");
         }
 
@@ -462,6 +464,7 @@ namespace Moba.LaneSlice
 
             h.cdQ = ApplyRankedCdr(h, tuning.bombQCooldown, 0.65f, h.rankQ);
             h.maxCdQ = h.cdQ;
+            RecordAbilityCast(h, LaneAbilitySlot.Q);
             OnHeroCastAbilityForCurse(h, false);
 
             Vector2 dir = DirectionTo(selfPos, bestPos, h.aimDir);
@@ -606,6 +609,7 @@ namespace Moba.LaneSlice
             h.activeSlot = LaneAbilitySlot.W;
             h.phaseDuration = jumpDur;
             h.phaseTimer = jumpDur;
+            RecordAbilityCast(h, LaneAbilitySlot.W);
             OnHeroCastAbilityForCurse(h, false);
             PushEvent(LaneEventKind.BombWJump, h.team, h.motor.Position, plan.jumpDir, 1.2f, 0f, "WALL HOP");
         }
@@ -773,6 +777,7 @@ namespace Moba.LaneSlice
             // Approved scaling: max channel duration scales linearly with bonus Health from items ONLY
             h.phaseDuration = tuning.bombEMaxDurationFormula.Evaluate(h.rankE, h.itemBonusHp);
             h.phaseTimer = h.phaseDuration;
+            RecordAbilityCast(h, LaneAbilitySlot.E);
             OnHeroCastAbilityForCurse(h, false);
         }
 
@@ -860,6 +865,7 @@ namespace Moba.LaneSlice
             h.bombRCheckDuration = Mathf.Clamp(h.bombRCheckInterval * 0.88f, 0.36f, 0.56f);
             h.bombRNextCheckTimer = 0.06f;
 
+            RecordAbilityCast(h, LaneAbilitySlot.R);
             OnHeroCastAbilityForCurse(h, false);
         }
 
@@ -984,6 +990,11 @@ namespace Moba.LaneSlice
 
         private void ResolveTimingCheckOutcome(HeroState actor, TimingCheckState chk, bool success)
         {
+            if (actor != null)
+            {
+                if (success) actor.timingChecksPassed++;
+                else actor.timingChecksFailed++;
+            }
             if (chk.kind == TimingCheckKind.PlanterBarricade)
             {
                 if (actor != null && actor.phase == LanePhase.BarricadeRun && success)

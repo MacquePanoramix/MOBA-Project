@@ -76,7 +76,73 @@ namespace Moba.LaneSlice
             LaneV050Stage3Checks.Run();
             LaneV050Stage4Checks.Run();
             LaneV050Stage5Checks.Run();
+            LaneV050Stage6Checks.Run();
             Debug.Log("[LaneEditor] All WoodlandLane & Sylvan V2 automated checks PASSED.");
+        }
+
+        [MenuItem("Moba/Woodland Lane/Run Stage 6 Batch Sim")]
+        public static void RunBatchSim6v6()
+        {
+            var configs = new List<BatchSimConfig>
+            {
+                new BatchSimConfig
+                {
+                    label = "6v6_Mirrored_5001",
+                    seed = 5001,
+                    matchMode = MatchModeId.SylvanMeridian_6v6,
+                    presetKind = LaneScene.RosterPresetKind.SixVsSixMirrored,
+                    swapSides = false,
+                    referenceMoveSpeed = 2.40f,
+                    difficulty = BotDifficulty.Advanced,
+                    brainKind = BotBrainKind.V050,
+                    personalityVariation = true,
+                    maxMatchMinutes = 90f,
+                },
+                new BatchSimConfig
+                {
+                    label = "6v6_Asym_5002",
+                    seed = 5002,
+                    matchMode = MatchModeId.SylvanMeridian_6v6,
+                    presetKind = LaneScene.RosterPresetKind.SixVsSixAsymmetricMirrored,
+                    swapSides = false,
+                    referenceMoveSpeed = 2.40f,
+                    difficulty = BotDifficulty.Advanced,
+                    brainKind = BotBrainKind.V050,
+                    personalityVariation = true,
+                    maxMatchMinutes = 90f,
+                },
+                new BatchSimConfig
+                {
+                    label = "6v6_AsymSwap_5002",
+                    seed = 5002,
+                    matchMode = MatchModeId.SylvanMeridian_6v6,
+                    presetKind = LaneScene.RosterPresetKind.SixVsSixAsymmetricMirrored,
+                    swapSides = true,
+                    referenceMoveSpeed = 2.40f,
+                    difficulty = BotDifficulty.Advanced,
+                    brainKind = BotBrainKind.V050,
+                    personalityVariation = true,
+                    maxMatchMinutes = 90f,
+                },
+            };
+
+            List<MatchSimResult> results = LaneMatchSimulator.RunBatch(configs);
+            string artifactsDir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Artifacts"));
+            string matchCsv = Path.Combine(artifactsDir, "batch_sim_stage6_matches.csv");
+            string heroCsv = Path.Combine(artifactsDir, "batch_sim_stage6_heroes.csv");
+            string jsonPath = Path.Combine(artifactsDir, "batch_sim_stage6.json");
+            LaneMatchSimulator.ExportCsv(results, matchCsv, heroCsv);
+            LaneMatchSimulator.ExportJson(results, jsonPath);
+
+            for (int i = 0; i < results.Count; i++)
+            {
+                MatchSimResult r = results[i];
+                Debug.Log($"[Stage6BatchSim] {r.label} | Victory={r.completedVictory} ({r.winnerName}) | " +
+                          $"Clock={r.matchDurationSeconds / 60f:0.1}m ({r.totalTicks} ticks, {r.msPerTick:0.000} ms/tick) | " +
+                          $"K={r.blueKills}v{r.redKills} | StructKilled={r.blueTowersDestroyed}v{r.redTowersDestroyed} | " +
+                          $"Siege={r.blueSiegeCaptures}v{r.redSiegeCaptures} Prosp={r.blueProsperityCaptures}v{r.redProsperityCaptures}");
+            }
+            Debug.Log($"[Stage6BatchSim] Exported CSV/JSON to {artifactsDir}");
         }
 
         [MenuItem("Moba/Woodland Lane/Run Balance Experiments")]

@@ -768,6 +768,7 @@ namespace Moba.LaneSlice
             float mitigated = (rawDamage + bonusFlat) * ResistanceFactor(baseRes);
             float actualDmg = Mathf.Min(m.hp, Mathf.Max(0f, mitigated));
             m.hp = Mathf.Max(0f, m.hp - actualDmg);
+            if (attacker != null && actualDmg > 0f) attacker.damageDealtTotal += actualDmg;
 
             if (attacker != null && attacker.phase != LanePhase.Dead)
             {
@@ -836,10 +837,11 @@ namespace Moba.LaneSlice
 
                 float gold = m.goldReward;
                 float xp = m.xpReward;
+                killer.monsterKills++;
 
                 if (m.isRiverWanderer)
                 {
-                    killer.goldExact += gold;
+                    AddGold(killer, gold);
                     GrantHeroXp(killer, xp);
                     if (killer.HasPassive(ItemPassiveFlags.Trailblazer))
                     {
@@ -868,7 +870,7 @@ namespace Moba.LaneSlice
                     xp *= bonusMult;
                 }
 
-                killer.goldExact += gold;
+                AddGold(killer, gold);
                 GrantHeroXp(killer, xp);
 
                 if (m.isBuff)
@@ -993,7 +995,7 @@ namespace Moba.LaneSlice
 
                 ally.lanternCharges -= 1;
                 float mult = ComputeLanternSoftAbuseMult(ally);
-                ally.goldExact += tuning.lanternTriggerGold * mult;
+                AddGold(ally, tuning.lanternTriggerGold * mult);
             }
         }
 
@@ -1272,18 +1274,33 @@ namespace Moba.LaneSlice
 
             if (obj.kind == MajorObjectiveKind.Prosperity)
             {
+                if (winner == LaneTeam.Blue) BlueProsperityCaptures++;
+                else RedProsperityCaptures++;
                 for (int i = 0; i < heroes.Count; i++)
                 {
                     if (heroes[i].team != winner) continue;
-                    heroes[i].goldExact += tuning.prosperityTeamGold;
+                    heroes[i].objectivesCaptured++;
+                    AddGold(heroes[i], tuning.prosperityTeamGold);
                     GrantHeroXp(heroes[i], tuning.prosperityTeamXp);
                 }
                 bannerText = $"{winner} Captured PROSPERITY (+{Mathf.RoundToInt(tuning.prosperityTeamGold)}g / +{Mathf.RoundToInt(tuning.prosperityTeamXp)} XP Teamwide)!";
             }
             else
             {
-                if (winner == LaneTeam.Blue) blueSiegeBuffTimer = tuning.siegeBuffDuration;
-                else redSiegeBuffTimer = tuning.siegeBuffDuration;
+                if (winner == LaneTeam.Blue)
+                {
+                    BlueSiegeCaptures++;
+                    blueSiegeBuffTimer = tuning.siegeBuffDuration;
+                }
+                else
+                {
+                    RedSiegeCaptures++;
+                    redSiegeBuffTimer = tuning.siegeBuffDuration;
+                }
+                for (int i = 0; i < heroes.Count; i++)
+                {
+                    if (heroes[i].team == winner) heroes[i].objectivesCaptured++;
+                }
 
                 for (int i = 0; i < minions.Count; i++)
                 {

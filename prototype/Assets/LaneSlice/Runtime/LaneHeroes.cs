@@ -15,6 +15,7 @@ namespace Moba.LaneSlice
                 motor = new MovementMotor(pos, headingDeg),
                 prevMotorPos = pos,
                 goldExact = tuning.startingGold,
+                totalGoldEarned = tuning.startingGold,
                 aimDir = team == LaneTeam.Blue ? Vector2.right : Vector2.left,
                 firstStrikeIdleTimer = tuning.firstStrikeInactivitySeconds,
             };
@@ -382,10 +383,10 @@ namespace Moba.LaneSlice
         {
             if (!tuning.isStandardMode || matchTime >= 0f)
             {
-                h.goldExact += tuning.passiveGoldPerSecond * dt;
+                AddGold(h, tuning.passiveGoldPerSecond * dt);
                 if (h.HasPassive(ItemPassiveFlags.GuidingFlame))
                 {
-                    h.goldExact += tuning.lanternGuidingFlameGps * ComputeLanternSoftAbuseMult(h) * dt;
+                    AddGold(h, tuning.lanternGuidingFlameGps * ComputeLanternSoftAbuseMult(h) * dt);
                 }
             }
             if (h.HasPassive(ItemPassiveFlags.Companionship))
@@ -1478,6 +1479,7 @@ namespace Moba.LaneSlice
                 {
                     if (!TryConsumeHeroAbilityResource(h, LaneAbilitySlot.W)) return;
                     CastMiravelW(h, cursorPoint);
+                    RecordAbilityCast(h, LaneAbilitySlot.W);
                     OnHeroCastAbilityForCurse(h, isFollowupStrike: false);
                     return;
                 }
@@ -1485,6 +1487,7 @@ namespace Moba.LaneSlice
                 {
                     if (!TryConsumeHeroAbilityResource(h, LaneAbilitySlot.E)) return;
                     CastMiravelE(h);
+                    RecordAbilityCast(h, LaneAbilitySlot.E);
                     OnHeroCastAbilityForCurse(h, isFollowupStrike: false);
                     return;
                 }
@@ -1492,6 +1495,7 @@ namespace Moba.LaneSlice
                 {
                     if (!TryConsumeHeroAbilityResource(h, LaneAbilitySlot.R)) return;
                     CastMiravelR(h, cursorPoint);
+                    RecordAbilityCast(h, LaneAbilitySlot.R);
                     OnHeroCastAbilityForCurse(h, isFollowupStrike: false);
                     return;
                 }
@@ -1511,6 +1515,7 @@ namespace Moba.LaneSlice
                     h.phaseTimer = h.phaseDuration;
                     h.cdQ = ApplyRankedCdr(h, tuning.swordsmanQCooldown, 0.5f, h.rankQ);
                     h.maxCdQ = h.cdQ;
+                    RecordAbilityCast(h, LaneAbilitySlot.Q);
                     OnHeroCastAbilityForCurse(h, false);
                     return;
                 }
@@ -1580,6 +1585,7 @@ namespace Moba.LaneSlice
                     h.rStrikeInFollowthrough = false;
                     h.cdR = ApplyRankedCdr(h, tuning.ogreRCooldown, 4f, h.rankR);
                     h.maxCdR = h.cdR;
+                    RecordAbilityCast(h, LaneAbilitySlot.R);
                     OnHeroCastAbilityForCurse(h, false);
                     return;
                 }
@@ -1605,6 +1611,7 @@ namespace Moba.LaneSlice
                     h.maxCdE = h.cdE;
                 }
                 h.phaseTimer = h.phaseDuration;
+                RecordAbilityCast(h, slot);
                 OnHeroCastAbilityForCurse(h, false);
             }
         }
@@ -2219,6 +2226,7 @@ namespace Moba.LaneSlice
             h.dashHitApplied = false;
             h.cdR = ApplyRankedCdr(h, tuning.swordsmanRCooldown, 4f, h.rankR);
             h.maxCdR = h.cdR;
+            RecordAbilityCast(h, LaneAbilitySlot.R);
             OnHeroCastAbilityForCurse(h, false);
         }
 
@@ -2377,6 +2385,7 @@ namespace Moba.LaneSlice
                 if (!h.passiveAwakened)
                 {
                     h.passiveAwakened = true;
+                    h.allPassiveAwakenings++;
                     awakenStateChanged = true;
                     PushEvent(LaneEventKind.PassiveAwakening, h.team, h.motor.Position, Vector2.up, 2.2f, maxDur, "AWAKENED!");
                 }

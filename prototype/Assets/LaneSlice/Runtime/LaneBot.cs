@@ -49,6 +49,7 @@ namespace Moba.LaneSlice
         private Vector2 lastAttackMoveSent;
         private BotGoalDecision currentDecision;
         private bool hasMacroDecision;
+        private readonly List<BotPingMessage> diagPingScratch = new List<BotPingMessage>(8);
 
         public int ActorHeroId => actorHeroId;
         public LaneTeam Team => team;
@@ -290,6 +291,15 @@ namespace Moba.LaneSlice
                 macroAccum = 0f;
                 currentDecision = macro.Evaluate(match, view, memory, teamComms, self, role, personality, adaptiveBuildPlan, macroDt);
                 hasMacroDecision = true;
+                diagnostics.heroDecisionState = FormatHeroDecisionState(self);
+                diagnostics.localThreatScore = LaneBotMechanics.EvaluateDangerAtPoint(match, view, self, selfPos, FindNearestEnemyTower(view, selfPos));
+                if (teamComms != null)
+                {
+                    teamComms.GetActivePings(view.MatchTime, diagPingScratch);
+                    diagnostics.lastPingSummary = diagPingScratch.Count > 0
+                        ? $"{diagPingScratch[diagPingScratch.Count - 1].kind}@{diagPingScratch[diagPingScratch.Count - 1].laneId}"
+                        : string.Empty;
+                }
             }
 
             diagnostics.currentGoal = macro.CurrentGoal;
@@ -297,6 +307,9 @@ namespace Moba.LaneSlice
             diagnostics.goalCommitAge = macro.CommitAge;
             diagnostics.goalSwitchCount = macro.SwitchCount;
             diagnostics.goalTargetPos = macro.CurrentTargetPos;
+            diagnostics.lastAbandonReason = macro.LastAbandonReason;
+            diagnostics.topUtilitySummary = macro.TopUtilitySummary;
+            diagnostics.selectedTargetId = currentDecision.targetId;
             if (self.speed < 0.15f && self.phase == LanePhase.Idle && view.BaseGatesOpen)
             {
                 diagnostics.idleTimeSeconds += dt;
@@ -382,6 +395,7 @@ namespace Moba.LaneSlice
 
             if (currentDecision.goal == BotMacroGoalKind.Retreat)
             {
+                diagnostics.tacticalAction = "Retreat";
                 Vector2 retreatTarget = currentDecision.targetPos.sqrMagnitude > 0.01f
                     ? currentDecision.targetPos
                     : view.OwnFountainPos;
@@ -390,7 +404,7 @@ namespace Moba.LaneSlice
             }
 
             // Immediate unsafe-tower step-out guard
-            if (enemyTower != null && enemyTower.alive && !allowTowerDive)
+            if (enemyTower != null && enemyTower.alive && enemyTower.attackRange > 0.1f && !allowTowerDive)
             {
                 Vector2 tPos = new Vector2(enemyTower.x, enemyTower.y);
                 float distToTower = Vector2.Distance(selfPos, tPos);
@@ -611,23 +625,43 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            // Siege tower push when tanked by wave
-            if (currentDecision.goal == BotMacroGoalKind.Siege && enemyTower != null && enemyTower.alive && !enemyTower.invulnerable)
+            // Siege tower / Barracks / Core push when vulnerable and safe from untanked shooting towers
+            if (currentDecision.goal == BotMacroGoalKind.Siege)
             {
-                var tPos = new Vector2(enemyTower.x, enemyTower.y);
-                if (!IsUnsafeTowerZone(view, self, enemyTower, tPos) &&
-                    Vector2.Distance(selfPos, tPos) <= 6.2f &&
-                    self.heroId != LaneHeroId.Ogre)
+                BotTowerView siegeTarget = FindStructureById(view, currentDecision.targetId);
+                if (siegeTarget == null || !siegeTarget.alive || siegeTarget.invulnerable)
                 {
-                    SendAttackOrderIfNeeded(match, self, new LaneOrder
+                    siegeTarget = enemyTower != null && enemyTower.alive && !enemyTower.invulnerable ? enemyTower : null;
+                }
+                if (siegeTarget != null)
+                {
+                    var tPos = new Vector2(siegeTarget.x, siegeTarget.y);
+                    bool isNonShooting = siegeTarget.attackRange <= 0.1f;
+                    float attackApproachRange = isNonShooting ? 12.0f : 6.8f;
+                    float distToStruct = Vector2.Distance(selfPos, tPos);
+                    if (!IsAnyEnemyShootingTowerUnsafe(view, self, tPos) &&
+                        distToStruct <= attackApproachRange &&
+                        (isNonShooting || !enemyVisible || enemyDist > 5.5f) &&
+                        self.heroId != LaneHeroId.Ogre)
                     {
-                        team = team,
-                        actorHeroId = self.id,
-                        kind = LaneOrderKind.AttackTower,
-                        targetId = enemyTower.id,
-                        point = tPos,
-                    });
-                    return;
+                        diagnostics.selectedTargetId = siegeTarget.id;
+                        diagnostics.tacticalAction = $"Siege_{siegeTarget.structureKind}";
+                        SendAttackOrderIfNeeded(match, self, new LaneOrder
+                        {
+                            team = team,
+                            actorHeroId = self.id,
+                            kind = LaneOrderKind.AttackTower,
+                            targetId = siegeTarget.id,
+                            point = tPos,
+                        });
+                        return;
+                    }
+                    if (isNonShooting && self.heroId == LaneHeroId.Ogre && !IsAnyEnemyShootingTowerUnsafe(view, self, tPos) && distToStruct > 4.5f && !enemyVisible)
+                    {
+                        diagnostics.tacticalAction = $"EscortSiege_{siegeTarget.structureKind}";
+                        SendMoveIfNeeded(match, self, tPos);
+                        return;
+                    }
                 }
             }
 
@@ -742,7 +776,7 @@ namespace Moba.LaneSlice
                 hpPct > 0.55f &&
                 enemyDist < 4.5f;
 
-            if (enemyTower != null && enemyTower.alive && !enemyIsOneShotDive)
+            if (enemyTower != null && enemyTower.alive && enemyTower.attackRange > 0.1f && !enemyIsOneShotDive)
             {
                 Vector2 tPos = new Vector2(enemyTower.x, enemyTower.y);
                 float distToTower = Vector2.Distance(selfPos, tPos);
@@ -1724,7 +1758,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < view.Towers.Count; i++)
             {
                 BotTowerView t = view.Towers[i];
-                if (t.team == view.Team || !t.alive) continue;
+                if (t.team == view.Team || !t.alive || t.attackRange <= 0.1f) continue;
                 float d = Vector2.Distance(from, new Vector2(t.x, t.y));
                 if (d < bestD)
                 {
@@ -1767,9 +1801,55 @@ namespace Moba.LaneSlice
             return false;
         }
 
+        private static string FormatHeroDecisionState(HeroSnap self)
+        {
+            if (self == null) return string.Empty;
+            switch (self.heroId)
+            {
+                case LaneHeroId.Ogre:
+                    return $"RCombo={self.rComboCount} Wind={self.ogreWindupSpeed:0.00}x Rec={self.ogreRecoverSpeed:0.00}x";
+                case LaneHeroId.Miravel:
+                    return $"OrbsCD={self.orbCooldown:0.0}s Ward={self.wardTimer:0.0}s Invis={self.invisible}";
+                case LaneHeroId.Swordsman:
+                    return $"W={self.swordStacks} Mark={self.swordMarkedTargetId}({self.swordMarkedTimer:0.0}s)";
+                case LaneHeroId.LaserShooter:
+                    return $"Q={self.cdQ:0.0}s W={self.cdW:0.0}s E={self.cdE:0.0}s R={self.cdR:0.0}s";
+                case LaneHeroId.AllPassive:
+                    return self.passiveAwakened
+                        ? $"AWAKENED ({(self.passiveAwakenMaintained ? "Maint" : $"{self.passiveAwakenTimer:0.1}s")})"
+                        : $"Q{self.passiveQStacks} W{self.passiveWStacks} E{self.passiveEStacks} ({self.passiveEStationaryProgress:0.0})";
+                case LaneHeroId.BombPlanter:
+                    return $"Bombs={self.activeOwnedBombCount} W={self.bombWActive} E={self.cdE:0.0}s RStrk={self.bombRStreak}";
+                default:
+                    return string.Empty;
+            }
+        }
+
+        private static BotTowerView FindStructureById(TeamPerceptionView view, int structureId)
+        {
+            if (view == null || structureId <= 0) return null;
+            for (int i = 0; i < view.Towers.Count; i++)
+            {
+                if (view.Towers[i].id == structureId) return view.Towers[i];
+            }
+            return null;
+        }
+
+        private bool IsAnyEnemyShootingTowerUnsafe(TeamPerceptionView view, HeroSnap self, Vector2 pos)
+        {
+            if (view == null) return false;
+            for (int i = 0; i < view.Towers.Count; i++)
+            {
+                BotTowerView t = view.Towers[i];
+                if (t.team == view.Team || !t.alive || t.attackRange <= 0.1f) continue;
+                if (IsUnsafeTowerZone(view, self, t, pos)) return true;
+            }
+            return false;
+        }
+
         private bool IsUnsafeTowerZone(TeamPerceptionView view, HeroSnap self, BotTowerView enemyTower, Vector2 pos)
         {
-            if (enemyTower == null || !enemyTower.alive) return false;
+            if (enemyTower == null || !enemyTower.alive || enemyTower.attackRange <= 0.1f) return false;
             var tPos = new Vector2(enemyTower.x, enemyTower.y);
             if (Vector2.Distance(pos, tPos) > enemyTower.attackRange + 0.9f) return false;
             if (enemyTower.visibleTargetId == self.id) return true;

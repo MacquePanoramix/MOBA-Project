@@ -397,7 +397,7 @@ namespace Moba.LaneSlice
             }
 
             // 6. Untanked alive enemy tower range
-            if (enemyTower != null && enemyTower.alive)
+            if (enemyTower != null && enemyTower.alive && enemyTower.attackRange > 0.1f)
             {
                 var tPos = new Vector2(enemyTower.x, enemyTower.y);
                 if (Vector2.Distance(pt, tPos) <= enemyTower.attackRange + 0.9f)
@@ -732,7 +732,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < view.Towers.Count; i++)
             {
                 BotTowerView t = view.Towers[i];
-                if (t.team == view.Team && t.alive && (new Vector2(t.x, t.y) - center).sqrMagnitude <= (t.attackRange + 3f) * (t.attackRange + 3f))
+                if (t.team == view.Team && t.alive && t.attackRange > 0.1f && (new Vector2(t.x, t.y) - center).sqrMagnitude <= (t.attackRange + 3f) * (t.attackRange + 3f))
                 {
                     return true;
                 }
@@ -947,7 +947,7 @@ namespace Moba.LaneSlice
 
         public static bool IsUnsafeTowerPoint(TeamPerceptionView view, int selfHeroId, BotTowerView enemyTower, Vector2 pos)
         {
-            if (enemyTower == null || !enemyTower.alive) return false;
+            if (enemyTower == null || !enemyTower.alive || enemyTower.attackRange <= 0.1f) return false;
             var tPos = new Vector2(enemyTower.x, enemyTower.y);
             if (Vector2.Distance(pos, tPos) > enemyTower.attackRange + 0.9f) return false;
             if (enemyTower.visibleTargetId == selfHeroId) return true;

@@ -60,12 +60,19 @@ namespace Moba.LaneSlice
         public bool SettingsOpen { get; set; }
         public bool ShowHelp { get; set; }
         public bool DebugBarOpen { get; set; }
+        public bool ScoreboardOpen { get; set; }
+        public bool AiDiagnosticsOpen { get; set; }
+        public int InspectedBotHeroId { get; set; }
         public bool PointerOverUi { get; private set; }
         public bool IsDraggingMinimap { get; private set; }
         public Rect LastMinimapRect { get; private set; }
         public bool IsCapturingKeybind => capturingCommand.HasValue;
         public bool IsTextInputFocused { get; private set; }
         public bool SelectedCompendiumItemHasPassive { get; private set; }
+
+        private Vector2 lobbyRosterScroll;
+        private Vector2 aiDiagScroll;
+        private string seedInput = "1001";
 
         public void RequestBlurTextInput()
         {
@@ -75,6 +82,9 @@ namespace Moba.LaneSlice
 
         partial void OnOpenItemCompendium(int itemId);
         partial void DrawEncyclopediaDrawer(bool inMatch);
+        partial void DrawSpectatorBar();
+        partial void DrawScoreboardOverlay();
+        partial void DrawAiDiagnosticsPanel();
 
         public void OpenItemCompendium(int itemId = 0)
         {
@@ -261,13 +271,28 @@ namespace Moba.LaneSlice
             DrawStatusBar(self, enemy);
             if (DebugBarOpen && !SettingsOpen) DrawDebugBar(self);
             DrawCenterBanners(self);
+            if (scene.IsSpectator && !SettingsOpen) DrawSpectatorBar();
             DrawRtsSelectionBar();
-            if (self != null) DrawTimingCheckOverlay(self);
-            if (self != null) DrawBottomDock(self);
+            HeroSnap dockHero = self;
+            if (dockHero == null && scene.IsSpectator && snap.heroes.Count > 0)
+            {
+                for (int i = 0; i < snap.heroes.Count; i++)
+                {
+                    if (snap.heroes[i].id == scene.SpectatorSelectedHeroId) { dockHero = snap.heroes[i]; break; }
+                }
+                if (dockHero == null) dockHero = snap.heroes[0];
+            }
+            if (dockHero != null)
+            {
+                DrawTimingCheckOverlay(dockHero);
+                DrawBottomDock(dockHero, readOnly: scene.IsSpectator);
+            }
             DrawMinimap(self, enemy);
-            if (HeroSheetOpen && !SettingsOpen) DrawHeroSheetDrawer(self, inMatch: true);
+            if (ScoreboardOpen && !SettingsOpen) DrawScoreboardOverlay();
+            if (DebugBarOpen && AiDiagnosticsOpen && !SettingsOpen) DrawAiDiagnosticsPanel();
+            if (HeroSheetOpen && !SettingsOpen) DrawHeroSheetDrawer(dockHero, inMatch: true);
             if (ItemCompendiumOpen && !SettingsOpen) DrawEncyclopediaDrawer(inMatch: true);
-            if (ShopOpen && self != null && !SettingsOpen) DrawShopDrawer(self);
+            if (ShopOpen && self != null && !scene.IsSpectator && !SettingsOpen) DrawShopDrawer(self);
             if (ShowHelp && !SettingsOpen) DrawHelpOverlay();
             GUI.enabled = prevGuiEnabled;
             if (SettingsOpen)
@@ -283,7 +308,7 @@ namespace Moba.LaneSlice
         {
             string focused = GUI.GetNameOfFocusedControl();
             IsTextInputFocused = !string.IsNullOrEmpty(focused) &&
-                                 (focused == "ShopSearchInput" || focused == "CompendiumSearchInput");
+                                 (focused == "ShopSearchInput" || focused == "CompendiumSearchInput" || focused == "LobbySeedInput");
         }
 
         private string KeyLabel(ControlCommand cmd) =>
@@ -400,12 +425,15 @@ namespace Moba.LaneSlice
 
             GUILayout.Space(4);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("<b>Team Format:</b>", GUILayout.Width(96f));
+            GUILayout.Label("<b>Format:</b>", GUILayout.Width(58f));
             foreach (var rp in new[]
             {
-                (LaneScene.RosterPresetKind.OneVsOne, "1v1", 54f),
-                (LaneScene.RosterPresetKind.TwoVsTwo, "2v2", 54f),
-                (LaneScene.RosterPresetKind.BotVsBotSpectate, "BvB Spectate", 104f),
+                (LaneScene.RosterPresetKind.OneVsOne, "1v1", 44f),
+                (LaneScene.RosterPresetKind.TwoVsTwo, "2v2", 44f),
+                (LaneScene.RosterPresetKind.BotVsBotSpectate, "BvB 2v2", 68f),
+                (LaneScene.RosterPresetKind.SixVsSixMirrored, "6v6 Mirrored", 96f),
+                (LaneScene.RosterPresetKind.SixVsSixAsymmetricMirrored, "6v6 Asym", 78f),
+                (LaneScene.RosterPresetKind.SixVsSixSpectate, "6v6 Spectate", 96f),
             })
             {
                 GUI.backgroundColor = scene.SelectedRosterPreset == rp.Item1 ? new Color(0.35f, 0.78f, 0.52f) : Color.white;
@@ -415,19 +443,95 @@ namespace Moba.LaneSlice
                 }
             }
             GUI.backgroundColor = Color.white;
-            var roster = scene.LobbyRoster;
-            for (int si = 0; si < roster.Count; si++)
+            if (GUILayout.Button("Swap Sides", GUILayout.Width(84f), GUILayout.Height(22f)))
             {
-                MatchRosterSlot sl = roster[si];
-                string tTag = sl.team == LaneTeam.Blue ? "<color=#6bb8ff>B</color>" : "<color=#ff7870>R</color>";
-                string cTag = sl.control == RosterControlKind.Human ? "H" : "Bot";
-                if (GUILayout.Button($"{tTag}:{LaneNames.ShortName(sl.heroId)} ({cTag})", GUILayout.Height(22f)))
-                {
-                    if (Event.current.button == 1) scene.ToggleRosterSlotControl(si);
-                    else scene.CycleRosterSlotHero(si);
-                }
+                scene.SwapLobbySides();
             }
+            GUILayout.Space(6);
+            GUILayout.Label("Seed:", GUILayout.Width(38f));
+            GUI.SetNextControlName("LobbySeedInput");
+            seedInput = GUILayout.TextField(seedInput, 9, GUILayout.Width(64f));
+            if (int.TryParse(seedInput, out int parsedSeed)) scene.SetMatchSeed(parsedSeed);
+            if (GUILayout.Button("Rnd", GUILayout.Width(38f), GUILayout.Height(22f)))
+            {
+                scene.RandomizeMatchSeed();
+                seedInput = scene.MatchSeed.ToString();
+            }
+            GUI.backgroundColor = scene.BotPersonalityVariation ? new Color(0.55f, 0.85f, 1f) : Color.white;
+            if (GUILayout.Button(scene.BotPersonalityVariation ? "Pers:Var" : "Pers:Fix", GUILayout.Width(72f), GUILayout.Height(22f)))
+            {
+                scene.ToggleBotPersonalityVariation();
+            }
+            GUI.backgroundColor = Color.white;
             GUILayout.EndHorizontal();
+
+            var roster = scene.LobbyRoster;
+            if (roster.Count <= 4)
+            {
+                GUILayout.Space(3);
+                GUILayout.BeginHorizontal();
+                for (int si = 0; si < roster.Count; si++)
+                {
+                    MatchRosterSlot sl = roster[si];
+                    string tTag = sl.team == LaneTeam.Blue ? "<color=#6bb8ff>B</color>" : "<color=#ff7870>R</color>";
+                    string cTag = sl.control == RosterControlKind.Human ? "H" : "Bot";
+                    if (GUILayout.Button($"{tTag}:{LaneNames.ShortName(sl.heroId)} ({cTag}) [{BotRoleUtil.ShortLabel(sl.assignedRole)}]", GUILayout.Height(22f)))
+                    {
+                        if (Event.current.button == 1) scene.ToggleRosterSlotControl(si);
+                        else scene.CycleRosterSlotHero(si);
+                    }
+                }
+                GUILayout.EndHorizontal();
+            }
+            else
+            {
+                GUILayout.Space(3);
+                EnsureStyles();
+                lobbyRosterScroll = GUILayout.BeginScrollView(lobbyRosterScroll, GUILayout.Height(144f));
+                GUILayout.BeginHorizontal();
+
+                void DrawTeamColumn(LaneTeam teamFilter, string title, string titleHex)
+                {
+                    GUILayout.BeginVertical("box");
+                    GUILayout.Label($"<b><color={titleHex}>{title}</color></b>");
+                    for (int si = 0; si < roster.Count; si++)
+                    {
+                        MatchRosterSlot sl = roster[si];
+                        if (sl.team != teamFilter) continue;
+                        GUILayout.BeginHorizontal();
+                        if (GUILayout.Button(LaneNames.ShortName(sl.heroId), compactBtnStyle, GUILayout.Width(96f), GUILayout.Height(19f)))
+                        {
+                            scene.CycleRosterSlotHero(si);
+                        }
+                        if (GUILayout.Button(BotRoleUtil.ShortLabel(sl.assignedRole), compactBtnStyle, GUILayout.Width(68f), GUILayout.Height(19f)))
+                        {
+                            scene.CycleRosterSlotRole(si);
+                        }
+                        GUI.backgroundColor = sl.control == RosterControlKind.Human ? new Color(0.45f, 0.85f, 0.55f) : Color.white;
+                        if (GUILayout.Button(sl.control == RosterControlKind.Human ? "Human" : "Bot", compactBtnStyle, GUILayout.Width(50f), GUILayout.Height(19f)))
+                        {
+                            scene.ToggleRosterSlotControl(si);
+                        }
+                        GUI.backgroundColor = Color.white;
+                        string dTag = sl.botDifficulty.ToString().Substring(0, 3);
+                        if (GUILayout.Button(dTag, compactBtnStyle, GUILayout.Width(38f), GUILayout.Height(19f)))
+                        {
+                            scene.CycleRosterSlotDifficulty(si);
+                        }
+                        if (GUILayout.Button(sl.brainKind == BotBrainKind.V050 ? "V5" : "V4", compactBtnStyle, GUILayout.Width(30f), GUILayout.Height(19f)))
+                        {
+                            scene.CycleRosterSlotBrain(si);
+                        }
+                        GUILayout.EndHorizontal();
+                    }
+                    GUILayout.EndVertical();
+                }
+
+                DrawTeamColumn(LaneTeam.Blue, "BLUE TEAM", "#6bb8ff");
+                DrawTeamColumn(LaneTeam.Red, "RED TEAM", "#ff7870");
+                GUILayout.EndHorizontal();
+                GUILayout.EndScrollView();
+            }
             GUILayout.EndVertical();
 
             GUILayout.Space(12);
@@ -577,14 +681,14 @@ namespace Moba.LaneSlice
 
         private void DrawWorldBars(Camera cam, HeroSnap local)
         {
-            bool revealAll = scene.IsSpectator || (scene.IsDeveloperControlsAllowed && scene.DevRevealAllFoW);
+            scene.GetEffectiveVision(out bool revealAll, out LaneTeam viewTeam);
             // Heroes
             for (int i = 0; i < snap.heroes.Count; i++)
             {
                 HeroSnap h = snap.heroes[i];
                 if (h.phase == LanePhase.Dead) continue;
-                bool heroVis = revealAll || h.team == localTeam || (localTeam == LaneTeam.Blue ? h.visibleToBlue : h.visibleToRed);
-                if (!heroVis || (h.invisible && h.team != localTeam && !revealAll)) continue;
+                bool heroVis = revealAll || h.team == viewTeam || (viewTeam == LaneTeam.Blue ? h.visibleToBlue : h.visibleToRed);
+                if (!heroVis || (h.invisible && h.team != viewTeam && !revealAll)) continue;
 
                 Vector3 scr = cam.WorldToScreenPoint(new Vector3(h.x, h.elevation + 2.25f, h.y));
                 if (scr.z <= 0f) continue;
@@ -671,6 +775,8 @@ namespace Moba.LaneSlice
             for (int i = 0; i < snap.illusions.Count; i++)
             {
                 IllusionSnap ill = snap.illusions[i];
+                bool illVis = revealAll || !snap.isStandardMode || ill.team == viewTeam || (viewTeam == LaneTeam.Blue ? ill.visibleToBlue : ill.visibleToRed);
+                if (!illVis) continue;
                 Vector3 scr = cam.WorldToScreenPoint(new Vector3(ill.x, scene.SampleMapElevation(ill.x, ill.y) + 2.15f, ill.y));
                 if (scr.z <= 0f) continue;
                 float sy = Screen.height - scr.y;
@@ -686,7 +792,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < snap.minions.Count; i++)
             {
                 MinionSnap m = snap.minions[i];
-                bool minionVis = revealAll || m.team == localTeam || (localTeam == LaneTeam.Blue ? m.visibleToBlue : m.visibleToRed);
+                bool minionVis = revealAll || m.team == viewTeam || (viewTeam == LaneTeam.Blue ? m.visibleToBlue : m.visibleToRed);
                 if (!minionVis) continue;
                 Vector3 scr = cam.WorldToScreenPoint(new Vector3(m.x, scene.SampleMapElevation(m.x, m.y) + 1.35f, m.y));
                 if (scr.z <= 0f) continue;
@@ -707,7 +813,7 @@ namespace Moba.LaneSlice
                 {
                     MonsterSnap mon = snap.monsters[i];
                     if (mon.hp <= 0f) continue;
-                    bool monVis = revealAll || !snap.isStandardMode || (localTeam == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed);
+                    bool monVis = revealAll || !snap.isStandardMode || (viewTeam == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed);
                     if (!monVis) continue;
 
                     bool isMajor = mon.archetype == MonsterArchetype.MajorSiege || mon.archetype == MonsterArchetype.MajorProsperity;
@@ -811,12 +917,26 @@ namespace Moba.LaneSlice
                 }
                 twInfo = $"Structures B:{bAlive}/{bTotal} | R:{rAlive}/{rTotal}";
             }
-            string pingInfo = scene.ActiveLink != null ? $"Ping:{scene.ActiveLink.PingMs}ms" : "Bot";
+            string pingInfo = scene.ActiveLink != null ? $"Ping:{scene.ActiveLink.PingMs}ms" : (scene.IsSpectator ? "Spectator" : "Bot");
 
             GUILayout.Label($"<b>{clockStr}</b>{gateTag}  Wave {snap.waveNumber} (next {snap.nextWaveIn:0.0}s)  •  {kda}  •  {twInfo}  •  {pingInfo}");
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("[F9] Debug", GUILayout.Width(84))) DebugBarOpen = !DebugBarOpen;
-            if (GUILayout.Button($"[{KeyLabel(ControlCommand.ToggleCameraLock)}] {(camLocked ? "Cam:Locked" : "Cam:Free")}", GUILayout.Width(116))) scene.ToggleCameraLock();
+            GUI.backgroundColor = ScoreboardOpen ? new Color(0.45f, 0.78f, 1f) : Color.white;
+            if (GUILayout.Button("[Tab] Board", GUILayout.Width(84))) ScoreboardOpen = !ScoreboardOpen;
+            GUI.backgroundColor = Color.white;
+            if (GUILayout.Button("[F9] Debug", GUILayout.Width(82)))
+            {
+                DebugBarOpen = !DebugBarOpen;
+                scene.RefreshWorldDiagnosticsVisual();
+            }
+            string camBtn = scene.IsSpectator
+                ? (scene.SpectatorFollowLocked ? "Follow:ON" : "Follow:OFF")
+                : $"[{KeyLabel(ControlCommand.ToggleCameraLock)}] {(camLocked ? "Cam:Locked" : "Cam:Free")}";
+            if (GUILayout.Button(camBtn, GUILayout.Width(108)))
+            {
+                if (scene.IsSpectator) scene.ToggleSpectatorFollow();
+                else scene.ToggleCameraLock();
+            }
             if (GUILayout.Button($"[{KeyLabel(ControlCommand.ToggleHeroSheet)}] Scaling", GUILayout.Width(90)))
             {
                 if (HeroSheetOpen) HeroSheetOpen = false;
@@ -868,8 +988,9 @@ namespace Moba.LaneSlice
                 {
                     MajorObjectiveSnap mo = snap.majorObjectives[i];
                     string nm = mo.kind == MajorObjectiveKind.Siege ? "Siege" : "Prosperity";
-                    bool pitVis = (scene != null && scene.DevRevealAllFoW) || !snap.isStandardMode ||
-                        (localTeam == LaneTeam.Blue ? mo.pitVisibleToBlue : mo.pitVisibleToRed);
+                    scene.GetEffectiveVision(out bool revealPitAll, out LaneTeam viewPitTeam);
+                    bool pitVis = revealPitAll || !snap.isStandardMode ||
+                        (viewPitTeam == LaneTeam.Blue ? mo.pitVisibleToBlue : mo.pitVisibleToRed);
                     if (mo.phase == MajorObjectivePhase.Alive)
                         oTxt += pitVis
                             ? $"<color=#ffe066>{nm}: ALIVE ({Mathf.CeilToInt(mo.monsterHp)} HP)</color>   "
@@ -915,44 +1036,9 @@ namespace Moba.LaneSlice
                 }
             }
 
-            if (scene.IsSpectator && !snap.gameOver)
-            {
-                float specW = Mathf.Min(920f, Screen.width - 20f);
-                float specY = snap.isStandardMode ? 100f : 50f;
-                var sr = new Rect((Screen.width - specW) * 0.5f, specY, specW, 30f);
-                TrackPointer(sr);
-                DrawBox(sr, new Color(0.08f, 0.13f, 0.18f, 0.92f));
-                GUILayout.BeginArea(new Rect(sr.x + 6f, sr.y + 3f, sr.width - 12f, sr.height - 6f));
-                GUILayout.BeginHorizontal();
-                GUILayout.Label("<b><color=#88e2ff>SPECTATOR</color></b>", GUILayout.Width(80f));
-                for (int i = 0; i < snap.heroes.Count; i++)
-                {
-                    HeroSnap h = snap.heroes[i];
-                    string tag = h.team == LaneTeam.Blue ? "B" : "R";
-                    GUI.backgroundColor = h.team == LaneTeam.Blue ? new Color(0.32f, 0.72f, 1f) : new Color(1f, 0.45f, 0.40f);
-                    if (GUILayout.Button($"[{tag}] {LaneNames.ShortName(h.heroId)} L{h.level}", GUILayout.Height(22f)))
-                    {
-                        scene.FocusSpectatorHero(h.id);
-                    }
-                }
-                GUI.backgroundColor = Color.white;
-                GUILayout.FlexibleSpace();
-                if (scene.IsDeveloperControlsAllowed)
-                {
-                    foreach (float mult in new[] { 1f, 2f, 4f })
-                    {
-                        GUI.backgroundColor = Mathf.Abs(scene.DevTimeScale - mult) < 0.1f ? new Color(0.95f, 0.80f, 0.40f) : Color.white;
-                        if (GUILayout.Button($"{mult:0}x", GUILayout.Width(34f), GUILayout.Height(22f))) scene.DevTimeScale = mult;
-                    }
-                    GUI.backgroundColor = Color.white;
-                }
-                GUILayout.EndHorizontal();
-                GUILayout.EndArea();
-            }
-
             if (!string.IsNullOrEmpty(snap.banner))
             {
-                float bY = scene.IsSpectator ? (snap.isStandardMode ? 134f : 84f) : (snap.isStandardMode ? 98f : 52f);
+                float bY = scene.IsSpectator ? (snap.isStandardMode ? 158f : 114f) : (snap.isStandardMode ? 98f : 52f);
                 var r = new Rect((Screen.width - 520f) * 0.5f, bY, 520f, 34f);
                 DrawBox(r, new Color(0.12f, 0.10f, 0.14f, 0.88f));
                 GUI.Label(new Rect(r.x + 12f, r.y + 6f, r.width - 24f, 24f), $"<b><size=15>{snap.banner}</size></b>");
@@ -999,8 +1085,10 @@ namespace Moba.LaneSlice
                 TrackPointer(win);
                 DrawBox(win, new Color(0.10f, 0.12f, 0.14f, 0.96f));
                 GUILayout.BeginArea(new Rect(win.x + 16, win.y + 14, win.width - 32, win.height - 28));
-                bool won = snap.winnerTeam == (int)localTeam;
-                GUILayout.Label($"<b><size=20>{(won ? "VICTORY!" : "DEFEAT")}</size></b>");
+                string title = scene.IsSpectator
+                    ? (snap.winnerTeam == (int)LaneTeam.Blue ? "BLUE TEAM WINS!" : "RED TEAM WINS!")
+                    : (snap.winnerTeam == (int)localTeam ? "VICTORY!" : "DEFEAT");
+                GUILayout.Label($"<b><size=20>{title}</size></b>");
                 GUILayout.Label(snap.banner);
                 GUILayout.Space(12);
                 GUILayout.BeginHorizontal();
@@ -1011,7 +1099,7 @@ namespace Moba.LaneSlice
             }
         }
 
-        private void DrawBottomDock(HeroSnap h)
+        private void DrawBottomDock(HeroSnap h, bool readOnly = false)
         {
             float dockW = Mathf.Min(900f, Screen.width - 220f);
             float dockH = 142f;
@@ -1089,11 +1177,11 @@ namespace Moba.LaneSlice
             }
             LaneTuning activeT = scene.ActiveTuning;
             GUILayout.BeginHorizontal();
-            DrawAbilitySlot(h, LaneAbilitySlot.Q, qLbl, h.rankQ, h.cdQ, h.maxCdQ, LaneRulesetPresets.MaxAllowedAbilityRank(LaneAbilitySlot.Q, h.level, activeT));
-            DrawAbilitySlot(h, LaneAbilitySlot.W, wLbl, h.rankW, h.cdW, h.maxCdW, LaneRulesetPresets.MaxAllowedAbilityRank(LaneAbilitySlot.W, h.level, activeT));
-            DrawAbilitySlot(h, LaneAbilitySlot.E, eLbl, h.rankE, h.cdE, h.maxCdE, LaneRulesetPresets.MaxAllowedAbilityRank(LaneAbilitySlot.E, h.level, activeT));
+            DrawAbilitySlot(h, LaneAbilitySlot.Q, qLbl, h.rankQ, h.cdQ, h.maxCdQ, LaneRulesetPresets.MaxAllowedAbilityRank(LaneAbilitySlot.Q, h.level, activeT), readOnly);
+            DrawAbilitySlot(h, LaneAbilitySlot.W, wLbl, h.rankW, h.cdW, h.maxCdW, LaneRulesetPresets.MaxAllowedAbilityRank(LaneAbilitySlot.W, h.level, activeT), readOnly);
+            DrawAbilitySlot(h, LaneAbilitySlot.E, eLbl, h.rankE, h.cdE, h.maxCdE, LaneRulesetPresets.MaxAllowedAbilityRank(LaneAbilitySlot.E, h.level, activeT), readOnly);
             int maxR = LaneRulesetPresets.MaxAllowedAbilityRank(LaneAbilitySlot.R, h.level, activeT);
-            DrawAbilitySlot(h, LaneAbilitySlot.R, rLbl, h.rankR, h.cdR, h.maxCdR, maxR);
+            DrawAbilitySlot(h, LaneAbilitySlot.R, rLbl, h.rankR, h.cdR, h.maxCdR, maxR, readOnly);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             if (h.skillPoints > 0)
@@ -1105,7 +1193,7 @@ namespace Moba.LaneSlice
                 GUILayout.Label($"<color=#ffd088>No Basic Attacks • [{KeyLabel(ControlCommand.Stop)}] Stop</color>");
             }
             GUILayout.FlexibleSpace();
-            GUI.enabled = h.phase == LanePhase.Idle;
+            GUI.enabled = !readOnly && h.phase == LanePhase.Idle;
             if (GUILayout.Button($"[{KeyLabel(ControlCommand.Recall)}] Recall", GUILayout.Width(86f), GUILayout.Height(18f)))
             {
                 scene.SendLocalRecall();
@@ -1118,6 +1206,7 @@ namespace Moba.LaneSlice
             GUILayout.BeginVertical(GUILayout.Width(214f));
             GUILayout.BeginHorizontal();
             GUILayout.Label($"<b>Gold: <color=#ffdf5c>{h.gold}g</color></b>", GUILayout.Width(86f));
+            GUI.enabled = !readOnly;
             if (GUILayout.Button($"[5]Obs:{h.wardCharges}", GUILayout.Width(58f), GUILayout.Height(18f)))
             {
                 scene.IssueLocalOrder(new LaneOrder { team = localTeam, kind = LaneOrderKind.PlaceObserverWard, point = new Vector2(h.x, h.y) });
@@ -1126,6 +1215,7 @@ namespace Moba.LaneSlice
             {
                 scene.IssueLocalOrder(new LaneOrder { team = localTeam, kind = LaneOrderKind.PlaceSentryWard, point = new Vector2(h.x, h.y) });
             }
+            GUI.enabled = true;
             GUILayout.EndHorizontal();
             bool stdMode = snap != null && snap.isStandardMode;
             if (h.starterItemId > 0 && LaneItems.TryGet(h.starterItemId, out LaneItemDef sDef, stdMode))
@@ -1175,7 +1265,7 @@ namespace Moba.LaneSlice
             GUILayout.EndArea();
         }
 
-        private void DrawAbilitySlot(HeroSnap h, LaneAbilitySlot slot, string key, int rank, float cd, float maxCd, int maxRank)
+        private void DrawAbilitySlot(HeroSnap h, LaneAbilitySlot slot, string key, int rank, float cd, float maxCd, int maxRank, bool readOnly = false)
         {
             float manaCost = slot == LaneAbilitySlot.Q ? h.costQ
                 : (slot == LaneAbilitySlot.W ? h.costW
@@ -1261,7 +1351,7 @@ namespace Moba.LaneSlice
                 GUILayout.Label(h.bombWActive ? "<color=#5cf2d6><b>RETURN</b></color>" : "<color=#7dffb3><b>FREE</b></color>");
             }
 
-            bool canLevel = h.skillPoints > 0 && rank < maxRank;
+            bool canLevel = !readOnly && h.skillPoints > 0 && rank < maxRank;
             if (canLevel && GUILayout.Button("+", GUILayout.Height(20f)))
             {
                 scene.SendLocalAbilityLevelUp(slot);
@@ -1458,7 +1548,7 @@ namespace Moba.LaneSlice
             LastMinimapRect = r;
             TrackPointer(r);
             DrawBox(r, new Color(0.08f, 0.10f, 0.11f, 0.94f));
-            bool spectatorReveal = scene.IsSpectator || (scene.IsDeveloperControlsAllowed && scene.DevRevealAllFoW);
+            scene.GetEffectiveVision(out bool spectatorReveal, out LaneTeam viewTeam);
 
             Vector2 MinimapToWorld(Vector2 guiPos)
             {
@@ -1523,7 +1613,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < snap.minions.Count; i++)
             {
                 MinionSnap m = snap.minions[i];
-                bool vis = spectatorReveal || m.team == localTeam || (localTeam == LaneTeam.Blue ? m.visibleToBlue : m.visibleToRed);
+                bool vis = spectatorReveal || m.team == viewTeam || (viewTeam == LaneTeam.Blue ? m.visibleToBlue : m.visibleToRed);
                 if (!vis) continue;
                 Dot(m.x, m.y, 3f, m.team == LaneTeam.Blue ? new Color(0.5f, 0.85f, 1f) : new Color(1f, 0.5f, 0.5f));
             }
@@ -1531,7 +1621,7 @@ namespace Moba.LaneSlice
             {
                 MonsterSnap mon = snap.monsters[i];
                 if (mon.hp <= 0f) continue;
-                bool vis = spectatorReveal || !snap.isStandardMode || (localTeam == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed);
+                bool vis = spectatorReveal || !snap.isStandardMode || (viewTeam == LaneTeam.Blue ? mon.visibleToBlue : mon.visibleToRed);
                 if (!vis) continue;
                 Color mc = mon.isRiverWanderer ? new Color(0.35f, 0.92f, 0.96f) : (mon.isBuff ? new Color(0.95f, 0.65f, 0.25f) : new Color(0.60f, 0.72f, 0.45f));
                 Dot(mon.x, mon.y, mon.isBuff || mon.isRiverWanderer ? 5f : 3.5f, mc);
@@ -1539,7 +1629,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < snap.wards.Count; i++)
             {
                 WardSnap w = snap.wards[i];
-                bool vis = spectatorReveal || w.team == localTeam || (localTeam == LaneTeam.Blue ? w.visibleToBlue : w.visibleToRed);
+                bool vis = spectatorReveal || w.team == viewTeam || (viewTeam == LaneTeam.Blue ? w.visibleToBlue : w.visibleToRed);
                 if (!vis) continue;
                 Dot(w.x, w.y, 4f, w.isSentry ? new Color(0.55f, 0.65f, 1f) : new Color(0.95f, 0.90f, 0.35f));
             }
@@ -1548,7 +1638,7 @@ namespace Moba.LaneSlice
                 for (int i = 0; i < snap.majorObjectives.Count; i++)
                 {
                     MajorObjectiveSnap mo = snap.majorObjectives[i];
-                    bool pitVis = spectatorReveal || !snap.isStandardMode || (localTeam == LaneTeam.Blue ? mo.pitVisibleToBlue : mo.pitVisibleToRed);
+                    bool pitVis = spectatorReveal || !snap.isStandardMode || (viewTeam == LaneTeam.Blue ? mo.pitVisibleToBlue : mo.pitVisibleToRed);
                     Color oc = mo.phase == MajorObjectivePhase.Capturing
                         ? ((pitVis && mo.contested) ? Color.yellow : (mo.captureProgress >= 0f ? new Color(0.30f, 0.72f, 1f) : new Color(1f, 0.35f, 0.30f)))
                         : (mo.phase == MajorObjectivePhase.Alive
@@ -1560,7 +1650,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < snap.orbs.Count; i++)
             {
                 OrbSnap o = snap.orbs[i];
-                bool orbVis = spectatorReveal || !snap.isStandardMode || o.ownerTeam == localTeam || (localTeam == LaneTeam.Blue ? o.visibleToBlue : o.visibleToRed);
+                bool orbVis = spectatorReveal || !snap.isStandardMode || o.ownerTeam == viewTeam || (viewTeam == LaneTeam.Blue ? o.visibleToBlue : o.visibleToRed);
                 if (!orbVis) continue;
                 Dot(o.x, o.y, 4f, Color.green);
             }
@@ -1568,9 +1658,9 @@ namespace Moba.LaneSlice
             {
                 HeroSnap h = snap.heroes[i];
                 if (h.phase == LanePhase.Dead) continue;
-                bool heroVis = spectatorReveal || h.team == localTeam || (localTeam == LaneTeam.Blue ? h.visibleToBlue : h.visibleToRed);
+                bool heroVis = spectatorReveal || h.team == viewTeam || (viewTeam == LaneTeam.Blue ? h.visibleToBlue : h.visibleToRed);
                 if (!heroVis) continue;
-                Color hc = self != null && h.id == self.id
+                Color hc = (self != null && h.id == self.id) || (scene.IsSpectator && h.id == scene.SpectatorSelectedHeroId)
                     ? Color.yellow
                     : (h.team == LaneTeam.Blue ? new Color(0.35f, 0.78f, 1f) : new Color(1f, 0.42f, 0.25f));
                 Dot(h.x, h.y, 7f, hc);

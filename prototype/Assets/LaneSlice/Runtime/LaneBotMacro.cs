@@ -32,6 +32,8 @@ namespace Moba.LaneSlice
         public int CurrentTargetId { get; private set; }
         public float CommitAge { get; private set; }
         public int SwitchCount { get; private set; }
+        public string LastAbandonReason { get; private set; } = string.Empty;
+        public string TopUtilitySummary { get; private set; } = string.Empty;
 
         private bool hasInitialGoal;
 
@@ -42,6 +44,8 @@ namespace Moba.LaneSlice
             CurrentScore = 0f;
             CommitAge = 0f;
             SwitchCount = 0;
+            LastAbandonReason = string.Empty;
+            TopUtilitySummary = string.Empty;
         }
 
         public BotGoalDecision Evaluate(
@@ -128,14 +132,14 @@ namespace Moba.LaneSlice
             // 1. Check immediate emergencies (always interrupt active commitments!)
             bool inFountain = match.Map.IsInFountain(view.Team, selfPos);
             bool needHealInFountain = inFountain && (hpPct < 0.85f || (self.resourceKind == HeroResourceKind.Mana && manaPct < 0.65f));
-            bool nearEnemyTower = nearestEnemyTower != null && nearestEnemyTower.alive &&
+            bool nearEnemyTower = nearestEnemyTower != null && nearestEnemyTower.alive && nearestEnemyTower.attackRange > 0.1f &&
                                   Vector2.Distance(selfPos, new Vector2(nearestEnemyTower.x, nearestEnemyTower.y)) <= nearestEnemyTower.attackRange + 2.0f;
             bool lowSustainEmergency = hpPct < 0.24f ||
                                        (self.resourceKind == HeroResourceKind.Mana && self.maxMana > 0f && manaPct < 0.08f && hpPct < 0.65f);
 
             if (needHealInFountain)
             {
-                return CommitResult(BotMacroGoalKind.Shop, 1.0f, view.OwnFountainPos, homeLane, 0, emergency: false);
+                return CommitResult(BotMacroGoalKind.Shop, 1.0f, view.OwnFountainPos, homeLane, 0, emergency: false, "FountainRecovery");
             }
             if (lowSustainEmergency)
             {
@@ -143,7 +147,7 @@ namespace Moba.LaneSlice
                                              (nearestEnemy == null || nearestEnemyDist > 10.5f))
                     ? BotMacroGoalKind.Recall
                     : BotMacroGoalKind.Retreat;
-                return CommitResult(safeKind, 1.15f, view.OwnFountainPos, homeLane, 0, emergency: true);
+                return CommitResult(safeKind, 1.15f, view.OwnFountainPos, homeLane, 0, emergency: true, "Emergency:LowSustain");
             }
             if (towerAggroOnMe && nearestEnemyTower != null)
             {
@@ -152,7 +156,7 @@ namespace Moba.LaneSlice
                     ? (view.OwnFountainPos - tPos).normalized
                     : (view.Team == LaneTeam.Blue ? Vector2.left : Vector2.right);
                 Vector2 safeTowerStep = match.Map.ClampInsideLane(tPos + dirHome * (nearestEnemyTower.attackRange + 2.2f));
-                return CommitResult(BotMacroGoalKind.Retreat, 1.05f, safeTowerStep, homeLane, 0, emergency: true);
+                return CommitResult(BotMacroGoalKind.Retreat, 1.05f, safeTowerStep, homeLane, 0, emergency: true, "Emergency:TowerAggro");
             }
 
             // 2. Score all strategic candidate goals via utility weights
@@ -165,9 +169,27 @@ namespace Moba.LaneSlice
             };
             BotGoalDecision currentGoalLive = default;
             bool hasCurrentGoalLive = false;
+            BotMacroGoalKind top1Kind = BotMacroGoalKind.Farm, top2Kind = BotMacroGoalKind.Farm, top3Kind = BotMacroGoalKind.Farm;
+            float top1Score = float.MinValue, top2Score = float.MinValue, top3Score = float.MinValue;
 
             void Consider(BotMacroGoalKind kind, float score, Vector2 targetPos, string laneId = "", int targetId = 0, bool isEmergency = false)
             {
+                if (score > top1Score)
+                {
+                    top3Kind = top2Kind; top3Score = top2Score;
+                    top2Kind = top1Kind; top2Score = top1Score;
+                    top1Kind = kind; top1Score = score;
+                }
+                else if (score > top2Score)
+                {
+                    top3Kind = top2Kind; top3Score = top2Score;
+                    top2Kind = kind; top2Score = score;
+                }
+                else if (score > top3Score)
+                {
+                    top3Kind = kind; top3Score = score;
+                }
+
                 if (hasInitialGoal && kind == CurrentGoal && (!hasCurrentGoalLive || score > currentGoalLive.score))
                 {
                     currentGoalLive = new BotGoalDecision
@@ -358,13 +380,25 @@ namespace Moba.LaneSlice
                     Vector2 preCamp = FindSafeWardTarget(match, view, selfPos, "Mid");
                     Consider(BotMacroGoalKind.Regroup, 0.52f, preCamp, "Mid");
                 }
+
+                // Junglers also help close out exposed non-shooting Barracks/Core when nearby and safe from shooting towers
+                BotTowerView exposedStruct = FindPriorityEnemyStructure(view, selfPos, homeLane);
+                if (exposedStruct != null && exposedStruct.alive && !exposedStruct.invulnerable && exposedStruct.attackRange <= 0.1f)
+                {
+                    var sp = new Vector2(exposedStruct.x, exposedStruct.y);
+                    if (Vector2.Distance(selfPos, sp) <= 45f && !IsPointNearUntankedEnemyShootingTower(view, sp) && hpPct > 0.35f)
+                    {
+                        float sScore = (exposedStruct.structureKind == LaneStructureKind.Core ? 1.05f : 0.88f) * personality.aggression;
+                        Consider(BotMacroGoalKind.Siege, sScore, sp, exposedStruct.laneId, exposedStruct.id);
+                    }
+                }
             }
             else
             {
                 // Lane roles: Farm / Freeze / SlowPush / Push / Siege wave intelligence
                 EvaluateLaneWaveGoals(match, view, self, role, personality, selfPos, homeLane, homeLanePoint, nearestEnemy, nearestEnemyTower,
-                    out BotMacroGoalKind waveGoal, out float waveScore, out Vector2 wavePos);
-                Consider(waveGoal, waveScore, wavePos, homeLane);
+                    out BotMacroGoalKind waveGoal, out float waveScore, out Vector2 wavePos, out int waveTargetId);
+                Consider(waveGoal, waveScore, wavePos, homeLane, waveTargetId);
 
                 // Opportunistic Safe camp between waves mid-late if healthy and lane pushed
                 if (view.JungleUnlocked && hpPct > 0.68f && self.level >= 5 && waveGoal == BotMacroGoalKind.Push)
@@ -419,6 +453,13 @@ namespace Moba.LaneSlice
                 }
             }
 
+            // Format top-3 utility candidates for AI Diagnostics
+            TopUtilitySummary = top2Score > float.MinValue * 0.5f
+                ? (top3Score > float.MinValue * 0.5f
+                    ? $"{top1Kind}:{top1Score:0.00} | {top2Kind}:{top2Score:0.00} | {top3Kind}:{top3Score:0.00}"
+                    : $"{top1Kind}:{top1Score:0.00} | {top2Kind}:{top2Score:0.00}")
+                : $"{top1Kind}:{top1Score:0.00}";
+
             // Apply live-score hysteresis switch margin so bots commit meaningfully and never lock into stale peaks
             if (hasInitialGoal && !best.isEmergency && best.goal != CurrentGoal && hasCurrentGoalLive)
             {
@@ -433,14 +474,23 @@ namespace Moba.LaneSlice
                 }
             }
 
-            return CommitResult(best.goal, best.score, best.targetPos, best.laneId, best.targetId, best.isEmergency);
+            string switchReason = best.isEmergency
+                ? $"Emergency:{best.goal}"
+                : (!hasCurrentGoalLive
+                    ? $"PrevUnavailable({CurrentGoal})"
+                    : $"Outscored(+{(best.score - currentGoalLive.score):0.00} {best.goal}>{CurrentGoal})");
+            return CommitResult(best.goal, best.score, best.targetPos, best.laneId, best.targetId, best.isEmergency, switchReason);
         }
 
-        private BotGoalDecision CommitResult(BotMacroGoalKind goal, float score, Vector2 targetPos, string laneId, int targetId, bool emergency)
+        private BotGoalDecision CommitResult(BotMacroGoalKind goal, float score, Vector2 targetPos, string laneId, int targetId, bool emergency, string abandonReason = "")
         {
             if (!hasInitialGoal || CurrentGoal != goal)
             {
-                if (hasInitialGoal) SwitchCount++;
+                if (hasInitialGoal)
+                {
+                    SwitchCount++;
+                    if (!string.IsNullOrEmpty(abandonReason)) LastAbandonReason = abandonReason;
+                }
                 CommitAge = 0f;
             }
             hasInitialGoal = true;
@@ -531,6 +581,71 @@ namespace Moba.LaneSlice
             return Mathf.Clamp(selfPower / Mathf.Max(1f, enemyPower), 0.45f, 1.85f);
         }
 
+        private static BotTowerView FindPriorityEnemyStructure(TeamPerceptionView view, Vector2 selfPos, string homeLane)
+        {
+            BotTowerView enemyCore = null;
+            BotTowerView bestHomeLane = null;
+            float bestHomeDist = float.MaxValue;
+            BotTowerView bestAny = null;
+            float bestAnyDist = float.MaxValue;
+            bool anyEnemyBarracksDown = false;
+
+            for (int i = 0; i < view.Towers.Count; i++)
+            {
+                BotTowerView t = view.Towers[i];
+                if (t.team == view.Team) continue;
+                if (t.structureKind == LaneStructureKind.Barracks && !t.alive) anyEnemyBarracksDown = true;
+                if (!t.alive || t.invulnerable) continue;
+
+                float d = Vector2.Distance(selfPos, new Vector2(t.x, t.y));
+                if (t.structureKind == LaneStructureKind.Core)
+                {
+                    enemyCore = t;
+                }
+                if (!string.IsNullOrEmpty(homeLane) &&
+                    string.Equals(t.laneId, homeLane, System.StringComparison.OrdinalIgnoreCase) &&
+                    d < bestHomeDist)
+                {
+                    bestHomeDist = d;
+                    bestHomeLane = t;
+                }
+                if (d < bestAnyDist)
+                {
+                    bestAnyDist = d;
+                    bestAny = t;
+                }
+            }
+
+            if (enemyCore != null && (Vector2.Distance(selfPos, new Vector2(enemyCore.x, enemyCore.y)) <= 55f || anyEnemyBarracksDown || view.MatchTime >= 600f))
+            {
+                return enemyCore;
+            }
+            return bestHomeLane ?? bestAny;
+        }
+
+        private static bool IsPointNearUntankedEnemyShootingTower(TeamPerceptionView view, Vector2 pt)
+        {
+            for (int i = 0; i < view.Towers.Count; i++)
+            {
+                BotTowerView t = view.Towers[i];
+                if (t.team == view.Team || !t.alive || t.attackRange <= 0.1f) continue;
+                var tp = new Vector2(t.x, t.y);
+                if (Vector2.Distance(pt, tp) > t.attackRange + 1.4f) continue;
+
+                int tankingMinions = 0;
+                for (int m = 0; m < view.AlliedMinions.Count; m++)
+                {
+                    MinionSnap ms = view.AlliedMinions[m];
+                    if (ms.hp > 55f && Vector2.Distance(new Vector2(ms.x, ms.y), tp) <= t.attackRange + 0.6f)
+                    {
+                        tankingMinions++;
+                    }
+                }
+                if (tankingMinions < 1) return true;
+            }
+            return false;
+        }
+
         private static void EvaluateLaneWaveGoals(
             LaneMatch match,
             TeamPerceptionView view,
@@ -544,15 +659,31 @@ namespace Moba.LaneSlice
             BotTowerView nearestEnemyTower,
             out BotMacroGoalKind goal,
             out float score,
-            out Vector2 targetPos)
+            out Vector2 targetPos,
+            out int targetId)
         {
+            targetId = 0;
             int ownMinionsNear = 0;
             int enemyMinionsNear = 0;
             Vector2 avgEnemyMinion = Vector2.zero;
+            Vector2 furthestAlliedMinion = Vector2.zero;
+            float bestAllyDistFromOwnFountain = -1f;
+            float hpPct = self.maxHp > 0f ? self.hp / self.maxHp : 1f;
+
             for (int i = 0; i < view.AlliedMinions.Count; i++)
             {
                 MinionSnap m = view.AlliedMinions[i];
-                if (Vector2.Distance(selfPos, new Vector2(m.x, m.y)) <= 12f) ownMinionsNear++;
+                Vector2 mp = new Vector2(m.x, m.y);
+                if (Vector2.Distance(selfPos, mp) <= 12f) ownMinionsNear++;
+                if (string.Equals(m.laneId, laneId, System.StringComparison.OrdinalIgnoreCase))
+                {
+                    float dF = Vector2.Distance(mp, view.OwnFountainPos);
+                    if (dF > bestAllyDistFromOwnFountain)
+                    {
+                        bestAllyDistFromOwnFountain = dF;
+                        furthestAlliedMinion = mp;
+                    }
+                }
             }
             for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
             {
@@ -565,25 +696,44 @@ namespace Moba.LaneSlice
                 }
             }
 
-            // Siege if healthy wave accompanies us at an alive enemy tower
-            if (nearestEnemyTower != null && nearestEnemyTower.alive && !nearestEnemyTower.invulnerable)
+            BotTowerView targetStruct = FindPriorityEnemyStructure(view, selfPos, laneId) ?? nearestEnemyTower;
+            if (targetStruct != null && targetStruct.alive && !targetStruct.invulnerable)
             {
-                var tPos = new Vector2(nearestEnemyTower.x, nearestEnemyTower.y);
-                int tankingMinions = 0;
-                for (int i = 0; i < view.AlliedMinions.Count; i++)
+                var tPos = new Vector2(targetStruct.x, targetStruct.y);
+                float distToStruct = Vector2.Distance(selfPos, tPos);
+                bool isNonShooting = targetStruct.attackRange <= 0.1f;
+                if (isNonShooting)
                 {
-                    MinionSnap m = view.AlliedMinions[i];
-                    if (m.hp > 65f && Vector2.Distance(new Vector2(m.x, m.y), tPos) <= nearestEnemyTower.attackRange)
+                    if ((distToStruct <= 32f || enemyMinionsNear == 0) &&
+                        !IsPointNearUntankedEnemyShootingTower(view, tPos) && hpPct > 0.35f)
                     {
-                        tankingMinions++;
+                        goal = BotMacroGoalKind.Siege;
+                        score = (targetStruct.structureKind == LaneStructureKind.Core ? 1.05f : 0.90f) * personality.aggression;
+                        targetPos = tPos;
+                        targetId = targetStruct.id;
+                        return;
                     }
                 }
-                if (tankingMinions >= 2 && (self.hp / Mathf.Max(1f, self.maxHp)) > 0.55f)
+                else if (distToStruct <= targetStruct.attackRange + 8.5f &&
+                         (enemyMinionsNear == 0 || view.MatchTime >= 420f || self.level >= 7 || targetStruct.hp < targetStruct.maxHp * 0.45f))
                 {
-                    goal = BotMacroGoalKind.Siege;
-                    score = 0.80f * personality.aggression;
-                    targetPos = tPos;
-                    return;
+                    int tankingMinions = 0;
+                    for (int i = 0; i < view.AlliedMinions.Count; i++)
+                    {
+                        MinionSnap m = view.AlliedMinions[i];
+                        if (m.hp > 65f && Vector2.Distance(new Vector2(m.x, m.y), tPos) <= targetStruct.attackRange)
+                        {
+                            tankingMinions++;
+                        }
+                    }
+                    if ((tankingMinions >= 2 || (tankingMinions >= 1 && self.level >= 10 && hpPct > 0.65f)) && hpPct > 0.55f)
+                    {
+                        goal = BotMacroGoalKind.Siege;
+                        score = 0.80f * personality.aggression;
+                        targetPos = tPos;
+                        targetId = targetStruct.id;
+                        return;
+                    }
                 }
             }
 
@@ -610,9 +760,25 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            goal = view.MatchTime > 900f && self.level >= 10 ? BotMacroGoalKind.Push : BotMacroGoalKind.Farm;
+            bool latePush = view.MatchTime >= 750f || self.level >= 10;
+            if (latePush && targetStruct != null && targetStruct.alive && !targetStruct.invulnerable)
+            {
+                Vector2 structPos = new Vector2(targetStruct.x, targetStruct.y);
+                Vector2 pushDest = bestAllyDistFromOwnFountain > Vector2.Distance(homeLanePoint, view.OwnFountainPos)
+                    ? Vector2.Lerp(furthestAlliedMinion, structPos, 0.35f)
+                    : Vector2.Lerp(homeLanePoint, structPos, 0.65f);
+                goal = BotMacroGoalKind.Push;
+                score = 0.68f * personality.aggression;
+                targetPos = pushDest;
+                targetId = targetStruct.id;
+                return;
+            }
+
+            goal = BotMacroGoalKind.Farm;
             score = 0.60f * personality.farmingPreference;
-            targetPos = homeLanePoint;
+            targetPos = (view.MatchTime >= 300f && bestAllyDistFromOwnFountain > Vector2.Distance(homeLanePoint, view.OwnFountainPos) + 12f)
+                ? Vector2.Lerp(homeLanePoint, furthestAlliedMinion, 0.65f)
+                : homeLanePoint;
         }
 
         private static BotCampMemory PickBestCamp(BotMemory memory, Vector2 selfPos, int level, BotRole role, BotPersonality personality)
@@ -757,7 +923,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < view.Towers.Count; i++)
             {
                 BotTowerView t = view.Towers[i];
-                if (t.team == view.Team || !t.alive) continue;
+                if (t.team == view.Team || !t.alive || t.attackRange <= 0.1f) continue;
                 float d = Vector2.Distance(from, new Vector2(t.x, t.y));
                 if (d < bestD)
                 {
@@ -776,9 +942,10 @@ namespace Moba.LaneSlice
                 BotTowerView t = view.Towers[i];
                 if (t.team != view.Team || !t.alive) continue;
                 var tp = new Vector2(t.x, t.y);
+                float guardRadius = t.attackRange > 0.1f ? t.attackRange : 7.5f;
                 for (int e = 0; e < view.VisibleEnemies.Count; e++)
                 {
-                    if (Vector2.Distance(tp, new Vector2(view.VisibleEnemies[e].x, view.VisibleEnemies[e].y)) <= t.attackRange + 3.5f)
+                    if (Vector2.Distance(tp, new Vector2(view.VisibleEnemies[e].x, view.VisibleEnemies[e].y)) <= guardRadius + 3.5f)
                     {
                         towerPos = tp;
                         return t;
@@ -786,7 +953,7 @@ namespace Moba.LaneSlice
                 }
                 for (int m = 0; m < view.VisibleEnemyMinions.Count; m++)
                 {
-                    if (Vector2.Distance(tp, new Vector2(view.VisibleEnemyMinions[m].x, view.VisibleEnemyMinions[m].y)) <= t.attackRange + 2.5f)
+                    if (Vector2.Distance(tp, new Vector2(view.VisibleEnemyMinions[m].x, view.VisibleEnemyMinions[m].y)) <= guardRadius + 2.5f)
                     {
                         towerPos = tp;
                         return t;

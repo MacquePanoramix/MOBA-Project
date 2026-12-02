@@ -65,6 +65,10 @@ namespace Moba.LaneSlice
         private readonly GameObject hoverRing;
         private readonly GameObject swordMarkRing;
         private readonly GameObject previewWallObj;
+        private LineRenderer aiDiagLine;
+        private Material aiDiagLineMat;
+        private GameObject aiDiagTargetMarker;
+        private Material aiDiagMarkerMat;
 
         private readonly AudioSource sfxSource;
         private readonly AudioClip sfxSwordLight;
@@ -290,6 +294,42 @@ namespace Moba.LaneSlice
             }
         }
 
+        public void SetAiDiagnosticVisual(bool active, Vector2 botPos, Vector2 goalPos, Color col)
+        {
+            if (!active)
+            {
+                if (aiDiagLine != null) aiDiagLine.gameObject.SetActive(false);
+                if (aiDiagTargetMarker != null) aiDiagTargetMarker.SetActive(false);
+                return;
+            }
+            if (aiDiagLine == null)
+            {
+                var go = new GameObject("AiDiagLine");
+                go.transform.SetParent(root, false);
+                aiDiagLine = go.AddComponent<LineRenderer>();
+                aiDiagLineMat = new Material(spritesDefaultShader) { color = col };
+                ownedMaterials.Add(aiDiagLineMat);
+                aiDiagLine.sharedMaterial = aiDiagLineMat;
+                aiDiagLine.positionCount = 2;
+                aiDiagLine.startWidth = 0.14f;
+                aiDiagLine.endWidth = 0.10f;
+                aiDiagLine.useWorldSpace = true;
+            }
+            if (aiDiagTargetMarker == null)
+            {
+                aiDiagTargetMarker = CreateUnlitMesh("AiDiagMarker", ringMesh, col, ownedMaterials, out aiDiagMarkerMat);
+            }
+            aiDiagLine.gameObject.SetActive(true);
+            aiDiagLineMat.color = col;
+            aiDiagLine.SetPosition(0, ToWorld(botPos.x, botPos.y, 0.25f));
+            aiDiagLine.SetPosition(1, ToWorld(goalPos.x, goalPos.y, 0.25f));
+
+            aiDiagTargetMarker.SetActive(true);
+            aiDiagMarkerMat.color = col;
+            aiDiagTargetMarker.transform.position = ToWorld(goalPos.x, goalPos.y, 0.12f);
+            aiDiagTargetMarker.transform.localScale = Vector3.one * 1.15f;
+        }
+
         public void SetPreviewWallVisual(bool active, Vector2 center, Vector2 size)
         {
             if (previewWallObj == null) return;
@@ -451,6 +491,8 @@ namespace Moba.LaneSlice
             camShakeTimer = 0f;
             if (hoverRing) hoverRing.SetActive(false);
             if (swordMarkRing) swordMarkRing.SetActive(false);
+            if (aiDiagLine) aiDiagLine.gameObject.SetActive(false);
+            if (aiDiagTargetMarker) aiDiagTargetMarker.SetActive(false);
 
             foreach (var kv in treeVisuals)
             {
@@ -530,6 +572,8 @@ namespace Moba.LaneSlice
             camShakeTimer = 0f;
             if (hoverRing) hoverRing.SetActive(false);
             if (swordMarkRing) swordMarkRing.SetActive(false);
+            if (aiDiagLine) aiDiagLine.gameObject.SetActive(false);
+            if (aiDiagTargetMarker) aiDiagTargetMarker.SetActive(false);
 
             foreach (var kv in treeVisuals)
             {
@@ -645,7 +689,9 @@ namespace Moba.LaneSlice
                     };
                     illusionVisuals[ill.id] = vis;
                 }
-                vis.go.SetActive(true);
+                bool illVis = revealAll || !snap.isStandardMode || ill.team == localTeam ||
+                    (localTeam == LaneTeam.Blue ? ill.visibleToBlue : ill.visibleToRed);
+                vis.go.SetActive(illVis);
                 vis.targetPos = ToWorld(ill.x, ill.y);
                 vis.targetYaw = ill.headingDeg;
                 vis.simSpeed = ill.speed;
@@ -795,7 +841,8 @@ namespace Moba.LaneSlice
                     }
                     else
                     {
-                        Color col = mo.contested
+                        bool pitVis = revealAll || !snap.isStandardMode || (localTeam == LaneTeam.Blue ? mo.pitVisibleToBlue : mo.pitVisibleToRed);
+                        Color col = (pitVis && mo.contested)
                             ? new Color(1f, 0.86f, 0.20f, 0.85f + 0.12f * Mathf.Sin(Time.time * 8f))
                             : (mo.captureProgress >= 0f
                                 ? new Color(0.25f, 0.65f, 1f, 0.82f)
@@ -832,6 +879,9 @@ namespace Moba.LaneSlice
                     go.transform.localScale = Vector3.one * s;
                     projVisuals[p.id] = go;
                 }
+                bool projVis = revealAll || !snap.isStandardMode || p.team == localTeam ||
+                    (localTeam == LaneTeam.Blue ? p.visibleToBlue : p.visibleToRed);
+                go.SetActive(projVis);
                 float arcLift = p.kind == LaneProjKind.CatapultBoulder ? 1.25f : 0.85f;
                 go.transform.position = ToWorld(p.x, p.y, arcLift);
             }
@@ -851,6 +901,9 @@ namespace Moba.LaneSlice
                     go = CreateUnlitMesh($"Orb_{o.id}", orbMesh, c);
                     orbVisuals[o.id] = go;
                 }
+                bool orbVis = revealAll || !snap.isStandardMode || o.ownerTeam == localTeam ||
+                    (localTeam == LaneTeam.Blue ? o.visibleToBlue : o.visibleToRed);
+                go.SetActive(orbVis);
                 go.transform.position = ToWorld(o.x, o.y, 0.55f + Mathf.Sin(Time.time * 3.5f) * 0.14f);
                 go.transform.Rotate(0f, 65f * Time.deltaTime, 0f);
             }
@@ -866,13 +919,16 @@ namespace Moba.LaneSlice
             for (int i = 0; i < zoneVisuals.Count; i++)
             {
                 bool active = i < snap.zones.Count;
-                zoneVisuals[i].SetActive(active);
+                bool zVis = false;
                 if (active)
                 {
                     ZoneSnap z = snap.zones[i];
+                    zVis = revealAll || !snap.isStandardMode || z.team == localTeam ||
+                        (localTeam == LaneTeam.Blue ? z.visibleToBlue : z.visibleToRed);
                     zoneVisuals[i].transform.position = ToWorld(z.x, z.y, 0.08f);
                     zoneVisuals[i].transform.localScale = new Vector3(z.radius, 1f, z.radius);
                 }
+                zoneVisuals[i].SetActive(active && zVis);
             }
 
             // Delayed Bombs (attached & ground-dropped, FoW respecting)
@@ -934,6 +990,9 @@ namespace Moba.LaneSlice
                         else if (ContainsHeroId(bar.failedHeroIds, viewerHeroId)) useMat = barricadeEnemyBlockedMat;
                         else useMat = barricadeEnemyPendingMat;
                     }
+                    bool barVis = revealAll || !snap.isStandardMode || bar.team == localTeam ||
+                        (localTeam == LaneTeam.Blue ? bar.visibleToBlue : bar.visibleToRed);
+                    barGo.SetActive(barVis);
                     var barRend = barGo.GetComponent<MeshRenderer>();
                     if (barRend) barRend.sharedMaterial = useMat;
                     float yaw = Mathf.Atan2(bar.dirX, bar.dirY) * Mathf.Rad2Deg;

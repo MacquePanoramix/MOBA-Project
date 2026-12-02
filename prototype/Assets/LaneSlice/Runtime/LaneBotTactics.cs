@@ -922,7 +922,7 @@ namespace Moba.LaneSlice
             LaneMatch match, TeamPerceptionView view, HeroSnap self, BotTowerView enemyTower,
             Vector2 selfPos, Vector2 desired, bool allowTowerDive)
         {
-            if (allowTowerDive || enemyTower == null || !enemyTower.alive) return desired;
+            if (allowTowerDive || enemyTower == null || !enemyTower.alive || enemyTower.attackRange <= 0.1f) return desired;
             bool unsafePt = LaneBotMechanics.IsUnsafeTowerPoint(view, self.id, enemyTower, desired);
             var tPos = new Vector2(enemyTower.x, enemyTower.y);
             bool segCrosses = false;

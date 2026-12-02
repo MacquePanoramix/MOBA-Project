@@ -259,5 +259,10 @@ namespace Moba.LaneSlice
         public int windupsPreserved;
         public int timingChecksPassed;
         public int timingChecksTotal;
+        public string lastAbandonReason = string.Empty;
+        public string topUtilitySummary = string.Empty;
+        public int selectedTargetId;
+        public float localThreatScore;
+        public string heroDecisionState = string.Empty;
     }
 }

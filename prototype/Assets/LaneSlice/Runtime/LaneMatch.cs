@@ -267,6 +267,26 @@ namespace Moba.LaneSlice
             public float bombRCheckInterval;
             public float bombRCheckDuration;
 
+            // v0.5.0 Stage 6 Match & Simulator Telemetry
+            public float totalGoldEarned;
+            public float totalXpEarned;
+            public float damageDealtToHeroes;
+            public float damageDealtTotal;
+            public float damageReceived;
+            public float healingDone;
+            public int monsterKills;
+            public int towersDestroyed;
+            public int objectivesCaptured;
+            public int castsQ;
+            public int castsW;
+            public int castsE;
+            public int castsR;
+            public int timingChecksPassed;
+            public int timingChecksFailed;
+            public int allPassiveAwakenings;
+            public int bombsPlanted;
+            public int bombsDetonated;
+
             public readonly int[] items = new int[LaneItems.MaxSlots];
         }
 
@@ -454,6 +474,13 @@ namespace Moba.LaneSlice
         private float bannerTimer;
         public bool auditPassiveMinionMarch;
         public bool allowDevCheats = true;
+        public int MatchSeed { get; set; } = 1001;
+        public int BlueTowersDestroyed { get; private set; }
+        public int RedTowersDestroyed { get; private set; }
+        public int BlueSiegeCaptures { get; private set; }
+        public int RedSiegeCaptures { get; private set; }
+        public int BlueProsperityCaptures { get; private set; }
+        public int RedProsperityCaptures { get; private set; }
 
         public LaneTuning Tuning => tuning;
         public LaneMap Map => map;
@@ -2587,6 +2614,15 @@ namespace Moba.LaneSlice
             }
 
             target.hp = Mathf.Max(0f, target.hp - immediateLoss);
+            if (attacker != null && preShieldPostRes > 0f)
+            {
+                attacker.damageDealtToHeroes += preShieldPostRes;
+                attacker.damageDealtTotal += preShieldPostRes;
+            }
+            if (immediateLoss > 0f)
+            {
+                target.damageReceived += immediateLoss;
+            }
 
             if (!isDoT && !isDeferredPayout && attackerTeam != target.team && rawDamage > 0f && (attackerHeroId > 0 || flags == DamageFlags.None))
             {
@@ -2732,6 +2768,7 @@ namespace Moba.LaneSlice
             res = Mathf.Max(-60f, res);
             float dmg = rawDamage * ResistanceFactor(res) * m.damageTakenMult;
             m.hp = Mathf.Max(0f, m.hp - dmg);
+            if (attacker != null && dmg > 0f) attacker.damageDealtTotal += dmg;
 
             if (isOnHit && attacker != null)
             {
@@ -2764,7 +2801,7 @@ namespace Moba.LaneSlice
                 bool heroLastHit = killerHero != null && killerHero.team != m.team;
                 if (heroLastHit)
                 {
-                    killerHero.goldExact += gold;
+                    AddGold(killerHero, gold);
                     killerHero.creepScore++;
                     killerHero.recentPersonalLaneCsTimes.Add(matchTime);
                     PruneRecentLaneCs(killerHero);
@@ -2789,10 +2826,15 @@ namespace Moba.LaneSlice
             float armor = tower.armor > 0f ? tower.armor : tuning.towerArmor;
             float dmg = rawDamage * ResistanceFactor(armor);
             tower.hp = Mathf.Max(0f, tower.hp - dmg);
+            HeroState attacker = FindHeroById(attackerHeroId);
+            if (attacker != null && dmg > 0f) attacker.damageDealtTotal += dmg;
 
             if (tower.hp <= 0f)
             {
                 tower.alive = false;
+                if (attackerTeam == LaneTeam.Blue) BlueTowersDestroyed++;
+                else RedTowersDestroyed++;
+                if (attacker != null) attacker.towersDestroyed++;
                 if (tower.navStructureId >= 0 && map.NavGrid != null)
                 {
                     map.NavGrid.SetDynamicStructureActive(tower.navStructureId, false);
@@ -2892,6 +2934,11 @@ namespace Moba.LaneSlice
             float gain = rawAmount * target.healReceivedMult * fountainMult * gMult * hpwrScale;
             target.hp = Mathf.Min(target.maxHp, target.hp + gain);
             float actualRestored = Mathf.Max(0f, target.hp - hpBefore);
+            if (actualRestored > 0f && source != HealSourceKind.Fountain)
+            {
+                HeroState cred = sourceHeroId > 0 ? (FindHeroById(sourceHeroId) ?? target) : target;
+                cred.healingDone += actualRestored;
+            }
 
             if (actualRestored > 0f && sourceHeroId > 0 && sourceHeroId != target.id)
             {
@@ -3018,9 +3065,30 @@ namespace Moba.LaneSlice
             AwardKillAndAssistBounties(victim, FindHeroById(attackerHeroId));
         }
 
+        private static void AddGold(HeroState h, float amount)
+        {
+            if (h == null || amount <= 0f) return;
+            h.goldExact += amount;
+            h.totalGoldEarned += amount;
+        }
+
+        private static void RecordAbilityCast(HeroState h, LaneAbilitySlot slot)
+        {
+            if (h == null) return;
+            switch (slot)
+            {
+                case LaneAbilitySlot.Q: h.castsQ++; break;
+                case LaneAbilitySlot.W: h.castsW++; break;
+                case LaneAbilitySlot.E: h.castsE++; break;
+                case LaneAbilitySlot.R: h.castsR++; break;
+            }
+        }
+
         private void GrantHeroXp(HeroState h, float amount)
         {
-            if (h.level >= tuning.maxLevel || amount <= 0f) return;
+            if (amount <= 0f) return;
+            h.totalXpEarned += amount;
+            if (h.level >= tuning.maxLevel) return;
             h.xp += amount;
             while (h.level < tuning.maxLevel)
             {
@@ -3249,6 +3317,15 @@ namespace Moba.LaneSlice
                     inBush = map.IsInsideBush(h.motor.Position, out _),
                     assists = h.assists,
                     killStreak = h.killStreak,
+                    totalXpEarned = h.totalXpEarned,
+                    totalGoldEarned = Mathf.RoundToInt(h.totalGoldEarned),
+                    monsterKills = h.monsterKills,
+                    damageDealtToHeroes = h.damageDealtToHeroes,
+                    damageDealtTotal = h.damageDealtTotal,
+                    damageReceived = h.damageReceived,
+                    healingDone = h.healingDone,
+                    towersDestroyed = h.towersDestroyed,
+                    objectivesCaptured = h.objectivesCaptured,
                     recallProgress = (h.phase == LanePhase.Recalling && h.phaseDuration > 0.01f) ? 1f - Mathf.Clamp01(h.phaseTimer / h.phaseDuration) : 0f,
                     inFountain = map.IsInFountain(h.team, h.motor.Position),
                     canUndoShop = h.shopUndoStack.Count > 0 && (h.phase == LanePhase.Dead || map.IsInFountain(h.team, h.motor.Position)),
@@ -3338,7 +3415,9 @@ namespace Moba.LaneSlice
                     hp = t.hp,
                     maxHp = t.maxHp,
                     alive = t.alive,
-                    attackRange = t.attackRange > 0f ? t.attackRange : tuning.towerAttackRange,
+                    attackRange = (t.structureKind == LaneStructureKind.Barracks || t.structureKind == LaneStructureKind.Core)
+                        ? 0f
+                        : (t.attackRange > 0f ? t.attackRange : tuning.towerAttackRange),
                     targetKind = (int)t.targetKind,
                     targetId = t.targetId,
                     fireCooldown = t.fireCooldown,
@@ -3650,6 +3729,18 @@ namespace Moba.LaneSlice
             h.hp = Mathf.Clamp(hpAmount, 1f, h.maxHp);
         }
 
+        public void SetStructureHpForTest(int structureId, float hpAmount)
+        {
+            for (int i = 0; i < towers.Count; i++)
+            {
+                if (towers[i].id == structureId && towers[i].alive)
+                {
+                    towers[i].hp = Mathf.Clamp(hpAmount, 1f, towers[i].maxHp);
+                    return;
+                }
+            }
+        }
+
         public void SetHeroCombatModifiersForTest(int actorHeroId, float abilityFlatMs = 0f, float tenacity = 0f, float lifesteal = 0f, float shieldHp = 0f, float shieldTimer = 0f, float invulnTimer = 0f, float rootTimer = 0f, float silenceTimer = 0f, bool unstoppable = false)
         {
             HeroState h = FindHeroById(actorHeroId);
@@ -3756,6 +3847,50 @@ namespace Moba.LaneSlice
                 : (slot == LaneAbilitySlot.W ? h.rankW
                 : (slot == LaneAbilitySlot.E ? h.rankE : h.rankR));
             return TryConsumeResourceSpec(h, spec, Mathf.Max(1, rank), out _);
+        }
+
+        public HeroMatchStats[] CollectMatchStats()
+        {
+            var stats = new HeroMatchStats[heroes.Count];
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                HeroState h = heroes[i];
+                var itemsCopy = new int[LaneItems.MaxSlots];
+                Array.Copy(h.items, itemsCopy, LaneItems.MaxSlots);
+                stats[i] = new HeroMatchStats
+                {
+                    actorHeroId = h.id,
+                    team = h.team,
+                    heroId = h.heroId,
+                    level = h.level,
+                    kills = h.kills,
+                    deaths = h.deaths,
+                    assists = h.assists,
+                    creepScore = h.creepScore,
+                    monsterKills = h.monsterKills,
+                    currentGold = Mathf.FloorToInt(h.goldExact),
+                    totalGoldEarned = Mathf.RoundToInt(h.totalGoldEarned),
+                    totalXpEarned = h.totalXpEarned,
+                    starterItemId = h.starterItemId,
+                    completedItemIds = itemsCopy,
+                    damageDealtToHeroes = h.damageDealtToHeroes,
+                    damageDealtTotal = h.damageDealtTotal,
+                    damageReceived = h.damageReceived,
+                    healingDone = h.healingDone,
+                    towersDestroyed = h.towersDestroyed,
+                    objectivesCaptured = h.objectivesCaptured,
+                    castsQ = h.castsQ,
+                    castsW = h.castsW,
+                    castsE = h.castsE,
+                    castsR = h.castsR,
+                    timingChecksPassed = h.timingChecksPassed,
+                    timingChecksFailed = h.timingChecksFailed,
+                    allPassiveAwakenings = h.allPassiveAwakenings,
+                    bombsPlanted = h.bombsPlanted,
+                    bombsDetonated = h.bombsDetonated,
+                };
+            }
+            return stats;
         }
 
         private void EmitInsufficientManaFeedback(HeroState h)

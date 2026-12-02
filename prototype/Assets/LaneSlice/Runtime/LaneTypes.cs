@@ -1141,6 +1141,15 @@ namespace Moba.LaneSlice
         // Stage D Progression, Recall & Shop Undo telemetry
         public int assists;
         public int killStreak;
+        public float totalXpEarned;
+        public int totalGoldEarned;
+        public int monsterKills;
+        public float damageDealtToHeroes;
+        public float damageDealtTotal;
+        public float damageReceived;
+        public float healingDone;
+        public int towersDestroyed;
+        public int objectivesCaptured;
         public float recallProgress;
         public bool inFountain;
         public bool canUndoShop;
@@ -1538,6 +1547,13 @@ namespace Moba.LaneSlice
         Bot = 1,
     }
 
+    public enum SpectatorVisionMode : byte
+    {
+        Omniscient = 0,
+        BlueTeam = 1,
+        RedTeam = 2,
+    }
+
     [Serializable]
     public sealed class MatchRosterSlot
     {
@@ -1550,6 +1566,7 @@ namespace Moba.LaneSlice
         public string displayName;
         public BotRole assignedRole = BotRole.Auto;
         public BotDifficulty botDifficulty = BotDifficulty.Advanced;
+        public BotBrainKind brainKind = BotBrainKind.V050;
     }
 
     [Serializable]
@@ -1559,5 +1576,41 @@ namespace Moba.LaneSlice
         public LaneTuning tuning;
         public List<MatchRosterSlot> slots = new List<MatchRosterSlot>();
         public int assignedActorHeroId;
+        public int matchSeed = 1001;
+        public bool botPersonalityVariation = true;
+    }
+
+    [Serializable]
+    public sealed class HeroMatchStats
+    {
+        public int actorHeroId;
+        public LaneTeam team;
+        public LaneHeroId heroId;
+        public int level;
+        public int kills;
+        public int deaths;
+        public int assists;
+        public int creepScore;
+        public int monsterKills;
+        public int currentGold;
+        public int totalGoldEarned;
+        public float totalXpEarned;
+        public int starterItemId;
+        public int[] completedItemIds = new int[LaneItems.MaxSlots];
+        public float damageDealtToHeroes;
+        public float damageDealtTotal;
+        public float damageReceived;
+        public float healingDone;
+        public int towersDestroyed;
+        public int objectivesCaptured;
+        public int castsQ;
+        public int castsW;
+        public int castsE;
+        public int castsR;
+        public int timingChecksPassed;
+        public int timingChecksFailed;
+        public int allPassiveAwakenings;
+        public int bombsPlanted;
+        public int bombsDetonated;
     }
 }

@@ -457,9 +457,9 @@ namespace Moba.LaneSlice
             {
                 HeroSnap h = snap.heroes[i];
                 totalCs += h.creepScore;
-                totalXp += h.xp;
+                totalXp += h.totalXpEarned > 0f ? h.totalXpEarned : h.xp;
                 if (h.starterItemId != 0) starterCount++;
-                if (h.xp > 0f || h.level > 1) activeHeroesWithXp++;
+                if (h.totalXpEarned > 0f || h.xp > 0f || h.level > 1) activeHeroesWithXp++;
             }
             for (int i = 0; i < bots.Count; i++)
             {

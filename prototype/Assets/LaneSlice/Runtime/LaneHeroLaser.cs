@@ -248,6 +248,7 @@ namespace Moba.LaneSlice
             h.laserQHitIds.Clear();
             h.cdQ = ApplyRankedCdr(h, tuning.laserQCooldown, 0.7f, h.rankQ);
             h.maxCdQ = h.cdQ;
+            RecordAbilityCast(h, LaneAbilitySlot.Q);
             OnHeroCastAbilityForCurse(h, false);
         }
 
@@ -328,7 +329,7 @@ namespace Moba.LaneSlice
             if (h.laserQKillCount >= 2)
             {
                 float bonus = (h.laserQKillCount - 1) * tuning.laserQMultiKillBonusGold;
-                h.goldExact += bonus;
+                AddGold(h, bonus);
                 PushEvent(LaneEventKind.LaserGoldBonus, h.team, killPos, Vector2.up, 1.0f, bonus,
                     $"+{Mathf.RoundToInt(bonus)}g BEAM!");
             }
@@ -373,6 +374,7 @@ namespace Moba.LaneSlice
 
             h.cdW = ApplyRankedCdr(h, tuning.laserWCooldown, 0.7f, h.rankW);
             h.maxCdW = h.cdW;
+            RecordAbilityCast(h, LaneAbilitySlot.W);
             OnHeroCastAbilityForCurse(h, false);
 
             var hitCounts = new Dictionary<int, int>();
@@ -479,6 +481,7 @@ namespace Moba.LaneSlice
 
             h.cdE = ApplyRankedCdr(h, tuning.laserECooldown, 0.9f, h.rankE);
             h.maxCdE = h.cdE;
+            RecordAbilityCast(h, LaneAbilitySlot.E);
             OnHeroCastAbilityForCurse(h, false);
         }
 
@@ -529,6 +532,7 @@ namespace Moba.LaneSlice
             h.laserRProcAccum = 0f;
             h.cdR = ApplyRankedCdr(h, tuning.laserRCooldown, 4f, h.rankR);
             h.maxCdR = h.cdR;
+            RecordAbilityCast(h, LaneAbilitySlot.R);
             OnHeroCastAbilityForCurse(h, false);
         }
 

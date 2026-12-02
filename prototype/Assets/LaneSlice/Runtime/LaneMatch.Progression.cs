@@ -174,7 +174,7 @@ namespace Moba.LaneSlice
                 if (creditedKiller)
                 {
                     killer.kills++;
-                    killer.goldExact += tuning.heroKillGold;
+                    AddGold(killer, tuning.heroKillGold);
                     GrantHeroXp(killer, tuning.heroKillXp);
                     OnHeroTakedownParticipant(killer, victim, isKill: true);
                 }
@@ -237,7 +237,7 @@ namespace Moba.LaneSlice
                 resolvedKiller.kills++;
                 resolvedKiller.killStreak++;
                 resolvedKiller.deathStreak = 0;
-                resolvedKiller.goldExact += killBounty;
+                AddGold(resolvedKiller, killBounty);
                 GrantHeroXp(resolvedKiller, killXp);
                 OnHeroTakedownParticipant(resolvedKiller, victim, isKill: true);
             }
@@ -275,7 +275,7 @@ namespace Moba.LaneSlice
                 for (int i = 0; i < assisters.Count; i++)
                 {
                     assisters[i].assists++;
-                    assisters[i].goldExact += assistGoldEach;
+                    AddGold(assisters[i], assistGoldEach);
                     GrantHeroXp(assisters[i], assistXpEach);
                     OnHeroTakedownParticipant(assisters[i], victim, isKill: false);
                 }

@@ -1,4 +1,4 @@
-# Sixteen Hero Concepts — User-Authored Mechanics
+# Seventeen Hero Concepts — User-Authored Mechanics
 
 These are **working transcriptions of Luís's hero designs**. Each kit records the mechanics he described and flags tentative numbers and open questions. Design feedback appears at the end.
 
@@ -580,6 +580,29 @@ Acquired abilities fill slots in acquisition order (all default bindings compati
 
 ---
 
+## 17. The Killer *(Temporary Working Name)*
+
+*Status: Documented concept for future roster — **do not implement yet.** Immediate priority remains playtesting, polishing, and rebalancing `v0.5.0`. Approved mechanics, controls, visibility/revelation rules, corpse/hook resolution rules, and attribute scaling curve families are preserved; all numerical values, timings, cooldowns, and probabilities remain Experimental / Provisional. Complete canonical specification: [`docs/19_HERO_17_THE_KILLER_SPEC.md`](19_HERO_17_THE_KILLER_SPEC.md).*
+
+### Core concept, controls & resources
+- **Identity:** First-person, **WASD-controlled** melee pursuit hero inspired by survival-horror killer gameplay (`Dead by Daylight`-style pursuit, territorial preparation, carrying fallen enemies, and permanent progression via successful hookings), using an original audio/visual identity and interacting naturally with shared MOBA systems (attributes w/ zero universal bonuses, items, gold/XP, CC, FoW, and structures) with no forced role restriction.
+- **Resource model:** Entirely **resourceless** (zero Mana); constrained by cooldowns, preparation/windup animations, positioning, directional commitment, and establishing hooks. Slow natural AS with threatening individual strikes.
+- **Controls (FPS movement + Twin-Stick Shooter Roguelike bindings, no sprint):** `WASD` move, `Mouse` look/aim, `Space` jump, `Ctrl` crouch, `LMB` **Machete** attack, `RMB` **Q — Hatchet Throw**, `Shift` **W — Bear Trap**, `Q` **E — Relentless Charge**, `E` **R — The Hook** (UI must distinguish conceptual `Q/W/E/R` slots from physical bindings). While **carrying a victim**: `LMB`/offense disabled, `RMB` contextually attaches victim to nearby available hook, `E` voluntarily drops victim without R CD, legal movement stays enabled.
+
+### Kit summary
+- **Passive — The Endless Hunt (4 independent components):**
+  1. **Directional visibility:** Top-down enemy heroes require normal personal vision AND Killer within their character's physical forward-facing FOV (`~120–150°` exp., fixed angle, **strictly personal** — not team-shared); lane minions, jungle monsters, summons, and defensive structures also require facing Killer (explicit facing/turning/aggro rules for stationary towers); enemy FPS heroes keep normal FPS sightlines. Invisibility detection (e.g., Sentry Wards) enables **team vision sharing only while ≥1 allied unit sees him directionally**; Machete / `E` melee hero damage grants temporary **personal reveal** to that victim (`~2s` exp., `Q`/`W` excluded, does not satisfy team-sharing prerequisite).
+  2. **Aura reading:** `360°` through-wall/FoW first-person enemy hero silhouettes (position/movement only, personal only, zero cost/CD, zero stack scaling); detection radius = **Base + Bounded diminishing `INT`**.
+  3. **Pursuit damage reduction:** Active when ≥`1` living enemy hero is inside fixed range + forward cone (`~90°` exp.), OR **continuously while carrying**; reduces incoming damage from all directions/sources; **Base + Bounded diminishing Hook Stacks** (`15% + 30% × H / (H + 20)` exp.).
+  4. **Permanent hook progression (`H`):** `+1` uncapped permanent stack per successful hooking (persists across death & hook loss); **Linear** bonus physical dmg on Machete/`Q`/`W`/`E` (`+5`/`+4`/`+2`/`+10` exp.) + **Bounded diminishing** Pursuit DR; zero direct scaling on `R`, hook durability, penalties, skill checks, aura range, or CC durations.
+- **Basic Attack — Machete (`LMB`):** Weighty first-person melee swing hitting first eligible enemy only (no cleave; eligible on-hit & structure hits); **Physical** (`AD + Linear H`); Global `EffAS` speed; Fixed reach; **Bounded diminishing `STR`** swing width.
+- **Q — Hatchet Throw (`RMB`):** Hold to prepare (move slower; holdable once charged) & throw toward crosshair; first eligible unit takes **Physical** dmg (`rank base + Linear AD + Linear H`) + **Slow** (`rank base + Bounded STR` %, `Linear STR` dur); charge + **Bounded `AGI`** increase projectile speed (never dmg/slow); **Bounded `AGI`** prep speed; Fixed max range; Rank + `AH` CD.
+- **W — Bear Trap (`Shift`):** Visible mechanical ground trap (unlimited simultaneous, bounded by `Linear INT` lifetime / `Bounded AGI` place speed / Rank + `AH` CD); secondary **Physical** dmg (`rank base + Linear AD + Linear H`) + primary **Root** (`rank base + Bounded STR` dur) w/ fixed-difficulty timing skill check (~`1s` escape pass vs `~3s` full fail exp.).
+- **E — Relentless Charge (`Q`):** Stationary fixed windup (free aim, interruptible by hard CC — **not** unstoppable) → locked straight-line rush (**Bounded `AGI`** speed, fixed distance/width) stopping on first enemy unit (**Physical** dmg: `rank base + Linear AD + Linear H`) or terrain collision; Rank + `AH` CD.
+- **R — The Hook (`E`, Lvl `6`+):** Unlimited permanent hero-destructible non-blocking hooks (**Linear `STR`** HP, **Bounded `AGI`** build/pickup speed, fixed Armor/MR, no vision/attacks, ignored by creeps/monsters, persists through Killer death; restricted from fountains/walls/trees/structures). Construction & body pickup share `R` CD (`90/75/60/45s` exp. + `AH`). Takedown (kill/assist) w/ `R` unlocked & ≥`1` hook leaves corpse until respawn → pick up (carry penalty mitigated by **Bounded `STR`**, fixed periodic escape timing checks rising w/ carry time `min(100%, 10%+4%/s)` exp. persisting across drops) → `RMB` attach starts equal fixed initial death extension + forgiving rescue window (`15s` exp., `~5` checks every `~3s`) → ally hook destruction rescues keeping initial extension only; check fail or window expiry awards `+1` stack, bonus gold (`50/75/100/125g` exp.), additional extension (`+5/10/15/20s` exp.), removes body, and temporarily exhausts hook (`90s` exp.). See [`docs/19_HERO_17_THE_KILLER_SPEC.md`](19_HERO_17_THE_KILLER_SPEC.md).
+
+---
+
 ## Design feedback (non-canonical)
 
 - Luís: orb denial, W/E interaction and escalating R are standouts; avoid overwhelming raw amplification.
@@ -595,3 +618,4 @@ Acquired abilities fill slots in acquisition order (all default bindings compati
 - Mr. Random & Twin-Stick Shooter Roguelike: complementary roguelike pillars separated cleanly by pre-match full-kit roll (Mr. Random) vs. level-by-level acquisition + WASD/cursor control (Twin-Stick); our context-aware control profiles and data-driven ability cards are designed to accommodate both without rewriting shared input systems.
 - Mr. Random: high-replayability roguelike-style kit concept; needs strict per-slot power-budget constraints and readable auto-generated tooltips/telegraphs so opponents aren't blindsided by illegible spells.
 - FPS (Hero 16): bold genre-crossing first-person shooter concept with high tactical identity (`64` permanent pre-match loadouts, deliberate FF/ammo/reload risk, private Sniper scope FoW); preserve every asymmetric tradeoff via live playtesting and model its `WASD`/`1..4`/`Ctrl`/`Space` inputs inside a dedicated mutually exclusive `ControlContext` later rather than warping conventional top-down heroes.
+- The Killer (Hero 17): standout asymmetric horror-pursuit kit pairing directional personal visibility, sentry-shared detection gating, spatial audio cues without an artificial terror soundtrack, and high-risk corpse-to-hook infrastructure gameplay; per-observer directional visibility & stationary-tower facing must be architected cleanly across snapshot/bot/spectator/net layers when implemented in a future milestone after `v0.5.0` playtesting.

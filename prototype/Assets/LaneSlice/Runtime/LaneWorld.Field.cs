@@ -89,6 +89,10 @@ namespace Moba.LaneSlice
             envRootObj.transform.SetParent(root, false);
             envRootObj.transform.localPosition = worldOffset;
 
+            Vector2[] floorPts = (data.floorBoundary != null && data.floorBoundary.Length >= 3)
+                ? LaneMapDefinition.ToVectorArray(data.floorBoundary)
+                : null;
+
             // 1. Heightfield terrain mesh (2x decimated for crisp performance and 16-bit vertex safety)
             ElevationGridDto eg = data.elevationGrid;
             if (eg != null && eg.values != null && eg.w >= 4 && eg.h >= 4)
@@ -118,13 +122,19 @@ namespace Moba.LaneSlice
                     for (int c = 0; c < cols; c++)
                     {
                         float vx = Mathf.Lerp(xMin, xMax, c / Mathf.Max(1f, cols - 1f));
-                        float hVal = map.SampleElevation(new Vector2(vx, vz));
+                        Vector2 v2 = new Vector2(vx, vz);
+                        bool inFloor = floorPts == null || IsPointInPolygon(v2, floorPts);
+                        float hVal = inFloor ? map.SampleElevation(v2) : -1.60f;
                         int idx = r * cols + c;
                         verts[idx] = new Vector3(vx, hVal, vz);
                         norms[idx] = Vector3.up;
 
                         Color vc;
-                        if (hVal < -0.25f)
+                        if (!inFloor)
+                        {
+                            vc = voidCol;
+                        }
+                        else if (hVal < -0.25f)
                         {
                             float t = Mathf.InverseLerp(-0.75f, -0.15f, hVal);
                             vc = Color.Lerp(riverBedCol, forestCol, t);
@@ -176,18 +186,37 @@ namespace Moba.LaneSlice
                 terrainObj.AddComponent<MeshRenderer>().sharedMaterial = vertexMat;
             }
 
-            // 2. River water surface sitting cleanly inside sunken -0.75u river channel
+            // 2. River water surface clipped cleanly to data.river polygon (prevents bleeding into floor/plazas)
             float waterY = (data.elevationConfig != null ? data.elevationConfig.riverElevation : -0.75f) + 0.36f;
-            float rx = map.HalfLength + 2f;
-            float rz = map.HalfWidth + 2f;
             var waterGeo = new DuelGeometry();
             Color waterCol = new Color(0.13f, 0.44f, 0.60f, 0.78f);
-            waterGeo.Quad(
-                new Vector3(-rx, waterY, -rz),
-                new Vector3(-rx, waterY, rz),
-                new Vector3(rx, waterY, rz),
-                new Vector3(rx, waterY, -rz),
-                Vector3.up, waterCol);
+            if (data.river != null && data.river.Length >= 3)
+            {
+                Vector2[] riverPts = LaneMapDefinition.ToVectorArray(data.river);
+                List<int> rTris = EarClipTriangulate(riverPts);
+                for (int i = 0; i < rTris.Count; i += 3)
+                {
+                    Vector2 p0 = riverPts[rTris[i]];
+                    Vector2 p1 = riverPts[rTris[i + 1]];
+                    Vector2 p2 = riverPts[rTris[i + 2]];
+                    waterGeo.Face(
+                        new Vector3(p0.x, waterY, p0.y),
+                        new Vector3(p1.x, waterY, p1.y),
+                        new Vector3(p2.x, waterY, p2.y),
+                        Vector3.up, waterCol);
+                }
+            }
+            else
+            {
+                float rx = map.HalfLength + 2f;
+                float rz = map.HalfWidth + 2f;
+                waterGeo.Quad(
+                    new Vector3(-rx, waterY, -rz),
+                    new Vector3(-rx, waterY, rz),
+                    new Vector3(rx, waterY, rz),
+                    new Vector3(rx, waterY, -rz),
+                    Vector3.up, waterCol);
+            }
             Mesh waterMesh = waterGeo.Bake("SylvanRiverWater");
             ownedMeshes.Add(waterMesh);
             var waterMat = new Material(spritesDefaultShader);
@@ -200,7 +229,7 @@ namespace Moba.LaneSlice
             waterMr.sharedMaterial = waterMat;
             waterMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 
-            // 3. Static props mesh: Lane ribbons, extruded cliff walls, fountains, objective rims
+            // 3. Static props mesh: Conforming plazas, mitered lane ribbons, extruded cliff walls, fountains, objective rims
             var propsGeo = new DuelGeometry();
 
             if (data.bases != null)
@@ -210,8 +239,7 @@ namespace Moba.LaneSlice
                 {
                     BaseSpecDto b = data.bases[bi];
                     Vector2 c = b.core.ToVec2();
-                    float cy = map.SampleElevation(c);
-                    propsGeo.Oval(new Vector3(c.x, cy + 0.028f, c.y), new Vector3(19.0f, 0f, 19.0f), 28, plazaCol);
+                    AddConformingDisc(propsGeo, c, 15.5f, 3, 28, floorPts, map, plazaCol, 0.028f);
                 }
             }
 
@@ -293,30 +321,34 @@ namespace Moba.LaneSlice
             propsObj.AddComponent<MeshFilter>().sharedMesh = propsMesh;
             propsObj.AddComponent<MeshRenderer>().sharedMaterial = vertexMat;
 
-            // 4. Bushes (37 foliage patches rendered slightly translucent)
+            // 4. Grounded lit low-poly 3D bushes (base footprint matches authoritative polygon; 3D foliage inset inside)
             if (map.NavGrid != null && map.NavGrid.Bushes.Count > 0)
             {
                 var bushGeo = new DuelGeometry();
-                Color bushCol = new Color(0.14f, 0.48f, 0.20f, 0.82f);
+                Color footprintCol = new Color(0.08f, 0.24f, 0.10f);
+                Color tuftBaseCol = new Color(0.11f, 0.36f, 0.15f);
+                Color tuftMidCol = new Color(0.16f, 0.49f, 0.19f);
+                Color tuftTopCol = new Color(0.22f, 0.58f, 0.23f);
+
                 IReadOnlyList<DynamicBushState> bushes = map.NavGrid.Bushes;
                 for (int bi = 0; bi < bushes.Count; bi++)
                 {
-                    AddFlatPolygon(bushGeo, bushes[bi].polygon, map, bushCol, 0.09f);
+                    DynamicBushState b = bushes[bi];
+                    AddFlatPolygon(bushGeo, b.polygon, map, footprintCol, 0.045f);
+                    AddBushFoliage3D(bushGeo, bi, b, map, tuftBaseCol, tuftMidCol, tuftTopCol);
                 }
+
                 Mesh bushMesh = bushGeo.Bake("SylvanBushesMesh");
                 ownedMeshes.Add(bushMesh);
-                var bushMat = new Material(spritesDefaultShader);
-                bushMat.color = new Color(1f, 1f, 1f, 0.80f);
-                ownedMaterials.Add(bushMat);
                 var bushObj = new GameObject("SylvanBushes");
                 bushObj.transform.SetParent(envRootObj.transform, false);
                 bushObj.AddComponent<MeshFilter>().sharedMesh = bushMesh;
                 var bushMr = bushObj.AddComponent<MeshRenderer>();
-                bushMr.sharedMaterial = bushMat;
+                bushMr.sharedMaterial = vertexMat;
                 bushMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
 
-            // 5. Dynamic destructible & regrowing trees (244 trees sharing 2 GPU meshes)
+            // 5. Dynamic destructible & regrowing trees (shared GPU meshes: standard green vs cuttable autumn-gold)
             if (map.NavGrid != null && map.NavGrid.Trees.Count > 0)
             {
                 EnsureSylvanTreeMeshes();
@@ -330,7 +362,7 @@ namespace Moba.LaneSlice
                     goAlive.transform.localPosition = new Vector3(tr.pos.x, ty, tr.pos.y);
                     float s = tr.visualRadius / 0.80f;
                     goAlive.transform.localScale = new Vector3(s, 0.9f + (i % 3) * 0.12f, s);
-                    goAlive.AddComponent<MeshFilter>().sharedMesh = sylvanTreeAliveMesh;
+                    goAlive.AddComponent<MeshFilter>().sharedMesh = tr.cuttableShortcut ? sylvanTreeCuttableMesh : sylvanTreeAliveMesh;
                     goAlive.AddComponent<MeshRenderer>().sharedMaterial = vertexMat;
 
                     var goStump = new GameObject($"TreeStump_{tr.id}");
@@ -356,9 +388,16 @@ namespace Moba.LaneSlice
             if (sylvanTreeAliveMesh == null)
             {
                 var geo = new DuelGeometry();
-                AddPineTree(geo, Vector3.zero, 0.05f);
+                AddPineTree(geo, Vector3.zero, 0.05f, cuttable: false);
                 sylvanTreeAliveMesh = geo.Bake("SylvanTreeAlive");
                 ownedMeshes.Add(sylvanTreeAliveMesh);
+            }
+            if (sylvanTreeCuttableMesh == null)
+            {
+                var cGeo = new DuelGeometry();
+                AddPineTree(cGeo, Vector3.zero, 0.05f, cuttable: true);
+                sylvanTreeCuttableMesh = cGeo.Bake("SylvanTreeCuttable");
+                ownedMeshes.Add(sylvanTreeCuttableMesh);
             }
             if (sylvanTreeStumpMesh == null)
             {
@@ -371,19 +410,66 @@ namespace Moba.LaneSlice
 
         private static void AddRibbon(DuelGeometry geo, Vec2Dto[] pts, float halfWidth, LaneMap map, Color col, float yLift)
         {
-            for (int i = 0; i < pts.Length - 1; i++)
+            var raw = new List<Vector2>(pts.Length);
+            for (int i = 0; i < pts.Length; i++)
             {
-                Vector2 a = pts[i].ToVec2();
-                Vector2 b = pts[i + 1].ToVec2();
-                Vector2 dir = b - a;
-                float len = dir.magnitude;
-                if (len < 0.05f) continue;
-                Vector2 perp = new Vector2(-dir.y, dir.x) / len * halfWidth;
+                Vector2 p = pts[i].ToVec2();
+                if (raw.Count == 0 || (p - raw[raw.Count - 1]).sqrMagnitude > 0.0025f)
+                {
+                    raw.Add(p);
+                }
+            }
+            if (raw.Count < 2) return;
 
-                Vector2 aL = a + perp;
-                Vector2 aR = a - perp;
-                Vector2 bR = b - perp;
-                Vector2 bL = b + perp;
+            var sub = new List<Vector2>(raw.Count * 3);
+            for (int i = 0; i < raw.Count - 1; i++)
+            {
+                Vector2 a = raw[i];
+                Vector2 b = raw[i + 1];
+                float len = (b - a).magnitude;
+                int steps = Mathf.Max(1, Mathf.CeilToInt(len / 3.0f));
+                for (int s = 0; s < steps; s++)
+                {
+                    sub.Add(Vector2.Lerp(a, b, (float)s / steps));
+                }
+            }
+            sub.Add(raw[raw.Count - 1]);
+
+            var leftPts = new Vector2[sub.Count];
+            var rightPts = new Vector2[sub.Count];
+            for (int i = 0; i < sub.Count; i++)
+            {
+                Vector2 nPrev = Vector2.zero;
+                Vector2 nNext = Vector2.zero;
+                if (i > 0)
+                {
+                    Vector2 d0 = (sub[i] - sub[i - 1]).normalized;
+                    nPrev = new Vector2(-d0.y, d0.x);
+                }
+                if (i < sub.Count - 1)
+                {
+                    Vector2 d1 = (sub[i + 1] - sub[i]).normalized;
+                    nNext = new Vector2(-d1.y, d1.x);
+                }
+                if (i == 0) nPrev = nNext;
+                if (i == sub.Count - 1) nNext = nPrev;
+
+                Vector2 miterDir = nPrev + nNext;
+                if (miterDir.sqrMagnitude < 1e-5f) miterDir = nNext;
+                else miterDir.Normalize();
+
+                float dot = Mathf.Max(0.6f, Vector2.Dot(miterDir, nNext));
+                float miterLen = Mathf.Min(halfWidth * 1.6f, halfWidth / dot);
+                leftPts[i] = sub[i] + miterDir * miterLen;
+                rightPts[i] = sub[i] - miterDir * miterLen;
+            }
+
+            for (int i = 0; i < sub.Count - 1; i++)
+            {
+                Vector2 aL = leftPts[i];
+                Vector2 aR = rightPts[i];
+                Vector2 bR = rightPts[i + 1];
+                Vector2 bL = leftPts[i + 1];
 
                 float yaL = map.SampleElevation(aL) + yLift;
                 float yaR = map.SampleElevation(aR) + yLift;
@@ -397,6 +483,148 @@ namespace Moba.LaneSlice
                     new Vector3(aR.x, yaR, aR.y),
                     Vector3.up, col);
             }
+        }
+
+        private static void AddConformingDisc(DuelGeometry geo, Vector2 center, float radius, int rings, int sectors,
+            Vector2[] floorPts, LaneMap map, Color col, float yLift)
+        {
+            var ringVerts = new Vector2[rings, sectors];
+            for (int r = 1; r <= rings; r++)
+            {
+                float rad = radius * r / rings;
+                for (int s = 0; s < sectors; s++)
+                {
+                    float ang = s * 2f * Mathf.PI / sectors;
+                    Vector2 p = center + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * rad;
+                    if (floorPts != null && !IsPointInPolygon(p, floorPts))
+                    {
+                        float lo = 0f, hi = 1f;
+                        for (int k = 0; k < 10; k++)
+                        {
+                            float mid = 0.5f * (lo + hi);
+                            Vector2 probe = Vector2.Lerp(center, p, mid);
+                            if (IsPointInPolygon(probe, floorPts)) lo = mid;
+                            else hi = mid;
+                        }
+                        p = Vector2.Lerp(center, p, Mathf.Max(0f, lo - 0.015f));
+                    }
+                    ringVerts[r - 1, s] = p;
+                }
+            }
+
+            Vector3 cPos = new Vector3(center.x, map.SampleElevation(center) + yLift, center.y);
+            for (int s = 0; s < sectors; s++)
+            {
+                int sNext = (s + 1) % sectors;
+                Vector2 p0 = ringVerts[0, s];
+                Vector2 p1 = ringVerts[0, sNext];
+                geo.Face(
+                    cPos,
+                    new Vector3(p0.x, map.SampleElevation(p0) + yLift, p0.y),
+                    new Vector3(p1.x, map.SampleElevation(p1) + yLift, p1.y),
+                    Vector3.up, col);
+
+                for (int r = 1; r < rings; r++)
+                {
+                    Vector2 i0 = ringVerts[r - 1, s];
+                    Vector2 i1 = ringVerts[r - 1, sNext];
+                    Vector2 o1 = ringVerts[r, sNext];
+                    Vector2 o0 = ringVerts[r, s];
+                    geo.Quad(
+                        new Vector3(i0.x, map.SampleElevation(i0) + yLift, i0.y),
+                        new Vector3(o0.x, map.SampleElevation(o0) + yLift, o0.y),
+                        new Vector3(o1.x, map.SampleElevation(o1) + yLift, o1.y),
+                        new Vector3(i1.x, map.SampleElevation(i1) + yLift, i1.y),
+                        Vector3.up, col);
+                }
+            }
+        }
+
+        private static void AddBushFoliage3D(DuelGeometry geo, int bushIdx, DynamicBushState bush, LaneMap map,
+            Color baseCol, Color midCol, Color topCol)
+        {
+            if (bush.polygon == null || bush.polygon.Length < 3) return;
+            const float step = 0.85f;
+            float minX = bush.bounds.xMin + 0.30f;
+            float maxX = bush.bounds.xMax - 0.30f;
+            float minY = bush.bounds.yMin + 0.30f;
+            float maxY = bush.bounds.yMax - 0.30f;
+
+            int tufts = 0;
+            int cellIdx = 0;
+            for (float x = minX; x <= maxX; x += step)
+            {
+                for (float y = minY; y <= maxY; y += step)
+                {
+                    cellIdx++;
+                    uint h = (uint)((bushIdx + 1) * 73856093 ^ cellIdx * 19349663);
+                    float jx = (((h & 255u) / 255f) - 0.5f) * 0.32f;
+                    float jy = ((((h >> 8) & 255u) / 255f) - 0.5f) * 0.32f;
+                    Vector2 pt = new Vector2(x + jx, y + jy);
+                    if (!IsPointInPolygon(pt, bush.polygon)) continue;
+                    if (PointToPolygonEdgeDist(pt, bush.polygon) < 0.30f) continue;
+
+                    float fH = ((h >> 16) & 255u) / 255f;
+                    float fR = ((h >> 24) & 255u) / 255f;
+                    EmitBushTuft(geo, pt, map.SampleElevation(pt), 0.72f + fH * 0.33f, 0.34f + fR * 0.12f,
+                        (h & 7u) * 0.4f, baseCol, (tufts & 1) == 0 ? midCol : topCol);
+                    tufts++;
+                }
+            }
+
+            if (tufts == 0)
+            {
+                Vector2 cent = Vector2.zero;
+                for (int i = 0; i < bush.polygon.Length; i++) cent += bush.polygon[i];
+                cent /= bush.polygon.Length;
+                if (!IsPointInPolygon(cent, bush.polygon)) cent = bush.bounds.center;
+                EmitBushTuft(geo, cent, map.SampleElevation(cent), 0.85f, 0.38f, 0f, baseCol, midCol);
+            }
+        }
+
+        private static void EmitBushTuft(DuelGeometry geo, Vector2 pt, float groundY, float height, float radius,
+            float rot, Color baseCol, Color crownCol)
+        {
+            Vector3 basePos = new Vector3(pt.x, groundY - 0.04f, pt.y);
+            geo.Column(basePos, height * 0.48f,
+                new Vector2(radius * 0.82f, radius * 0.82f),
+                new Vector2(radius, radius), 6, baseCol, rot);
+            geo.Oval(new Vector3(pt.x, groundY + height * 0.62f, pt.y),
+                new Vector3(radius * 0.94f, height * 0.38f, radius * 0.94f), 6, crownCol);
+        }
+
+        private static bool IsPointInPolygon(Vector2 p, Vector2[] poly)
+        {
+            bool inside = false;
+            int n = poly.Length;
+            for (int i = 0, j = n - 1; i < n; j = i++)
+            {
+                Vector2 a = poly[i];
+                Vector2 b = poly[j];
+                if (((a.y > p.y) != (b.y > p.y)) &&
+                    (p.x < (b.x - a.x) * (p.y - a.y) / ((b.y - a.y) != 0f ? (b.y - a.y) : 1e-6f) + a.x))
+                {
+                    inside = !inside;
+                }
+            }
+            return inside;
+        }
+
+        private static float PointToPolygonEdgeDist(Vector2 p, Vector2[] poly)
+        {
+            float bestSq = float.MaxValue;
+            int n = poly.Length;
+            for (int i = 0; i < n; i++)
+            {
+                Vector2 a = poly[i];
+                Vector2 b = poly[(i + 1) % n];
+                Vector2 ab = b - a;
+                float l2 = ab.sqrMagnitude;
+                float t = l2 > 1e-6f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / l2) : 0f;
+                float sq = (p - (a + t * ab)).sqrMagnitude;
+                if (sq < bestSq) bestSq = sq;
+            }
+            return Mathf.Sqrt(bestSq);
         }
 
         private static void AddFlatPolygon(DuelGeometry geo, Vector2[] pts, LaneMap map, Color col, float yLift)
@@ -421,12 +649,15 @@ namespace Moba.LaneSlice
             if (pts == null || pts.Length < 3) return;
             var pts2D = new Vector2[pts.Length];
             float signedArea = 0f;
-            float baseSum = 0f;
+            float minElev = float.MaxValue;
+            float maxElev = float.MinValue;
             for (int i = 0; i < pts.Length; i++)
             {
                 Vector2 p = pts[i].ToVec2();
                 pts2D[i] = p;
-                baseSum += map.SampleElevation(p);
+                float ev = map.SampleElevation(p);
+                if (ev < minElev) minElev = ev;
+                if (ev > maxElev) maxElev = ev;
             }
             for (int i = 0; i < pts2D.Length; i++)
             {
@@ -435,16 +666,16 @@ namespace Moba.LaneSlice
                 signedArea += a.x * b.y - b.x * a.y;
             }
             bool ccw = signedArea >= 0f;
-            float baseY = Mathf.Max(-0.1f, baseSum / pts.Length);
-            float topY = baseY + height;
+            float skirtY = minElev - 0.70f;
+            float topY = maxElev + height;
             Color topCol = col * 1.12f;
 
             for (int i = 0; i < pts2D.Length; i++)
             {
                 Vector2 p0 = pts2D[i];
                 Vector2 p1 = pts2D[(i + 1) % pts2D.Length];
-                Vector3 b0 = new Vector3(p0.x, baseY - 0.55f, p0.y);
-                Vector3 b1 = new Vector3(p1.x, baseY - 0.55f, p1.y);
+                Vector3 b0 = new Vector3(p0.x, skirtY, p0.y);
+                Vector3 b1 = new Vector3(p1.x, skirtY, p1.y);
                 Vector3 t0 = new Vector3(p0.x, topY, p0.y);
                 Vector3 t1 = new Vector3(p1.x, topY, p1.y);
 
@@ -677,11 +908,11 @@ namespace Moba.LaneSlice
             geo.Quad(b3, b0, t0, t3, Vector3.back, col);
         }
 
-        private static void AddPineTree(DuelGeometry geo, Vector3 center, float scaleOffset)
+        private static void AddPineTree(DuelGeometry geo, Vector3 center, float scaleOffset, bool cuttable = false)
         {
             Color trunk = new Color(0.32f, 0.22f, 0.14f);
-            Color needle1 = new Color(0.16f, 0.38f, 0.20f);
-            Color needle2 = new Color(0.20f, 0.46f, 0.24f);
+            Color needle1 = cuttable ? new Color(0.64f, 0.44f, 0.14f) : new Color(0.16f, 0.38f, 0.20f);
+            Color needle2 = cuttable ? new Color(0.78f, 0.58f, 0.18f) : new Color(0.20f, 0.46f, 0.24f);
             float h = 1f + scaleOffset;
             geo.Column(center, 0.9f * h, new Vector2(0.22f, 0.22f), new Vector2(0.16f, 0.16f), 6, trunk);
             geo.Column(center + Vector3.up * (0.85f * h), 1.1f * h, new Vector2(0.86f, 0.86f), new Vector2(0.25f, 0.25f), 7, needle1);

@@ -234,10 +234,21 @@ namespace Moba.LaneSlice
                     break;
                 }
             }
+            bool allEnemiesDead = view.PublicEnemies.Count > 0;
+            for (int ei = 0; ei < view.PublicEnemies.Count; ei++)
+            {
+                if (view.PublicEnemies[ei].alive)
+                {
+                    allEnemiesDead = false;
+                    break;
+                }
+            }
+            bool pushUnopposed = allEnemiesDead && hpPct >= 0.28f;
+
             bool meaningfulShop = LaneBotBuilds.HasMeaningfulShopTrip(self, buildPlan, view.IsStandardMode);
-            bool hugeGoldBag = !nearExposedCoreOrRax && meaningfulShop && self.gold >= (view.IsStandardMode ? 2400 : 1600) && nearestEnemyDist > 12f;
-            bool bigGoldBag = !nearExposedCoreOrRax && meaningfulShop && self.gold >= (view.IsStandardMode ? 1700 : 1150) && nearestEnemyDist > 12f;
-            if (!inFountain && (hpPct < 0.40f || hugeGoldBag || bigGoldBag || (meaningfulShop && hpPct < 0.82f && nearestEnemyDist > 10f)))
+            bool hugeGoldBag = !pushUnopposed && !nearExposedCoreOrRax && meaningfulShop && self.gold >= (view.IsStandardMode ? 2400 : 1600) && nearestEnemyDist > 12f;
+            bool bigGoldBag = !pushUnopposed && !nearExposedCoreOrRax && meaningfulShop && self.gold >= (view.IsStandardMode ? 1700 : 1150) && nearestEnemyDist > 12f;
+            if (!inFountain && ((!pushUnopposed && hpPct < 0.40f) || hugeGoldBag || bigGoldBag || (!pushUnopposed && meaningfulShop && hpPct < 0.82f && nearestEnemyDist > 10f)))
             {
                 float recallScore = hpPct < 0.36f
                     ? 0.92f
@@ -278,6 +289,7 @@ namespace Moba.LaneSlice
                 {
                     float objScore = (dist < 28f ? 0.72f : 0.44f) * personality.teamCooperation;
                     if (nearbyAllies >= 2 || role == BotRole.AdvancedJungle) objScore += 0.15f;
+                    if (view.Allies.Count <= 1) objScore *= 0.45f;
                     Consider(BotMacroGoalKind.ContestObjective, objScore, objPos, "Mid");
                 }
             }
@@ -416,7 +428,7 @@ namespace Moba.LaneSlice
             else
             {
                 // Lane roles: Farm / Freeze / SlowPush / Push / Siege wave intelligence
-                EvaluateLaneWaveGoals(match, view, self, role, personality, selfPos, homeLane, homeLanePoint, nearestEnemy, nearestEnemyTower,
+                EvaluateLaneWaveGoals(match, view, self, role, personality, selfPos, homeLane, homeLanePoint, nearestEnemy, nearestEnemyTower, allEnemiesDead,
                     out BotMacroGoalKind waveGoal, out float waveScore, out Vector2 wavePos, out int waveTargetId);
                 Consider(waveGoal, waveScore, wavePos, homeLane, waveTargetId);
 
@@ -677,6 +689,7 @@ namespace Moba.LaneSlice
             Vector2 homeLanePoint,
             HeroSnap nearestEnemy,
             BotTowerView nearestEnemyTower,
+            bool allEnemiesDead,
             out BotMacroGoalKind goal,
             out float score,
             out Vector2 targetPos,
@@ -760,6 +773,13 @@ namespace Moba.LaneSlice
             if (enemyMinionsNear > 0)
             {
                 Vector2 cluster = avgEnemyMinion / enemyMinionsNear;
+                if (allEnemiesDead || (view.Allies.Count <= 1 && view.MatchTime >= 600f && nearestEnemy == null))
+                {
+                    goal = BotMacroGoalKind.Push;
+                    score = 0.82f * personality.aggression;
+                    targetPos = cluster;
+                    return;
+                }
                 if (ownMinionsNear >= enemyMinionsNear + 2 && nearestEnemy == null)
                 {
                     goal = BotMacroGoalKind.Push;
@@ -780,7 +800,7 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            bool latePush = view.MatchTime >= 750f || self.level >= 10;
+            bool latePush = allEnemiesDead || view.MatchTime >= 750f || self.level >= 10;
             if (latePush && targetStruct != null && targetStruct.alive && !targetStruct.invulnerable)
             {
                 Vector2 structPos = new Vector2(targetStruct.x, targetStruct.y);
@@ -788,7 +808,7 @@ namespace Moba.LaneSlice
                     ? Vector2.Lerp(furthestAlliedMinion, structPos, 0.35f)
                     : Vector2.Lerp(homeLanePoint, structPos, 0.65f);
                 goal = BotMacroGoalKind.Push;
-                score = 0.68f * personality.aggression;
+                score = (allEnemiesDead ? 0.86f : 0.68f) * personality.aggression;
                 targetPos = pushDest;
                 targetId = targetStruct.id;
                 return;

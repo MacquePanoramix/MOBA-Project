@@ -125,6 +125,7 @@ namespace Moba.LaneSlice
             t.minionMeleeDamage = 16f;
             t.minionRangedDamage = 24f;
             t.minionCatapultDamage = 44f;
+            t.minionMeleeRange = 0.92f;
             t.minionMeleeHpPerMin = 15.0f;
             t.minionRangedHpPerMin = 9.0f;
             t.minionCatapultHpPerMin = 28.0f;

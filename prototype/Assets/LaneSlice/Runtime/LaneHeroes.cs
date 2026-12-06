@@ -720,6 +720,10 @@ namespace Moba.LaneSlice
                     de.paidSoFar += payNow;
                     if (payNow > 0f)
                     {
+                        if (de.attackerTeam != h.team && h.invulnerableTimer <= 0f)
+                        {
+                            CancelRecall(h);
+                        }
                         h.hp = Mathf.Max(0f, h.hp - payNow);
                         if (h.hp <= 0f)
                         {
@@ -813,6 +817,10 @@ namespace Moba.LaneSlice
                 // bypassing Grievous Wounds, resistances, shields, and E Ward; grants Miravel kill credit if lethal.
                 h.netRegenRate = netRegen;
                 h.hp = Mathf.Max(0f, h.hp + netRegen * dt);
+                if (drainSource != null && drainSource.team != h.team && h.invulnerableTimer <= 0f)
+                {
+                    CancelRecall(h);
+                }
                 if (h.heroId == LaneHeroId.AllPassive && h.rankW > 0 && drainSource != null && drainSource.team != h.team && h.invulnerableTimer <= 0f)
                 {
                     OnAllPassiveHeroTookPvpDamage(h);
@@ -1120,6 +1128,15 @@ namespace Moba.LaneSlice
             if (h.heroId == LaneHeroId.BombPlanter && h.bombWActive)
             {
                 EnforceBombWCorridor(h);
+            }
+            else if (!map.IsWalkable(h.motor.Position, BlueMainAlive(), RedMainAlive(), GetHeroExtraBlockedPredicate(h)))
+            {
+                System.Func<Vector2, bool> extra = GetHeroExtraBlockedPredicate(h);
+                Vector2 slid = map.PushOut(h.prevMotorPos, h.motor.Position - h.prevMotorPos, BlueMainAlive(), RedMainAlive(), extra);
+                Vector2 safePos = map.IsWalkable(slid, BlueMainAlive(), RedMainAlive(), extra)
+                    ? slid
+                    : map.NearestWalkable(h.motor.Position, BlueMainAlive(), RedMainAlive(), extra);
+                h.motor.SetPositionPreserveSpeed(safePos);
             }
         }
 

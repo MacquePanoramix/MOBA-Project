@@ -54,6 +54,7 @@ namespace Moba.LaneSlice
         private LaneMap activeMap;
         private GameObject envRootObj;
         private Mesh sylvanTreeAliveMesh;
+        private Mesh sylvanTreeCuttableMesh;
         private Mesh sylvanTreeStumpMesh;
         private readonly List<GameObject> zoneVisuals = new List<GameObject>();
         private readonly List<GameObject> selectionRings = new List<GameObject>();
@@ -126,6 +127,7 @@ namespace Moba.LaneSlice
             public bool windingUp;
             public float attackWindupProgress;
             public float minionSwingTimer;
+            public int lastMinionAttackSeq;
             public MaterialPropertyBlock mpb;
             public Vector3 targetPos;
             public float targetYaw;
@@ -285,6 +287,8 @@ namespace Moba.LaneSlice
                 ownedClips.Add(sfxOgreShockwave);
             }
         }
+
+        public Transform RootTransform => root;
 
         public void SetRootActive(bool active)
         {
@@ -735,10 +739,11 @@ namespace Moba.LaneSlice
                 vis.targetYaw = m.headingDeg;
                 vis.simSpeed = m.speed;
                 vis.scale = m.siegeEmpowered ? 1.24f : (m.empowered ? 1.18f : 1.0f);
-                if (vis.windingUp && !m.windingUp)
+                if (vis.initialized && m.attackSeq != vis.lastMinionAttackSeq)
                 {
                     vis.minionSwingTimer = 0.24f;
                 }
+                vis.lastMinionAttackSeq = m.attackSeq;
                 vis.windingUp = m.windingUp;
                 vis.attackWindupProgress = m.attackWindupProgress;
 
@@ -2258,6 +2263,10 @@ namespace Moba.LaneSlice
                 case LaneEventKind.MajorObjectiveCaptured:
                     c = ev.team == LaneTeam.Blue ? new Color(0.25f, 0.70f, 1f, 0.98f) : new Color(1f, 0.34f, 0.28f, 0.98f);
                     startS = 1.2f; endS = 5.2f; duration = 0.95f;
+                    break;
+                case LaneEventKind.MinionMeleeStrike:
+                    c = new Color(1f, 0.88f, 0.56f, 0.88f);
+                    startS = 0.28f; endS = 0.62f; duration = 0.16f;
                     break;
                 default:
                     c = new Color(0.90f, 0.95f, 1f, 0.72f);

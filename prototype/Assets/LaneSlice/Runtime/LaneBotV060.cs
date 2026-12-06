@@ -41,6 +41,8 @@ namespace Moba.LaneSlice
         private Vector2 lastAttackMoveSent;
         private BotGoalDecision currentDecision;
         private bool hasMacroDecision;
+        private bool wasRecalling;
+        private float recallInterruptRetreatTimer;
 
         // Stuck / nav-loop recovery detector
         private Vector2 stuckAnchorPos;
@@ -106,6 +108,7 @@ namespace Moba.LaneSlice
             }
 
             bool inFountain = match.Map.IsInFountain(team, selfPos);
+            recallInterruptRetreatTimer = Mathf.Max(0f, recallInterruptRetreatTimer - dt);
             if (self.phase == LanePhase.Dead || inFountain)
             {
                 if (view.IsStandardMode && self.starterItemId == 0 && !match.Tuning.outerTowerEndsMatch)
@@ -122,14 +125,22 @@ namespace Moba.LaneSlice
                 hasStuckAnchor = false;
                 stuckAccum = 0f;
                 detourHoldTimer = 0f;
+                wasRecalling = false;
+                recallInterruptRetreatTimer = 0f;
                 return;
             }
+
+            if (wasRecalling && self.phase != LanePhase.Recalling && !inFountain)
+            {
+                recallInterruptRetreatTimer = 3.0f;
+            }
+            wasRecalling = self.phase == LanePhase.Recalling;
 
             if (self.phase == LanePhase.Recalling)
             {
                 hasLastMove = false;
                 hasLastAttackMove = false;
-                if (nearestLocalEnemy != null && nearestEnemyDist < 6.8f)
+                if (LaneBotMechanics.HasImmediateRecallThreat(view, selfPos, nearestLocalEnemy, 6.8f))
                 {
                     SendMoveIfNeeded(match, self, view.OwnFountainPos);
                 }
@@ -355,19 +366,8 @@ namespace Moba.LaneSlice
 
             if (currentDecision.goal == BotMacroGoalKind.Recall)
             {
-                bool towerClear = enemyTower == null || !enemyTower.alive ||
-                    Vector2.Distance(selfPos, new Vector2(enemyTower.x, enemyTower.y)) > enemyTower.attackRange + 1.5f;
-                bool monsterClear = true;
-                for (int mi = 0; mi < view.VisibleMonsters.Count; mi++)
-                {
-                    MonsterSnap mon = view.VisibleMonsters[mi];
-                    if (mon.hp > 0f && Vector2.Distance(selfPos, new Vector2(mon.x, mon.y)) <= 5.5f)
-                    {
-                        monsterClear = false;
-                        break;
-                    }
-                }
-                if (!inFountain && self.phase == LanePhase.Idle && towerClear && monsterClear && (!enemyVisible || enemyDist > 9.5f))
+                if (!inFountain && recallInterruptRetreatTimer <= 0f &&
+                    LaneBotMechanics.IsSafeToChannelRecall(view, self, selfPos, enemyTower, enemyVisible, enemyDist))
                 {
                     SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.Recall });
                     return;
@@ -1265,14 +1265,21 @@ namespace Moba.LaneSlice
             float recoverRemaining = self.phase == LanePhase.Recover ? Mathf.Max(0f, self.phaseTimer) : 0f;
 
             bool hasAlliedSupport = HasAlliedSupportNearWave(view, selfPos, 11.5f);
-            bool holdWave = goal == BotMacroGoalKind.Freeze || (goal == BotMacroGoalKind.Farm && hasAlliedSupport);
+            bool holdWave = goal == BotMacroGoalKind.Freeze || goal == BotMacroGoalKind.Farm;
             bool wantPush = goal == BotMacroGoalKind.Push || goal == BotMacroGoalKind.SlowPush || goal == BotMacroGoalKind.Siege;
 
             MinionSnap bestKillable = null;
             float bestPri = float.MinValue;
-            MinionSnap bestPrep = null;
-            float bestPrepHp = float.MaxValue;
+            MinionSnap bestWaitMinion = null;
+            float bestWaitHp = float.MaxValue;
+            MinionSnap bestPushTarget = null;
+            float bestPushHp = float.MinValue;
+            MinionSnap bestFallbackPrep = null;
+            float bestFallbackHp = float.MaxValue;
             bool waitTiming = false;
+            bool anyIncomingOnWave = false;
+            bool canSwingSoon = recoverRemaining <= 0.14f;
+            float luisBoltDmg = self.heroId == LaneHeroId.Miravel ? self.attackDamage : 46f;
 
             for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
             {
@@ -1292,25 +1299,28 @@ namespace Moba.LaneSlice
                 float travelSec = projSpeed > 0.01f ? Mathf.Min(dist, basicRange) / projSpeed : 0f;
                 float impactDelay = recoverRemaining + windupSec + travelSec + approachSec;
 
-                EstimateAccurateMinionIncoming(view, match.Tuning, m, impactDelay, out float confirmedProjAndTower, out float targetedWaveChip);
-                float confirmedHp = m.hp - confirmedProjAndTower;
-                float projectedHp = m.hp - confirmedProjAndTower - targetedWaveChip;
+                EstimateAccurateMinionIncoming(view, match.Tuning, m, impactDelay, luisBoltDmg, out float confirmedIncoming, out float speculativeWaveChip);
+                bool hasIncoming = confirmedIncoming > 0.5f || speculativeWaveChip > 0.5f;
+                if (hasIncoming) anyIncomingOnWave = true;
+                float confirmedHp = m.hp - confirmedIncoming;
+                float projectedHp = m.hp - confirmedIncoming - speculativeWaveChip;
 
                 if (confirmedHp <= -4f)
                 {
-                    if (wantPush && dist <= basicRange + 2.5f && bestPrep == null) bestPrep = m;
                     continue;
                 }
 
                 float hitWindow = skill.tier == BotDifficulty.Beginner
                     ? 38f
-                    : (skill.tier == BotDifficulty.Intermediate ? 18f : 8f);
-                if (projectedHp <= basicDmg + hitWindow)
+                    : (skill.tier == BotDifficulty.Intermediate
+                        ? 12f
+                        : (confirmedIncoming > 0.5f ? 3.5f : 1.0f));
+                if (canSwingSoon && confirmedHp <= basicDmg + hitWindow)
                 {
                     float kindWeight = m.kind == MinionKind.Catapult ? 130f : (m.ranged ? 48f : 32f);
                     // Bomb Planter Farming Explosion bonus when clustered minions will chain-die!
                     float clusterBonus = self.heroId == LaneHeroId.BombPlanter ? CountNearbyEnemyMinions(view, mPos, 2.4f) * 14f : 0f;
-                    float pri = kindWeight + clusterBonus - Mathf.Max(0f, projectedHp) * 0.25f - dist * 1.4f;
+                    float pri = kindWeight + clusterBonus - Mathf.Max(0f, confirmedHp) * 0.25f - dist * 1.4f;
                     if (pri > bestPri)
                     {
                         bestPri = pri;
@@ -1319,16 +1329,29 @@ namespace Moba.LaneSlice
                     continue;
                 }
 
-                if (holdWave && (confirmedProjAndTower > 0f || targetedWaveChip > 1.5f) &&
-                    projectedHp <= basicDmg * 1.80f && m.hp > basicDmg)
+                bool needWait = (!canSwingSoon && confirmedHp <= basicDmg + 12f) ||
+                    (m.hp > basicDmg && hasIncoming && projectedHp <= basicDmg * 1.85f) ||
+                    (!enemyContested && holdWave && m.hp > basicDmg && m.hp <= basicDmg * 2.0f);
+                if (needWait)
                 {
                     waitTiming = true;
+                    if (m.hp < bestWaitHp)
+                    {
+                        bestWaitHp = m.hp;
+                        bestWaitMinion = m;
+                    }
                 }
 
-                if (m.hp < bestPrepHp)
+                if (m.hp > basicDmg * 2.15f && m.hp > bestPushHp)
                 {
-                    bestPrepHp = m.hp;
-                    bestPrep = m;
+                    bestPushHp = m.hp;
+                    bestPushTarget = m;
+                }
+
+                if (m.hp < bestFallbackHp)
+                {
+                    bestFallbackHp = m.hp;
+                    bestFallbackPrep = m;
                 }
             }
 
@@ -1338,13 +1361,13 @@ namespace Moba.LaneSlice
                 res.target = bestKillable;
                 return res;
             }
-            if (waitTiming && !wantPush && skill.tier != BotDifficulty.Beginner)
+            if (waitTiming && skill.tier != BotDifficulty.Beginner)
             {
                 res.action = BotLastHitAction.WaitForTiming;
                 Vector2 spot = selfPos;
-                if (bestPrep != null)
+                if (bestWaitMinion != null)
                 {
-                    Vector2 pPos = new Vector2(bestPrep.x, bestPrep.y);
+                    Vector2 pPos = new Vector2(bestWaitMinion.x, bestWaitMinion.y);
                     float dPrep = Vector2.Distance(selfPos, pPos);
                     if (dPrep > basicRange - 0.2f)
                     {
@@ -1355,20 +1378,26 @@ namespace Moba.LaneSlice
                 res.holdPos = match.Map.ClampInsideLane(spot);
                 return res;
             }
-            if (bestPrep != null && (wantPush || !hasAlliedSupport || (!enemyContested && bestPrep.hp > basicDmg * 1.75f) || bestPrep.hp > basicDmg * 2.15f))
+            if (bestPushTarget != null && (wantPush || (!enemyContested && !holdWave)))
             {
                 res.action = BotLastHitAction.PushWave;
-                res.target = bestPrep;
+                res.target = bestPushTarget;
+                return res;
+            }
+            if (bestFallbackPrep != null && wantPush && !anyIncomingOnWave)
+            {
+                res.action = BotLastHitAction.PushWave;
+                res.target = bestFallbackPrep;
             }
             return res;
         }
 
         private static void EstimateAccurateMinionIncoming(
-            TeamPerceptionView view, LaneTuning tuning, MinionSnap target, float windowSec,
-            out float confirmedProjAndTower, out float targetedWaveChip)
+            TeamPerceptionView view, LaneTuning tuning, MinionSnap target, float windowSec, float luisBoltDmg,
+            out float confirmedIncoming, out float speculativeWaveChip)
         {
-            confirmedProjAndTower = 0f;
-            targetedWaveChip = 0f;
+            confirmedIncoming = 0f;
+            speculativeWaveChip = 0f;
             Vector2 tPos = new Vector2(target.x, target.y);
 
             for (int i = 0; i < view.VisibleProjectiles.Count; i++)
@@ -1377,12 +1406,26 @@ namespace Moba.LaneSlice
                 if (p.team != view.Team) continue;
                 if (Vector2.Distance(new Vector2(p.targetX, p.targetY), tPos) <= 0.80f)
                 {
+                    float pDmg = 0f;
+                    float pSpeed = 11.5f;
                     switch (p.kind)
                     {
-                        case LaneProjKind.CatapultBoulder: confirmedProjAndTower += tuning.minionCatapultDamage; break;
-                        case LaneProjKind.MinionBolt: confirmedProjAndTower += tuning.minionRangedDamage; break;
-                        case LaneProjKind.TowerShell: confirmedProjAndTower += tuning.towerAttackDamage * 0.9f; break;
-                        case LaneProjKind.LuisBolt: confirmedProjAndTower += 46f; break;
+                        case LaneProjKind.CatapultBoulder: pDmg = tuning.minionCatapultDamage; pSpeed = 9.5f; break;
+                        case LaneProjKind.MinionBolt: pDmg = tuning.minionRangedDamage; pSpeed = 11.5f; break;
+                        case LaneProjKind.TowerShell: pDmg = tuning.towerAttackDamage * 0.9f; pSpeed = tuning.towerProjectileSpeed; break;
+                        case LaneProjKind.LuisBolt: pDmg = luisBoltDmg; pSpeed = tuning.luisBasicProjSpeed; break;
+                    }
+                    if (pDmg > 0f)
+                    {
+                        float projArrival = Vector2.Distance(new Vector2(p.x, p.y), tPos) / Mathf.Max(1f, pSpeed);
+                        if (projArrival <= windowSec + 0.04f)
+                        {
+                            confirmedIncoming += pDmg;
+                        }
+                        else if (projArrival <= windowSec + 0.25f)
+                        {
+                            speculativeWaveChip += pDmg * 0.65f;
+                        }
                     }
                 }
             }
@@ -1392,9 +1435,9 @@ namespace Moba.LaneSlice
                 BotTowerView t = view.Towers[i];
                 if (t.team != view.Team || !t.alive) continue;
                 if (t.visibleTargetKind == (int)LaneTargetKind.Minion && t.visibleTargetId == target.id &&
-                    t.fireCooldown <= windowSec + 0.05f)
+                    t.fireCooldown <= windowSec + 0.04f)
                 {
-                    confirmedProjAndTower += tuning.towerAttackDamage * 0.9f;
+                    confirmedIncoming += tuning.towerAttackDamage * 0.9f;
                 }
             }
 
@@ -1403,7 +1446,9 @@ namespace Moba.LaneSlice
             {
                 MinionSnap am = view.AlliedMinions[i];
                 Vector2 amPos = new Vector2(am.x, am.y);
-                float reach = am.kind == MinionKind.Catapult ? 5.6f : (am.ranged ? 4.9f : 1.85f);
+                float reach = am.kind == MinionKind.Catapult
+                    ? (tuning.minionCatapultRange + 0.69f)
+                    : (am.ranged ? (tuning.minionRangedRange + 0.69f) : (tuning.minionMeleeRange + 0.56f));
                 float dToTarget = Vector2.Distance(amPos, tPos);
                 if (dToTarget > reach) continue;
 
@@ -1424,8 +1469,21 @@ namespace Moba.LaneSlice
                 float dmg = am.kind == MinionKind.Catapult ? tuning.minionCatapultDamage
                     : (am.ranged ? tuning.minionRangedDamage : tuning.minionMeleeDamage);
                 if (am.empowered) dmg *= tuning.barrackEmpoweredDmgMult;
-                if (am.windingUp && am.attackWindupProgress >= 0.35f) targetedWaveChip += dmg * 0.85f;
-                else if (windowSec >= 0.35f) targetedWaveChip += dmg * 0.45f * Mathf.Clamp01(windowSec);
+                float windTotal = am.kind == MinionKind.Catapult ? 0.36f : 0.25f;
+                float projFlight = am.kind == MinionKind.Catapult
+                    ? (dToTarget / 9.5f)
+                    : (am.ranged ? (dToTarget / 11.5f) : 0f);
+                if (am.windingUp)
+                {
+                    float remTime = (1f - Mathf.Clamp01(am.attackWindupProgress)) * windTotal + projFlight;
+                    if (remTime <= windowSec + 0.03f) confirmedIncoming += dmg * 0.98f;
+                    else if (remTime <= windowSec + 0.22f) speculativeWaveChip += dmg * 0.65f;
+                }
+                else if (dToTarget <= reach - 0.18f && windowSec > projFlight + windTotal * 0.6f)
+                {
+                    float cycle = am.kind == MinionKind.Catapult ? 1.80f : 1.00f;
+                    speculativeWaveChip += dmg * 0.55f * Mathf.Clamp01(windowSec / cycle);
+                }
             }
         }
 
@@ -1714,7 +1772,8 @@ namespace Moba.LaneSlice
             bool staticWalkable = match.Map == null || match.Map.NavGrid == null || match.Map.NavGrid.IsStaticWalkable(pos);
             if ((dToDest <= 0.65f || (dToDest <= 2.2f && self.speed < 0.08f && self.phase == LanePhase.Idle)) && staticWalkable)
             {
-                if (LastOrderIssued == LaneOrderKind.Move || LastOrderIssued == LaneOrderKind.AttackMove || self.speed > 0.2f)
+                if (LastOrderIssued == LaneOrderKind.Move || LastOrderIssued == LaneOrderKind.AttackMove ||
+                    self.speed > 0.2f || self.attackTargetKind != (int)LaneTargetKind.None || self.isAttackMoving)
                 {
                     SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.Stop });
                 }

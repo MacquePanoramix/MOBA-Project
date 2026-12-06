@@ -337,6 +337,13 @@ namespace Moba.LaneSlice
             public bool windingUp;
             public LaneTargetKind targetKind = LaneTargetKind.None;
             public int targetId;
+            public LaneTargetKind windupTargetKind = LaneTargetKind.None;
+            public int windupTargetId;
+            public int attackSeq;
+            public float stallTimer;
+            public Vector2 stallAnchor;
+            public bool hasStallAnchor;
+            public float flankSign = 1f;
             public float stunTimer;
             public float slowTimer;
             public float slowAmount;
@@ -1342,6 +1349,7 @@ namespace Moba.LaneSlice
                     return;
                 }
                 CancelChannelIfInterrupted(h, byMoveOrOrder: true);
+                CancelRecall(h);
                 if (h.phase == LanePhase.Windup)
                 {
                     h.phase = LanePhase.Idle;
@@ -2240,6 +2248,7 @@ namespace Moba.LaneSlice
                 return;
             }
             if (target.phase == LanePhase.Channeling) InterruptChannel(target);
+            CancelRecall(target);
             float effDur = duration * (1f - Mathf.Clamp(target.tenacity, 0f, 0.75f));
             target.silenceTimer = Mathf.Max(target.silenceTimer, effDur);
             if (attackerHeroId > 0) RecordEnemyAssistTouch(target, attackerHeroId);
@@ -2316,11 +2325,35 @@ namespace Moba.LaneSlice
             Vector2 safe = map.NearestWalkable(pos, BlueMainAlive(), RedMainAlive());
             float hp = customMaxHp > 0f ? customMaxHp : (ranged ? tuning.minionMaxHpRanged : tuning.minionMaxHpMelee);
             int id = AllocId();
+            int wpIdx = 1;
+            if (tuning.isStandardMode)
+            {
+                Vector2[] wps = GetLaneWaypoints("Mid", team);
+                if (wps != null && wps.Length >= 2)
+                {
+                    int bestIdx = 0;
+                    float bestDistSq = float.MaxValue;
+                    for (int i = 0; i < wps.Length; i++)
+                    {
+                        float dSq = (wps[i] - safe).sqrMagnitude;
+                        if (dSq < bestDistSq)
+                        {
+                            bestDistSq = dSq;
+                            bestIdx = i;
+                        }
+                    }
+                    wpIdx = Mathf.Min(wps.Length - 1, bestIdx + 1);
+                }
+            }
             minions.Add(new MinionState
             {
                 id = id,
                 team = team,
                 ranged = ranged,
+                kind = ranged ? MinionKind.Ranged : MinionKind.Melee,
+                laneId = "Mid",
+                waypointIndex = wpIdx,
+                flankSign = (id & 1) == 0 ? 1f : -1f,
                 motor = new MovementMotor(safe, team == LaneTeam.Blue ? 90f : 270f),
                 hp = hp,
                 maxHp = hp,
@@ -2640,7 +2673,7 @@ namespace Moba.LaneSlice
                 target.damageReceived += immediateLoss;
             }
 
-            if (!isDoT && !isDeferredPayout && attackerTeam != target.team && rawDamage > 0f && (attackerHeroId > 0 || flags == DamageFlags.None))
+            if (attackerTeam != target.team && preShieldPostRes > 0f)
             {
                 CancelRecall(target);
             }
@@ -3453,7 +3486,10 @@ namespace Moba.LaneSlice
                     empowered = m.empowered,
                     siegeEmpowered = m.siegeEmpowered,
                     windingUp = m.windingUp,
-                    attackWindupProgress = m.windingUp ? 1f - Mathf.Clamp01(m.attackWindup / 0.25f) : 0f,
+                    attackWindupProgress = m.windingUp
+                        ? 1f - Mathf.Clamp01(m.attackWindup / (m.kind == MinionKind.Catapult ? 0.36f : 0.25f))
+                        : 0f,
+                    attackSeq = m.attackSeq,
                     speed = m.motor.Speed,
                     laneId = m.laneId,
                     x = m.motor.Position.x,
@@ -3752,6 +3788,19 @@ namespace Moba.LaneSlice
                 if (towers[i].id == structureId && towers[i].alive)
                 {
                     towers[i].hp = Mathf.Clamp(hpAmount, 1f, towers[i].maxHp);
+                    return;
+                }
+            }
+        }
+
+        public void ApplyMinionDamageForTest(int minionId, float rawDamage)
+        {
+            for (int i = 0; i < minions.Count; i++)
+            {
+                if (minions[i].id == minionId && minions[i].hp > 0f)
+                {
+                    LaneTeam opp = minions[i].team == LaneTeam.Blue ? LaneTeam.Red : LaneTeam.Blue;
+                    DealDamageToMinion(minions[i], rawDamage, isMagic: false, attackerHeroId: 0, attackerTeam: opp);
                     return;
                 }
             }

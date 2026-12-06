@@ -106,6 +106,7 @@ namespace Moba.LaneSlice
                     enemy.lastHeroAttackerId = h.id;
                     enemy.lastHeroDamageAge = 0f;
                     enemy.bushRevealTimer = Mathf.Max(enemy.bushRevealTimer, 2.0f);
+                    CancelRecall(enemy);
                     RecordEnemyHeroDamage(enemy, h.id, h.team);
 
                     if (tuning.isStandardMode)
@@ -1294,6 +1295,7 @@ namespace Moba.LaneSlice
         private void ResolveBarricadeCollisionForMinion(MinionState m)
         {
             if (m == null || m.hp <= 0f || barricades.Count == 0) return;
+            Func<Vector2, bool> minionBarBlock = GetTeamBarricadeBlocker(m.team);
             for (int i = 0; i < barricades.Count; i++)
             {
                 BarricadeState b = barricades[i];
@@ -1304,8 +1306,8 @@ namespace Moba.LaneSlice
                 if (Mathf.Abs(along) <= b.halfWidth + 0.30f && Mathf.Abs(signedPerp) <= b.halfThickness + 0.32f)
                 {
                     float pushSign = signedPerp >= 0f ? 1f : -1f;
-                    Vector2 corrected = b.center + b.tangent * along + b.normal * (pushSign * (b.halfThickness + 0.38f));
-                    Vector2 safe = map.NearestWalkable(corrected, BlueMainAlive(), RedMainAlive());
+                    Vector2 corrected = b.center + b.tangent * along + b.normal * (pushSign * (b.halfThickness + 0.40f));
+                    Vector2 safe = map.NearestWalkable(corrected, BlueMainAlive(), RedMainAlive(), minionBarBlock);
                     m.motor.SetPositionPreserveSpeed(safe);
                 }
             }

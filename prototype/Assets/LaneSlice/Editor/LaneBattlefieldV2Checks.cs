@@ -21,7 +21,7 @@ namespace Moba.LaneSlice
         {
             SylvanMapData data = LaneMapDefinition.LoadSylvanMeridianV2();
             Assert(data != null, "sylvan_meridian_v2.json must load cleanly from Resources/Maps");
-            Assert(data.walls != null && data.walls.Length == 56, $"Expected 56 wall polygons, got {data.walls?.Length ?? 0}");
+            Assert(data.walls != null && data.walls.Length == 52, $"Expected 52 wall polygons, got {data.walls?.Length ?? 0}");
             Assert(data.trees != null && data.trees.Length == 244, $"Expected 244 trees, got {data.trees?.Length ?? 0}");
             Assert(data.bushes != null && data.bushes.Length == 37, $"Expected 37 bushes, got {data.bushes?.Length ?? 0}");
             Assert(data.lanes != null && data.lanes.Length == 3, $"Expected 3 lanes, got {data.lanes?.Length ?? 0}");
@@ -43,6 +43,9 @@ namespace Moba.LaneSlice
             LaneTuning tuning = LaneRulesetPresets.Create(MatchModeId.SylvanMeridian_6v6, 2.40f);
             var map = new LaneMap(tuning);
             Assert(map.UsesGridNav, "SylvanMeridian_6v6 map must enable dynamic LaneNavGrid");
+            BattlefieldGeometryReport geoReport = LaneBattlefieldGeometryValidator.Validate(map);
+            Assert(geoReport.errors.Count == 0,
+                $"Battlefield geometry validator reported {geoReport.errors.Count} errors: {string.Join("; ", geoReport.errors)}");
 
             Vector2 blueFtn = map.FountainPos(LaneTeam.Blue);
             Vector2 redFtn = map.FountainPos(LaneTeam.Red);

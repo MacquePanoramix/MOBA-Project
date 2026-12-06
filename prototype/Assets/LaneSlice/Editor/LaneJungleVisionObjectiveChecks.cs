@@ -74,6 +74,9 @@ namespace Moba.LaneSlice
         private static void CheckCompanionsLanternAndAntiAbuse()
         {
             LaneTuning t = LaneRulesetPresets.Create(MatchModeId.SylvanMeridian_6v6, 2.40f);
+            t.meleeCreepsPerWave = 0;
+            t.rangedCreepsPerWave = 0;
+            t.catapultEveryNWaves = 0;
             var match = new LaneMatch(LaneHeroId.Miravel, LaneHeroId.Ogre, t);
             Assert(match.TryBuyItem(LaneTeam.Blue, LaneItemIds.CompanionsLantern, out _), "Blue Support buys Companion's Lantern");
 

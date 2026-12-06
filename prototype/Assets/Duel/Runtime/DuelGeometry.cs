@@ -61,6 +61,19 @@ namespace Moba.Duel
 
         public void Oval(Vector3 center, Vector3 radius, int sides, Color color)
         {
+            if (radius.y <= 0.001f)
+            {
+                int discSides = Mathf.Max(3, sides);
+                for (int i = 0; i < discSides; i++)
+                {
+                    float a = i * 2f * Mathf.PI / discSides;
+                    float b = (i + 1) * 2f * Mathf.PI / discSides;
+                    Vector3 p0 = center + new Vector3(Mathf.Cos(a) * radius.x, 0f, Mathf.Sin(a) * radius.z);
+                    Vector3 p1 = center + new Vector3(Mathf.Cos(b) * radius.x, 0f, Mathf.Sin(b) * radius.z);
+                    Face(center, p0, p1, Vector3.up, color);
+                }
+                return;
+            }
             // The broad middle ring and offset shoulders give the stones and figures cut planes.
             Column(center - Vector3.up * radius.y, radius.y * 0.55f,
                 new Vector2(radius.x * 0.28f, radius.z * 0.28f), new Vector2(radius.x * 0.89f, radius.z * 0.89f), sides, color);

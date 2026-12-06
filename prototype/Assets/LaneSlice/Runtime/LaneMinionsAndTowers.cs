@@ -70,15 +70,17 @@ namespace Moba.LaneSlice
 
                 for (int i = 0; i < tuning.meleeCreepsPerWave; i++)
                 {
-                    float zOff = (i - 1) * 0.9f;
+                    float zOff = (i - (tuning.meleeCreepsPerWave - 1) * 0.5f) * 0.9f;
                     Vector2 p = map.NearestWalkable(basePos + new Vector2(forward * 1.4f, zOff), BlueMainAlive(), RedMainAlive());
+                    int mId = AllocId();
                     minions.Add(new MinionState
                     {
-                        id = AllocId(),
+                        id = mId,
                         team = team,
                         ranged = false,
                         kind = MinionKind.Melee,
                         laneId = "Mid",
+                        flankSign = (mId & 1) == 0 ? 1f : -1f,
                         motor = new MovementMotor(p, heading),
                         hp = tuning.minionMaxHpMelee,
                         maxHp = tuning.minionMaxHpMelee,
@@ -87,15 +89,17 @@ namespace Moba.LaneSlice
 
                 for (int i = 0; i < tuning.rangedCreepsPerWave; i++)
                 {
-                    float zOff = 0f;
+                    float zOff = (i - (tuning.rangedCreepsPerWave - 1) * 0.5f) * 0.95f;
                     Vector2 p = map.NearestWalkable(basePos + new Vector2(forward * 0.3f, zOff), BlueMainAlive(), RedMainAlive());
+                    int mId = AllocId();
                     minions.Add(new MinionState
                     {
-                        id = AllocId(),
+                        id = mId,
                         team = team,
                         ranged = true,
                         kind = MinionKind.Ranged,
                         laneId = "Mid",
+                        flankSign = (mId & 1) == 0 ? 1f : -1f,
                         motor = new MovementMotor(p, heading),
                         hp = tuning.minionMaxHpRanged,
                         maxHp = tuning.minionMaxHpRanged,
@@ -138,7 +142,7 @@ namespace Moba.LaneSlice
                     }
                     int nextWp = Mathf.Min(wps.Length - 1, raxWpIdx + 1);
                     fwdDir = DirectionTo(wps[raxWpIdx], wps[nextWp], fwdDir);
-                    spawnAnchor = wps[raxWpIdx] + fwdDir * 2.1f;
+                    spawnAnchor = wps[raxWpIdx] + fwdDir * 3.1f;
                 }
                 int initialWpIdx = (wps != null && wps.Length >= 2) ? Mathf.Min(wps.Length - 1, raxWpIdx + 1) : 1;
                 Vector2 sideDir = new Vector2(-fwdDir.y, fwdDir.x);
@@ -157,11 +161,12 @@ namespace Moba.LaneSlice
                 for (int i = 0; i < tuning.meleeCreepsPerWave; i++)
                 {
                     float sideOff = (i - (tuning.meleeCreepsPerWave - 1) * 0.5f) * 0.95f;
-                    Vector2 p = map.NearestWalkable(spawnAnchor + fwdDir * 1.4f + sideDir * sideOff, BlueMainAlive(), RedMainAlive());
+                    Vector2 p = map.NearestWalkable(spawnAnchor + fwdDir * 1.1f + sideDir * sideOff, BlueMainAlive(), RedMainAlive());
                     float mHp = baseMeleeHp * hpMult;
+                    int mId = AllocId();
                     minions.Add(new MinionState
                     {
-                        id = AllocId(),
+                        id = mId,
                         team = team,
                         ranged = false,
                         kind = MinionKind.Melee,
@@ -169,6 +174,7 @@ namespace Moba.LaneSlice
                         waypointIndex = initialWpIdx,
                         empowered = empowered,
                         siegeEmpowered = siegeEmpowered,
+                        flankSign = (mId & 1) == 0 ? 1f : -1f,
                         motor = new MovementMotor(p, heading),
                         hp = mHp,
                         maxHp = mHp,
@@ -179,11 +185,12 @@ namespace Moba.LaneSlice
                 for (int i = 0; i < tuning.rangedCreepsPerWave; i++)
                 {
                     float sideOff = (i - (tuning.rangedCreepsPerWave - 1) * 0.5f) * 1.05f;
-                    Vector2 p = map.NearestWalkable(spawnAnchor - fwdDir * 0.6f + sideDir * sideOff, BlueMainAlive(), RedMainAlive());
+                    Vector2 p = map.NearestWalkable(spawnAnchor - fwdDir * 0.3f + sideDir * sideOff, BlueMainAlive(), RedMainAlive());
                     float rHp = baseRangedHp * hpMult;
+                    int mId = AllocId();
                     minions.Add(new MinionState
                     {
-                        id = AllocId(),
+                        id = mId,
                         team = team,
                         ranged = true,
                         kind = MinionKind.Ranged,
@@ -191,6 +198,7 @@ namespace Moba.LaneSlice
                         waypointIndex = initialWpIdx,
                         empowered = empowered,
                         siegeEmpowered = siegeEmpowered,
+                        flankSign = (mId & 1) == 0 ? 1f : -1f,
                         motor = new MovementMotor(p, heading),
                         hp = rHp,
                         maxHp = rHp,
@@ -200,11 +208,12 @@ namespace Moba.LaneSlice
 
                 if (spawnCatapult)
                 {
-                    Vector2 p = map.NearestWalkable(spawnAnchor - fwdDir * 1.6f, BlueMainAlive(), RedMainAlive());
+                    Vector2 p = map.NearestWalkable(spawnAnchor - fwdDir * 1.2f, BlueMainAlive(), RedMainAlive());
                     float cHp = baseCatapultHp * hpMult;
+                    int mId = AllocId();
                     minions.Add(new MinionState
                     {
-                        id = AllocId(),
+                        id = mId,
                         team = team,
                         ranged = true,
                         kind = MinionKind.Catapult,
@@ -212,6 +221,7 @@ namespace Moba.LaneSlice
                         waypointIndex = initialWpIdx,
                         empowered = empowered,
                         siegeEmpowered = siegeEmpowered,
+                        flankSign = (mId & 1) == 0 ? 1f : -1f,
                         motor = new MovementMotor(p, heading),
                         hp = cHp,
                         maxHp = cHp,
@@ -621,42 +631,82 @@ namespace Moba.LaneSlice
                     continue;
                 }
 
+                Func<Vector2, bool> minionBarBlock = GetTeamBarricadeBlocker(m.team);
+                float range = m.kind == MinionKind.Catapult
+                    ? tuning.minionCatapultRange
+                    : (m.ranged ? tuning.minionRangedRange : tuning.minionMeleeRange);
+
                 if (auditPassiveMinionMarch)
                 {
                     m.targetKind = LaneTargetKind.None;
                     m.targetId = 0;
                     m.windingUp = false;
+                    m.windupTargetKind = LaneTargetKind.None;
+                    m.windupTargetId = 0;
                 }
-                else
+                else if (m.windingUp)
                 {
-                    AcquireMinionTarget(m);
-                }
-                float range = m.kind == MinionKind.Catapult
-                    ? tuning.minionCatapultRange
-                    : (m.ranged ? tuning.minionRangedRange : tuning.minionMeleeRange);
-
-                if (m.targetKind != LaneTargetKind.None &&
-                    IsValidHostileTarget(m.team, m.targetKind, m.targetId, out Vector2 tPos, out float tRad))
-                {
-                    float dist = Vector2.Distance(m.motor.Position, tPos);
-                    if (dist <= range + tRad + 0.15f)
+                    // Lock the active target during windup and validate reach strictly on completion (no zero-windup target swaps!)
+                    if (m.windupTargetKind != LaneTargetKind.None &&
+                        IsValidHostileTarget(m.team, m.windupTargetKind, m.windupTargetId, out Vector2 wtPos, out float wtRad))
                     {
-                        m.motor.Stop();
-                        m.motor.TurnToward(tPos, ResetMoveTuning(turnRate: 360f), dt);
-
-                        if (m.windingUp)
+                        float hitReach = GetMinionHitReach(m, range, wtRad);
+                        float wDist = Vector2.Distance(m.motor.Position, wtPos);
+                        if (wDist > hitReach)
                         {
+                            CancelMinionWindup(m);
+                        }
+                        else
+                        {
+                            m.targetKind = m.windupTargetKind;
+                            m.targetId = m.windupTargetId;
+                            m.motor.Stop();
+                            m.motor.TurnToward(wtPos, ResetMoveTuning(turnRate: 360f), dt);
                             m.attackWindup -= dt;
                             if (m.attackWindup <= 0f)
                             {
-                                m.windingUp = false;
+                                CancelMinionWindup(m);
                                 m.attackCooldown = m.kind == MinionKind.Catapult ? 1.80f : (m.ranged ? 1.05f : 0.95f);
-                                FireMinionAttack(m, tPos);
+                                m.attackSeq++;
+                                FireMinionAttack(m, wtPos);
                             }
+                            m.stallTimer = 0f;
+                            m.hasStallAnchor = false;
+                            continue;
                         }
-                        else if (m.attackCooldown <= 0f)
+                    }
+                    else
+                    {
+                        CancelMinionWindup(m);
+                    }
+                }
+
+                if (!auditPassiveMinionMarch)
+                {
+                    bool congestedRetarget = m.stallTimer >= 0.45f;
+                    AcquireMinionTarget(m, congestedRetarget);
+                }
+
+                bool hasTarget = false;
+                Vector2 tPos = Vector2.zero;
+                float tRad = 0f;
+                if (m.targetKind != LaneTargetKind.None &&
+                    IsValidHostileTarget(m.team, m.targetKind, m.targetId, out tPos, out tRad))
+                {
+                    hasTarget = true;
+                    float startReach = GetMinionStartReach(m, range, tRad);
+                    float dist = Vector2.Distance(m.motor.Position, tPos);
+                    if (dist <= startReach)
+                    {
+                        m.motor.Stop();
+                        m.motor.TurnToward(tPos, ResetMoveTuning(turnRate: 360f), dt);
+                        m.stallTimer = 0f;
+                        m.hasStallAnchor = false;
+                        if (m.attackCooldown <= 0f)
                         {
                             m.windingUp = true;
+                            m.windupTargetKind = m.targetKind;
+                            m.windupTargetId = m.targetId;
                             m.attackWindup = m.kind == MinionKind.Catapult ? 0.36f : 0.25f;
                         }
                         continue;
@@ -675,11 +725,7 @@ namespace Moba.LaneSlice
                     Vector2[] wps = GetLaneWaypoints(m.laneId, m.team);
                     if (wps != null && wps.Length > 0)
                     {
-                        while (m.waypointIndex < wps.Length - 1 &&
-                               Vector2.Distance(m.motor.Position, wps[m.waypointIndex]) <= 4.2f)
-                        {
-                            m.waypointIndex++;
-                        }
+                        AdvanceMinionWaypoint(m, wps);
                         tPos = wps[Mathf.Clamp(m.waypointIndex, 0, wps.Length - 1)];
                     }
                     else
@@ -689,23 +735,215 @@ namespace Moba.LaneSlice
                     }
                 }
 
-                m.windingUp = false;
-                Func<Vector2, bool> minionBarBlock = GetTeamBarricadeBlocker(m.team);
-                Vector2 dest = map.NearestWalkable(tPos, BlueMainAlive(), RedMainAlive(), minionBarBlock);
-                if (!m.motor.IsMoving || Vector2.Distance(m.motor.Destination, dest) > 1.0f)
+                CancelMinionWindup(m);
+                Vector2 dest = (hasTarget && tuning.isStandardMode)
+                    ? ComputeMinionApproachDest(m, tPos, tRad, range, minionBarBlock)
+                    : map.NearestWalkable(tPos, BlueMainAlive(), RedMainAlive(), minionBarBlock);
+
+                bool stalledReroute = m.stallTimer >= 0.45f;
+                if (!m.motor.IsMoving || Vector2.Distance(m.motor.Destination, dest) > 0.90f || stalledReroute)
                 {
                     map.SetMotorDestination(m.motor, dest, BlueMainAlive(), RedMainAlive(), minionBarBlock);
+                    if (stalledReroute)
+                    {
+                        m.stallTimer = 0f;
+                        m.stallAnchor = m.motor.Position;
+                    }
+                }
+
+                if (!m.hasStallAnchor)
+                {
+                    m.stallAnchor = m.motor.Position;
+                    m.hasStallAnchor = true;
+                }
+                m.stallTimer += dt;
+                if (Vector2.Distance(m.motor.Position, m.stallAnchor) >= 0.40f)
+                {
+                    m.stallTimer = 0f;
+                    m.stallAnchor = m.motor.Position;
                 }
 
                 float speed = tuning.minionSpeed * (m.kind == MinionKind.Catapult ? 0.94f : 1f) *
                     (m.siegeEmpowered ? tuning.siegeMinionSpeedMult : 1f) * (1f - Mathf.Clamp(m.slowAmount, 0f, 0.7f));
+                Vector2 beforeTickPos = m.motor.Position;
                 m.motor.Tick(dt, ResetMoveTuning(
                     speed,
                     10f,
                     14f,
                     360f,
                     85f));
+                if (tuning.isStandardMode)
+                {
+                    ApplyMinionLocalAvoidance(m, beforeTickPos, dest, speed, dt, minionBarBlock);
+                }
                 ResolveBarricadeCollisionForMinion(m);
+            }
+        }
+
+        private static float GetMinionEffectiveRange(MinionState m, float baseRange)
+        {
+            if (!m.ranged && m.kind != MinionKind.Catapult && m.targetKind == LaneTargetKind.Tower)
+            {
+                // Structures occupy a 1.0u grid-rasterized blocked disk (+0.34u pad), so keep a safe melee strike margin on towers/core.
+                return Mathf.Max(baseRange, 1.40f);
+            }
+            return baseRange;
+        }
+
+        private static float GetMinionStartReach(MinionState m, float baseRange, float targetRadius)
+        {
+            float eff = GetMinionEffectiveRange(m, baseRange);
+            return (m.ranged || m.kind == MinionKind.Catapult) ? (eff + targetRadius + 0.15f) : (eff + targetRadius);
+        }
+
+        private static float GetMinionHitReach(MinionState m, float baseRange, float targetRadius)
+        {
+            float eff = GetMinionEffectiveRange(m, baseRange);
+            return (m.ranged || m.kind == MinionKind.Catapult) ? (eff + targetRadius + 0.35f) : (eff + targetRadius + 0.22f);
+        }
+
+        private static void CancelMinionWindup(MinionState m)
+        {
+            m.windingUp = false;
+            m.attackWindup = 0f;
+            m.windupTargetKind = LaneTargetKind.None;
+            m.windupTargetId = 0;
+        }
+
+        private static void AdvanceMinionWaypoint(MinionState m, Vector2[] wps)
+        {
+            while (m.waypointIndex < wps.Length - 1)
+            {
+                Vector2 wp = wps[m.waypointIndex];
+                if (Vector2.Distance(m.motor.Position, wp) <= 4.5f)
+                {
+                    m.waypointIndex++;
+                    continue;
+                }
+                Vector2 nextWp = wps[m.waypointIndex + 1];
+                Vector2 seg = nextWp - wp;
+                float segLen = seg.magnitude;
+                if (segLen > 0.5f)
+                {
+                    Vector2 dir = seg / segLen;
+                    float along = Vector2.Dot(m.motor.Position - wp, dir);
+                    Vector2 proj = wp + dir * Mathf.Clamp(along, 0f, segLen);
+                    float perpDist = Vector2.Distance(m.motor.Position, proj);
+                    if (along > 1.5f && perpDist <= 14.0f)
+                    {
+                        m.waypointIndex++;
+                        continue;
+                    }
+                }
+                break;
+            }
+        }
+
+        private Vector2 ComputeMinionApproachDest(MinionState m, Vector2 tPos, float tRad, float baseRange, Func<Vector2, bool> minionBarBlock)
+        {
+            float effRange = GetMinionEffectiveRange(m, baseRange);
+            float ringRad = Mathf.Max(0.75f, tRad + (m.ranged || m.kind == MinionKind.Catapult ? effRange * 0.78f : effRange * 0.65f));
+            Vector2 away = (m.motor.Position - tPos).sqrMagnitude > 0.0001f
+                ? (m.motor.Position - tPos).normalized
+                : (m.team == LaneTeam.Blue ? Vector2.left : Vector2.right);
+
+            float[] degOffsets = { 0f, 28f, -28f, 56f, -56f, 84f, -84f, 112f, -112f };
+            Vector2 defaultRaw = tPos + away * ringRad;
+            Vector2 bestSlot = (minionBarBlock != null && minionBarBlock(defaultRaw))
+                ? map.NearestWalkable(tPos, BlueMainAlive(), RedMainAlive(), minionBarBlock)
+                : map.NearestWalkable(defaultRaw, BlueMainAlive(), RedMainAlive(), minionBarBlock);
+            int bestNeighbors = int.MaxValue;
+
+            for (int i = 0; i < degOffsets.Length; i++)
+            {
+                float ang = degOffsets[i] * m.flankSign * Mathf.Deg2Rad;
+                float cs = Mathf.Cos(ang);
+                float sn = Mathf.Sin(ang);
+                Vector2 dir = new Vector2(away.x * cs - away.y * sn, away.x * sn + away.y * cs);
+                Vector2 rawSlot = tPos + dir * ringRad;
+                if (minionBarBlock != null && minionBarBlock(rawSlot)) continue;
+                Vector2 cand = map.NearestWalkable(rawSlot, BlueMainAlive(), RedMainAlive(), minionBarBlock);
+                if (Vector2.Distance(cand, rawSlot) > 1.1f) continue;
+
+                int crowded = 0;
+                for (int j = 0; j < minions.Count; j++)
+                {
+                    MinionState o = minions[j];
+                    if (o.id == m.id || o.team != m.team || o.hp <= 0f) continue;
+                    if ((o.motor.Position - cand).sqrMagnitude <= 0.62f * 0.62f) crowded++;
+                }
+                if (crowded == 0) return cand;
+                if (crowded < bestNeighbors)
+                {
+                    bestNeighbors = crowded;
+                    bestSlot = cand;
+                }
+            }
+            return bestSlot;
+        }
+
+        private void ApplyMinionLocalAvoidance(MinionState m, Vector2 beforeTickPos, Vector2 dest, float speed, float dt, Func<Vector2, bool> minionBarBlock)
+        {
+            Vector2 cur = m.motor.Position;
+            Vector2 fwd = (dest - cur).sqrMagnitude > 0.0004f
+                ? (dest - cur).normalized
+                : (cur - beforeTickPos).sqrMagnitude > 0.0001f ? (cur - beforeTickPos).normalized : Vector2.right;
+
+            Vector2 steerSide = Vector2.zero;
+            int blockersAhead = 0;
+            Vector2 perp = new Vector2(-fwd.y, fwd.x);
+            for (int j = 0; j < minions.Count; j++)
+            {
+                MinionState o = minions[j];
+                if (o.id == m.id || o.hp <= 0f) continue;
+                Vector2 rel = o.motor.Position - cur;
+                float dSq = rel.sqrMagnitude;
+                if (dSq > 1.65f * 1.65f || dSq < 0.0001f) continue;
+                float d = Mathf.Sqrt(dSq);
+                float fwdDot = Vector2.Dot(rel / d, fwd);
+                if (fwdDot <= 0.25f) continue;
+                blockersAhead++;
+                float sideDot = Vector2.Dot(rel, perp);
+                float pushDir = Mathf.Abs(sideDot) > 0.08f ? -Mathf.Sign(sideDot) : m.flankSign;
+                float weight = (1.65f - d) / 1.65f;
+                steerSide += perp * (pushDir * weight);
+            }
+            for (int hi = 0; hi < heroes.Count; hi++)
+            {
+                HeroState h = heroes[hi];
+                if (h.phase == LanePhase.Dead) continue;
+                Vector2 rel = h.motor.Position - cur;
+                float dSq = rel.sqrMagnitude;
+                if (dSq > 1.80f * 1.80f || dSq < 0.0001f) continue;
+                float d = Mathf.Sqrt(dSq);
+                float fwdDot = Vector2.Dot(rel / d, fwd);
+                if (fwdDot <= 0.25f) continue;
+                blockersAhead++;
+                float sideDot = Vector2.Dot(rel, perp);
+                float pushDir = Mathf.Abs(sideDot) > 0.08f ? -Mathf.Sign(sideDot) : m.flankSign;
+                steerSide += perp * (pushDir * ((1.80f - d) / 1.80f));
+            }
+
+            if (blockersAhead > 0 && steerSide.sqrMagnitude > 0.001f)
+            {
+                float avoidDt = Mathf.Min(dt, 0.08f);
+                float steerScale = m.stallTimer >= 0.45f ? 0.85f : 0.45f;
+                Vector2 cand = cur + steerSide.normalized * (speed * steerScale * avoidDt);
+                if (map.IsWalkable(cand, BlueMainAlive(), RedMainAlive(), minionBarBlock))
+                {
+                    m.motor.SetPositionPreserveSpeed(cand);
+                    cur = cand;
+                }
+            }
+
+            if (!map.IsWalkable(cur, BlueMainAlive(), RedMainAlive(), minionBarBlock))
+            {
+                Vector2 slid = map.PushOut(beforeTickPos, cur - beforeTickPos, BlueMainAlive(), RedMainAlive(), minionBarBlock);
+                Vector2 safe = map.IsWalkable(slid, BlueMainAlive(), RedMainAlive(), minionBarBlock)
+                    ? slid
+                    : map.NearestWalkable(cur, BlueMainAlive(), RedMainAlive(), minionBarBlock);
+                m.motor.SetPositionPreserveSpeed(safe);
+                map.SetMotorDestination(m.motor, dest, BlueMainAlive(), RedMainAlive(), minionBarBlock);
             }
         }
 
@@ -729,6 +967,8 @@ namespace Moba.LaneSlice
             float heroR = tuning.unitSeparationRadiusHero;
             float creepR = tuning.unitSeparationRadiusMinion;
             float cataR = tuning.unitSeparationRadiusCatapult;
+            Func<Vector2, bool> blueBarBlock = GetTeamBarricadeBlocker(LaneTeam.Blue);
+            Func<Vector2, bool> redBarBlock = GetTeamBarricadeBlocker(LaneTeam.Red);
 
             for (int iter = 0; iter < 2; iter++)
             {
@@ -737,6 +977,9 @@ namespace Moba.LaneSlice
                 {
                     HeroState h = heroes[hi];
                     if (h.phase == LanePhase.Dead || h.phase == LanePhase.ExecuteDash) continue;
+                    Func<Vector2, bool> hBarBlock = (h.heroId == LaneHeroId.BombPlanter && h.bombWActive)
+                        ? null
+                        : (h.team == LaneTeam.Blue ? blueBarBlock : redBarBlock);
                     Vector2 hp = h.motor.Position;
                     for (int mi = 0; mi < minions.Count; mi++)
                     {
@@ -753,24 +996,27 @@ namespace Moba.LaneSlice
                         float overlap = minDist - d;
                         Vector2 nextH = hp - n * (overlap * 0.35f);
                         Vector2 nextM = mp + n * (overlap * 0.65f);
-                        if (map.IsWalkable(nextH, BlueMainAlive(), RedMainAlive()))
+                        if ((h.heroId != LaneHeroId.BombPlanter || !h.bombWActive) &&
+                            map.IsWalkable(nextH, BlueMainAlive(), RedMainAlive(), hBarBlock))
                         {
                             h.motor.SetPositionPreserveSpeed(nextH);
                             hp = nextH;
                         }
-                        if (map.IsWalkable(nextM, BlueMainAlive(), RedMainAlive()))
+                        Func<Vector2, bool> mBarBlock = m.team == LaneTeam.Blue ? blueBarBlock : redBarBlock;
+                        if (map.IsWalkable(nextM, BlueMainAlive(), RedMainAlive(), mBarBlock))
                         {
                             m.motor.SetPositionPreserveSpeed(nextM);
                         }
                     }
                 }
 
-                // Minion vs Minion soft-firm separation
+                // Minion vs Minion firm separation with subtle deterministic tangential slip
                 for (int i = 0; i < minions.Count; i++)
                 {
                     MinionState a = minions[i];
                     if (a.hp <= 0f) continue;
                     float rA = a.kind == MinionKind.Catapult ? cataR : creepR;
+                    Func<Vector2, bool> aBarBlock = a.team == LaneTeam.Blue ? blueBarBlock : redBarBlock;
                     Vector2 pA = a.motor.Position;
                     for (int j = i + 1; j < minions.Count; j++)
                     {
@@ -785,14 +1031,17 @@ namespace Moba.LaneSlice
                         float d = Mathf.Sqrt(Mathf.Max(0.0001f, dSq));
                         Vector2 n = d > 0.001f ? delta / d : Vector2.right;
                         float push = (minDist - d) * 0.5f;
-                        Vector2 nextA = pA - n * push;
-                        Vector2 nextB = pB + n * push;
-                        if (map.IsWalkable(nextA, BlueMainAlive(), RedMainAlive()))
+                        Vector2 slipPerp = new Vector2(-n.y, n.x) * (0.20f * (a.id < b.id ? 1f : -1f));
+                        Vector2 pushDir = (n + slipPerp).normalized;
+                        Vector2 nextA = pA - pushDir * push;
+                        Vector2 nextB = pB + pushDir * push;
+                        if (map.IsWalkable(nextA, BlueMainAlive(), RedMainAlive(), aBarBlock))
                         {
                             a.motor.SetPositionPreserveSpeed(nextA);
                             pA = nextA;
                         }
-                        if (map.IsWalkable(nextB, BlueMainAlive(), RedMainAlive()))
+                        Func<Vector2, bool> bBarBlock = b.team == LaneTeam.Blue ? blueBarBlock : redBarBlock;
+                        if (map.IsWalkable(nextB, BlueMainAlive(), RedMainAlive(), bBarBlock))
                         {
                             b.motor.SetPositionPreserveSpeed(nextB);
                         }
@@ -801,7 +1050,7 @@ namespace Moba.LaneSlice
             }
         }
 
-        private void AcquireMinionTarget(MinionState m)
+        private void AcquireMinionTarget(MinionState m, bool preferUncongested = false)
         {
             float aggroRadius = 6.2f;
             float bestDistSq = aggroRadius * aggroRadius;
@@ -820,15 +1069,29 @@ namespace Moba.LaneSlice
                 }
             }
 
-            // Priority 1: nearest enemy minion
+            // Priority 1: nearest enemy minion (when melee minion is congested, prefer less-crowded enemy minion)
+            float bestScore = float.MaxValue;
             for (int i = 0; i < minions.Count; i++)
             {
                 MinionState other = minions[i];
                 if (other.team == m.team || other.hp <= 0f) continue;
                 float dSq = (other.motor.Position - m.motor.Position).sqrMagnitude;
-                if (dSq < bestDistSq)
+                if (dSq >= bestDistSq) continue;
+                float score = dSq;
+                if (preferUncongested && !m.ranged && m.kind != MinionKind.Catapult)
                 {
-                    bestDistSq = dSq;
+                    int adjacentAllies = 0;
+                    for (int ai = 0; ai < minions.Count; ai++)
+                    {
+                        MinionState ally = minions[ai];
+                        if (ally.id == m.id || ally.team != m.team || ally.hp <= 0f || ally.ranged) continue;
+                        if ((ally.motor.Position - other.motor.Position).sqrMagnitude <= 1.45f * 1.45f) adjacentAllies++;
+                    }
+                    score += adjacentAllies * 2.2f;
+                }
+                if (score < bestScore)
+                {
+                    bestScore = score;
                     m.targetKind = LaneTargetKind.Minion;
                     m.targetId = other.id;
                 }
@@ -873,6 +1136,21 @@ namespace Moba.LaneSlice
 
         private void FireMinionAttack(MinionState m, Vector2 tPos)
         {
+            if (m.targetKind == LaneTargetKind.None ||
+                !IsValidHostileTarget(m.team, m.targetKind, m.targetId, out Vector2 livePos, out float liveRad))
+            {
+                return;
+            }
+            tPos = livePos;
+            float baseRange = m.kind == MinionKind.Catapult
+                ? tuning.minionCatapultRange
+                : (m.ranged ? tuning.minionRangedRange : tuning.minionMeleeRange);
+            float hitReach = GetMinionHitReach(m, baseRange, liveRad);
+            if (!m.ranged && m.kind != MinionKind.Catapult && Vector2.Distance(m.motor.Position, livePos) > hitReach)
+            {
+                return;
+            }
+
             float fallbackDmg = m.kind == MinionKind.Catapult
                 ? tuning.minionCatapultDamage
                 : (m.ranged ? tuning.minionRangedDamage : tuning.minionMeleeDamage);
@@ -906,6 +1184,10 @@ namespace Moba.LaneSlice
                     m.kind == MinionKind.Catapult ? 0.65f : 0.4f, dmg, string.Empty);
                 return;
             }
+
+            Vector2 contactPt = Vector2.Lerp(m.motor.Position, tPos, 0.72f);
+            PushEvent(LaneEventKind.MinionMeleeStrike, m.team, contactPt, DirectionTo(m.motor.Position, tPos, Vector2.right),
+                0.35f, dmg, string.Empty);
 
             if (m.targetKind == LaneTargetKind.Hero)
             {

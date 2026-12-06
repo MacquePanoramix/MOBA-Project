@@ -158,6 +158,7 @@ namespace Moba.LaneSlice
         BombWJump = 50,
         BarricadePlaced = 51,
         TimingCheckResult = 52,
+        MinionMeleeStrike = 53,
     }
 
     public enum TimingCheckKind : byte
@@ -926,7 +927,7 @@ namespace Moba.LaneSlice
 
         public float bombWApproachRange = 2.45f;
         public float bombWCorridorWidth = 2.85f;
-        public float bombWMaxCorridorReach = 9.5f;
+        public float bombWMaxCorridorReach = 14.0f;
         public float bombWCooldown = 12.0f;
         public StatFormula bombWMaxThicknessFormula = new StatFormula(5.20f, 0.20f, ScalingCurve.Diminishing, 3.00f, 65f);
         public StatFormula bombWJumpSpeedFormula = new StatFormula(11.5f, 0.50f, ScalingCurve.Diminishing, 14.5f, 60f);
@@ -1237,6 +1238,7 @@ namespace Moba.LaneSlice
         public bool siegeEmpowered;
         public bool windingUp;
         public float attackWindupProgress;
+        public int attackSeq;
         public float speed;
         public string laneId;
         public float x;

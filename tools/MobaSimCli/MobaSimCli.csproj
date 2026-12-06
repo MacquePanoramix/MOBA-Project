@@ -27,6 +27,7 @@
     <!-- Exact LaneSlice pure simulation + AI + QA runtime modules -->
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneAnomalyDetector.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBalanceProfile.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBattlefieldGeometryValidator.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBot.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotBuilds.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotComms.cs" />

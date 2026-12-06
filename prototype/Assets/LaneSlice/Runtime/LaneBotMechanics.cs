@@ -786,7 +786,9 @@ namespace Moba.LaneSlice
             for (int i = 0; i < view.AlliedMinions.Count; i++)
             {
                 MinionSnap am = view.AlliedMinions[i];
-                float reach = am.kind == MinionKind.Catapult ? 5.6f : (am.ranged ? 4.9f : 1.85f);
+                float reach = am.kind == MinionKind.Catapult
+                    ? (tuning.minionCatapultRange + 0.69f)
+                    : (am.ranged ? (tuning.minionRangedRange + 0.69f) : (tuning.minionMeleeRange + 0.56f));
                 if (Vector2.Distance(new Vector2(am.x, am.y), tPos) > reach) continue;
                 float dmg = am.kind == MinionKind.Catapult
                     ? tuning.minionCatapultDamage
@@ -952,6 +954,88 @@ namespace Moba.LaneSlice
             if (Vector2.Distance(pos, tPos) > enemyTower.attackRange + 0.9f) return false;
             if (enemyTower.visibleTargetId == selfHeroId) return true;
             return !HasHealthyAlliedMinionUnderTower(view, tPos, enemyTower.attackRange);
+        }
+
+        public static bool IsSafeToChannelRecall(
+            TeamPerceptionView view,
+            HeroSnap self,
+            Vector2 selfPos,
+            BotTowerView enemyTower,
+            bool enemyVisible,
+            float enemyDist)
+        {
+            if (view == null || self == null || self.phase != LanePhase.Idle ||
+                self.stunTimer > 0f || self.bombWActive || self.bombWJumping)
+            {
+                return false;
+            }
+            if (self.curseTimer > 0f || self.heatTimer > 0f || self.deferredDamageTotal > 0.5f)
+            {
+                return false;
+            }
+            if (enemyVisible && enemyDist <= 9.5f) return false;
+            if (enemyTower != null && enemyTower.alive &&
+                Vector2.Distance(selfPos, new Vector2(enemyTower.x, enemyTower.y)) <= enemyTower.attackRange + 1.8f)
+            {
+                return false;
+            }
+            for (int mi = 0; mi < view.VisibleMonsters.Count; mi++)
+            {
+                MonsterSnap mon = view.VisibleMonsters[mi];
+                if (mon.hp > 0f && Vector2.Distance(selfPos, new Vector2(mon.x, mon.y)) <= 6.0f)
+                {
+                    return false;
+                }
+            }
+            for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
+            {
+                MinionSnap em = view.VisibleEnemyMinions[i];
+                if (Vector2.Distance(selfPos, new Vector2(em.x, em.y)) <= 7.8f)
+                {
+                    return false;
+                }
+            }
+            for (int i = 0; i < view.VisibleProjectiles.Count; i++)
+            {
+                ProjectileSnap p = view.VisibleProjectiles[i];
+                if (p.team == view.Team) continue;
+                if (Vector2.Distance(selfPos, new Vector2(p.targetX, p.targetY)) <= 1.4f)
+                {
+                    return false;
+                }
+            }
+            for (int i = 0; i < view.VisibleEnemyBombs.Count; i++)
+            {
+                BombSnap b = view.VisibleEnemyBombs[i];
+                if (b.timeLeft > 10.5f) continue;
+                if (!b.dropped && b.carrierHeroId == self.id) return false;
+                if (b.dropped && Vector2.Distance(selfPos, new Vector2(b.x, b.y)) <= b.radius + 0.6f) return false;
+            }
+            return true;
+        }
+
+        public static bool HasImmediateRecallThreat(
+            TeamPerceptionView view,
+            Vector2 selfPos,
+            HeroSnap nearestEnemy,
+            float heroThreatDist)
+        {
+            if (nearestEnemy != null && Vector2.Distance(selfPos, new Vector2(nearestEnemy.x, nearestEnemy.y)) < heroThreatDist)
+            {
+                return true;
+            }
+            if (view == null) return false;
+            for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
+            {
+                MinionSnap em = view.VisibleEnemyMinions[i];
+                if (Vector2.Distance(selfPos, new Vector2(em.x, em.y)) <= 5.0f) return true;
+            }
+            for (int i = 0; i < view.VisibleMonsters.Count; i++)
+            {
+                MonsterSnap mon = view.VisibleMonsters[i];
+                if (mon.hp > 0f && Vector2.Distance(selfPos, new Vector2(mon.x, mon.y)) <= 4.5f) return true;
+            }
+            return false;
         }
 
         private static bool IsOutsideEnemyBaseGate(LaneMatch match, TeamPerceptionView view, Vector2 pt)

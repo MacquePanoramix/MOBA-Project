@@ -228,8 +228,8 @@ def build_world_spec():
     floor_poly = catmull_rom_chain(upper_floor + lower_floor, samples_per_seg=8, closed=True)
 
     # 2. Navigable River + Bank-Recessed Objective Bays (O1 East-North Bank, O2 West-South Bank)
-    # Main river S-channel stays ~12-14u wide along x = cx(y) even while teams contest inside O1/O2 bays!
-    river_ys = np.linspace(-58.5, 58.5, 64)
+    # Main river S-channel stays ~12-14u wide along x = cx(y) while clipping cleanly inside floorBoundary!
+    river_ys = np.linspace(-53.8, 51.8, 64)
     river_left, river_right = [], []
     for y in river_ys:
         cx = 2.4 * math.sin(y / 19.0)
@@ -278,56 +278,51 @@ def build_world_spec():
     ])
 
     # 3B. Safe Jungle Varied Camp Architecture (DISTINCT silhouettes for S1N vs S1S, S2, S3!)
-    # S1N: Stepped L-fortress elbow + separate tactical outpost stone framing S1N clearing
-    add_mirrored_mass("safe_s1N_elbow", "safe_camp_wall", [
-        (-68.5, 10.5), (-83.5, 10.0), (-85.2, 16.5), (-84.2, 27.5),
-        (-79.2, 27.0), (-79.5, 15.2), (-68.5, 14.8)
+    # S1N: Unified L-bastion merging the former mid_t2_wall_N seam + separate tactical outpost stone framing S1N clearing
+    add_mirrored_mass("safe_s1N_mid_bastion", "safe_camp_wall", [
+        (-83.8, 5.6), (-64.8, 6.0), (-63.4, 9.8), (-68.2, 14.6),
+        (-79.2, 15.2), (-79.0, 25.6), (-84.0, 26.0), (-85.4, 15.5)
     ])
     add_mirrored_mass("safe_s1N_cap", "safe_camp_wall", [
-        (-81.2, 30.8), (-71.2, 32.8), (-71.8, 28.4), (-80.2, 27.5)
+        (-81.2, 32.0), (-71.2, 33.4), (-71.8, 29.4), (-80.2, 29.0)
     ])
-    # S1S: Deliberately DIFFERENT from S1N — staggered hooked ridge + detached southern rock island
-    add_mirrored_mass("safe_s1S_hook", "safe_camp_wall", [
-        (-68.5, -10.5), (-83.5, -10.0), (-85.2, -17.2), (-81.2, -24.5),
-        (-77.5, -22.5), (-79.8, -15.2), (-68.5, -14.8)
+    # S1S: Deliberately DIFFERENT from S1N — unified hooked mid-T2 bastion + detached southern rock island
+    add_mirrored_mass("safe_s1S_mid_bastion", "safe_camp_wall", [
+        (-83.8, -5.6), (-64.8, -6.0), (-63.4, -9.8), (-68.2, -14.6),
+        (-79.5, -15.2), (-77.5, -22.5), (-81.2, -24.5), (-85.4, -16.2)
     ])
     add_mirrored_mass("safe_s1S_pillar", "safe_camp_wall", [
-        (-84.5, -27.0), (-84.0, -33.5), (-73.2, -33.2), (-72.5, -28.8), (-80.2, -28.2)
+        (-84.5, -27.2), (-84.0, -33.5), (-73.2, -33.2), (-72.5, -28.8), (-80.2, -28.2)
     ])
-
-    # Mid T2 Lane Buttresses (stepped inner stone shoulders framing Mid lane)
-    mid_t2_rock = [(-83.0, 5.2), (-64.5, 5.8), (-63.0, 9.8), (-73.5, 10.6), (-82.2, 8.6)]
-    add_mirrored_mass("mid_t2_wall_N", "lane_wall", mid_t2_rock)
-    add_mirrored_mass("mid_t2_wall_S", "lane_wall", [(x, -y) for x, y in mid_t2_rock])
 
     # S2 Canyon Bend (replaces uniform oval: stepped diagonal ridge separating S1, S2 & S3)
     add_mirrored_mass("safe_s2N_canyon", "safe_camp_wall", [
-        (-70.5, 37.0), (-67.8, 43.2), (-59.5, 42.5), (-58.0, 36.2), (-63.5, 34.0)
+        (-70.5, 37.0), (-67.8, 43.0), (-60.2, 42.2), (-59.0, 36.2), (-63.8, 34.2)
     ])
     add_mirrored_mass("safe_s2S_canyon", "safe_camp_wall", [
-        (-70.5, -37.0), (-67.8, -43.2), (-59.5, -42.5), (-58.0, -36.2), (-63.5, -34.0)
+        (-70.5, -37.0), (-67.8, -43.0), (-60.2, -42.2), (-59.0, -36.2), (-63.8, -34.2)
     ])
 
-    # S3 Safe Outer Terraces (shields S3 deep inside Safe bowl — NO quick river/lane hop shortcut!)
+    # S3 Safe Outer Terraces (shields S3 deep inside Safe bowl cleanly inside Top/Bot lane curbs!)
     add_mirrored_mass("safe_s3N_terrace", "safe_camp_wall", [
-        (-87.2, 41.2), (-83.5, 52.8), (-73.5, 56.2), (-67.5, 53.0),
-        (-69.5, 49.4), (-76.5, 51.2), (-81.2, 45.2), (-82.2, 39.2)
+        (-86.6, 41.2), (-82.2, 49.4), (-73.0, 53.8), (-67.4, 51.4),
+        (-69.2, 48.2), (-76.0, 49.6), (-81.0, 45.0), (-82.2, 39.2)
     ])
     add_mirrored_mass("safe_s3S_terrace", "safe_camp_wall", [
-        (-87.2, -41.2), (-83.5, -52.8), (-73.5, -56.2), (-67.5, -53.0),
-        (-69.5, -49.4), (-76.5, -51.2), (-81.2, -45.2), (-82.2, -39.2)
+        (-86.6, -41.2), (-82.2, -49.4), (-73.0, -53.8), (-67.4, -51.4),
+        (-69.2, -48.2), (-76.0, -49.6), (-81.0, -45.0), (-82.2, -39.2)
     ])
 
     # 3C. GREAT SAFE-TO-ADVANCED MOUNTAIN RIDGE (Deep Separation per Sec. 9!)
-    # Joins north/south woodland seals near y=±46..54 so Safe jungler must route via Mid Gate (y=±8.5),
+    # Joins north/south woodland seals near y=±46..51 so Safe jungler must route via Mid Gate (y=±8.5),
     # Outer T2 Wing (|x|~80), or cut through dense ridge woods — creating real 2x gank separation at 2.40 u/s!
     ridge_n_hi = [
-        (-57.5, 54.0), (-49.2, 54.2), (-46.2, 45.5), (-46.0, 29.8),
-        (-52.8, 29.5), (-56.8, 38.8), (-58.2, 47.5)
+        (-56.6, 51.2), (-50.5, 51.6), (-46.6, 44.5), (-46.0, 30.0),
+        (-52.8, 29.8), (-56.2, 38.8), (-57.2, 46.8)
     ]
     ridge_n_lo = [
-        (-46.2, 24.8), (-45.8, 12.8), (-52.2, 9.8), (-58.2, 12.2),
-        (-56.5, 21.5), (-51.5, 25.0)
+        (-46.2, 24.8), (-45.8, 12.8), (-52.2, 9.8), (-57.6, 12.2),
+        (-55.8, 21.5), (-51.5, 25.0)
     ]
     add_mirrored_mass("ridge_N_upper", "separation_ridge", ridge_n_hi)
     add_mirrored_mass("ridge_N_lower", "separation_ridge", ridge_n_lo)
@@ -354,7 +349,7 @@ def build_world_spec():
         (-42.5, -36.0), (-33.8, -33.2), (-32.2, -38.6), (-40.6, -42.2)
     ])
     add_mirrored_mass("bot_tri_spur", "lane_wall", [
-        (-25.8, -42.0), (-18.5, -39.5), (-16.8, -33.2), (-21.5, -31.8), (-26.0, -37.2)
+        (-25.6, -42.4), (-18.2, -40.4), (-16.6, -35.6), (-21.0, -34.8), (-25.8, -38.4)
     ])
     # A1S Bot Adv Wall: Asymmetric South-West Arc + detached A1S-A2S separator nib
     add_mirrored_mass("adv_a1S_arc", "adv_camp_wall", [
@@ -495,10 +490,10 @@ def build_world_spec():
         trees.append({"id": f"T{tid:03d}", "x": round(x, 2), "y": round(y, 2), "r": r, "role": role, "cuttable": cuttable})
 
     for side, sgn in [("Blue", -1.0), ("Red", 1.0)]:
-        # (a) SEALED Great Ridge Cleft Trees (dense multi-layer cleft at |x|~48..51, y=±25..29 — impassable until cut!)
+        # (a) SEALED Great Ridge Cleft Trees (dense multi-layer cleft at |x|~47..51, y=±26..29 — >=1.0u off walls while sealing cleft!)
         for tx, ty, cut in [
-            (47.2, 25.4, True), (48.5, 26.2, True), (47.4, 27.3, True),
-            (48.8, 28.1, True), (47.6, 29.1, True), (50.6, 26.8, False), (50.8, 28.2, False),
+            (49.0, 25.95, True), (49.0, 27.35, True), (49.0, 28.75, True),
+            (47.6, 26.30, True), (47.6, 27.75, True), (47.6, 28.95, False), (50.5, 27.35, False),
         ]:
             add_tree(sgn * tx, ty, role="ridge_cleft_cut" if cut else "dense_thicket", cuttable=cut)
             add_tree(sgn * tx, -ty, role="ridge_cleft_cut" if cut else "dense_thicket", cuttable=cut)
@@ -506,33 +501,34 @@ def build_world_spec():
         # (b) SEALED S3 Wing-to-Ridge Woodland (organic irregular staggered 2-row grove sealing S3 from instant Top/Bot lane shortcut!)
         # Leaves sparse navigable outer-lane edge while closing direct S3->Lane cut unless Tortuga eats through!
         wing_grove = [
-            (67.6, 53.8, True), (66.5, 53.0, False), (64.9, 53.6, True), (63.3, 52.8, True), (61.9, 53.8, True),
-            (60.4, 52.4, False), (59.0, 53.6, False), (58.2, 51.6, False),
-            (65.6, 51.2, False), (63.8, 50.6, True), (61.8, 49.8, False), (59.8, 49.5, False),
+            (66.2, 53.6, True), (65.4, 52.4, False), (64.2, 53.4, True), (62.8, 52.4, True), (61.4, 53.4, True),
+            (60.0, 52.0, False), (58.6, 53.2, False), (58.8, 50.6, False),
+            (65.2, 50.6, False), (63.6, 50.2, True), (61.8, 49.4, False), (59.8, 49.2, False),
         ]
         for tx, ty, cut in wing_grove:
             add_tree(sgn * tx, ty, role="wing_lane_cut" if cut else "dense_thicket", cuttable=cut)
             add_tree(sgn * tx, -ty, role="wing_lane_cut" if cut else "dense_thicket", cuttable=cut)
 
-        # (c) TOP SOLO ORGANIC JUKE WOODLAND (NO straight fence! Curving pockets + stealth corner + walkable clearings!)
+        # (c) TOP SOLO ORGANIC JUKE WOODLAND (clear of Top paved road/curb & clear of ridge_N_upper!)
         top_woodland = [
-            # Inner dense pocket guarding Top lane corner (cuttable emergent backdoor at (44.8, 46.2))
-            (41.2, 44.5, False), (42.8, 45.2, False), (44.5, 45.8, True), (45.2, 47.4, True),
-            # Outer staggered copse forming curved retreat trail north of Top T1/T2
-            (44.2, 54.6, False), (46.0, 55.8, False), (47.8, 55.0, False), (49.6, 56.5, False),
-            (51.4, 55.4, False), (53.2, 57.0, False), (54.8, 55.2, False),
-            # Deep outer glade edge (curved Dota pocket with 2.7u navigable juke opening)
-            (49.2, 51.4, False), (51.2, 50.2, True), (53.0, 51.8, False),
+            # Inner dense pocket guarding Top lane corner near top_solo_bastion (cuttable emergent backdoor)
+            (41.2, 44.5, False), (42.8, 45.2, False), (44.4, 46.2, True), (45.0, 47.2, True),
+            # Outer north-wall staggered glade north of Top T1/T2 road (inside upper_floor, outside Top curb)
+            (51.8, 66.2, False), (58.4, 67.6, False), (64.8, 67.4, True), (57.2, 67.4, False),
+            (59.0, 67.8, False), (61.0, 67.6, True), (63.0, 67.4, False),
+            # West shoulder pocket north of Top bend near (-44..48, 60..63)
+            (46.2, 62.6, False), (48.0, 63.8, True), (49.8, 64.9, False),
         ]
         for tx, ty, cut in top_woodland:
             add_tree(sgn * tx, ty, role="top_juke_woodland", cuttable=cut)
 
-        # (d) BOT DUO ASYMMETRIC SCATTERED COPSES (Lighter sparse woodland — supports longer trading lanes & multi-angle flanks)
+        # (d) BOT DUO ASYMMETRIC SCATTERED COPSES (clear of Bot paved road/curb, inside widened lower_floor)
         bot_woodland = [
-            (48.8, -56.2, False), (50.4, -57.6, False), (52.4, -56.8, False),
-            (54.2, -58.2, True), (56.2, -56.6, False),
-            # S3 outer edge pocket (cleanly west of safe_s3S_watch bush)
-            (61.5, -58.5, False), (63.4, -57.6, False),
+            # North-shoulder / inner jungle fringe clear of Bot road
+            (46.0, -47.2, False), (44.2, -45.4, False), (42.6, -44.2, False),
+            # South outer wall pocket clear south of Bot T2-to-T1 diagonal road
+            (59.2, -67.6, True), (61.2, -67.8, False),
+            (63.4, -67.6, False), (65.4, -67.2, False),
         ]
         for tx, ty, cut in bot_woodland:
             add_tree(sgn * tx, ty, role="bot_woodland", cuttable=cut)
@@ -542,12 +538,12 @@ def build_world_spec():
             # Base Courtyard Nook clusters behind Barracks along outer citadel shoulder (clear of Top/Bot paved gates)
             (114.6, 22.8, False), (116.2, 21.2, False), (113.0, 26.2, True), (111.5, 28.0, False),
             (115.6, 18.6, False), (117.2, 16.8, False), (114.2, 19.8, False),
-            # Safe Mid-Base Elbow thickets (multi-spot cuttable back-alley through S1 flank!)
-            (86.5, 11.8, False), (88.0, 10.6, False), (88.2, 13.4, True), (85.8, 13.8, False),
+            # Safe Mid-Base Elbow thickets (multi-spot cuttable back-alley through S1 flank, >=1.1u from base_mid_bastion!)
+            (86.5, 11.8, False), (87.4, 10.6, False), (87.2, 13.4, True), (86.4, 15.0, False),
             # Safe S1-to-S2 interior woodland cluster
             (66.2, 23.8, False), (67.6, 25.5, True), (65.4, 26.4, False), (68.2, 27.6, False),
-            # Safe Ridge-to-Mid pocket thicket (emergent cuttable shortcut from Mid T2 corridor into S2!)
-            (57.8, 15.6, False), (59.4, 17.0, True), (56.4, 17.8, False), (59.0, 19.2, False),
+            # Safe Ridge-to-Mid pocket thicket (emergent cuttable shortcut from Mid T2 corridor into S2, clear of ridge_N_lower!)
+            (59.4, 15.6, False), (60.6, 17.2, True), (59.0, 18.6, False), (60.8, 19.8, False),
             # S3 ridge shoulder flank (clear of Top/Bot bend)
             (83.8, 35.6, False), (85.4, 34.4, False), (83.2, 37.4, False), (85.0, 36.8, False),
         ]
@@ -570,38 +566,39 @@ def build_world_spec():
         add_tree(tx, ty, role="pit_woodland", cuttable=False)
         add_tree(-tx, -ty, role="pit_woodland", cuttable=False)
 
-    # 7. Purposeful Varied Bushes (L-corners, extended side-lane trading strips, river guards, pit pockets; ZERO wall/tree overlaps!)
+    # 7. Purposeful Varied Bushes (L-corners, extended side-lane trading strips, river guards, pit pockets; ZERO wall/tree/water overlaps!)
     bushes = []
 
     def add_bush(bid, purpose, spine):
         bushes.append({"id": bid, "purpose": purpose, "pts": ribbon_polygon(spine, samples_per_seg=8, cap_pts=8)})
 
-    # 7A. Top Solo: Extended Split Trading Bushes (facing lane curve) + Top River Guard + Juke Pocket
-    add_bush("top_lane_W", "lane_trading", [(-12.8, 50.2, 1.05), (-8.5, 51.6, 1.15), (-4.2, 52.4, 1.05)])
-    add_bush("top_lane_E", "lane_trading", [(4.2, 52.4, 1.05), (8.5, 51.6, 1.15), (12.8, 50.2, 1.05)])
+    # 7A. Top Solo: Dry-Bank Split Trading Bushes (Bushes[0] keeps center+0.5 inside & center-6.0 outside/LOS!) + Top River Guard + Juke Pocket
+    add_bush("top_lane_W", "lane_trading", [(-13.8, 49.0, 1.05), (-11.3, 49.8, 1.12), (-9.0, 50.4, 1.00)])
+    add_bush("top_lane_E", "lane_trading", [(12.2, 49.8, 1.00), (14.4, 49.2, 1.10), (16.8, 48.6, 1.00)])
     for side, sgn in [("B", -1.0), ("R", 1.0)]:
         add_bush(f"{side}_top_riv_guard", "gank_guard", [(sgn * 18.5, 43.4, 1.0), (sgn * 21.8, 43.8, 1.1), (sgn * 25.0, 44.0, 1.0)])
         add_bush(f"{side}_top_wood_alcove", "lane_trading", [(sgn * 43.2, 50.5, 0.95), (sgn * 45.6, 51.4, 1.05)])
 
-    # 7B. Bot Duo: 3-Segment Extended Curved Trading Alcove (for 2v2 bush weaving!) + Tri-Bush + Corner Wrap
-    add_bush("bot_lane_mid", "lane_trading", [(-3.0, -55.4, 1.1), (0.0, -56.2, 1.25), (3.0, -55.4, 1.1)])
-    add_bush("bot_lane_W", "lane_trading", [(-13.8, -51.6, 1.0), (-10.2, -53.6, 1.15), (-6.4, -54.5, 1.05)])
-    add_bush("bot_lane_E", "lane_trading", [(6.4, -54.5, 1.05), (10.2, -53.6, 1.15), (13.8, -51.6, 1.0)])
+    # 7B. Bot Duo: Dry-Bank Curved Trading Bushes + Non-Self-Intersecting Tri-Bush + Corner Wrap
+    add_bush("bot_lane_mid", "lane_trading", [(-16.2, -51.6, 0.88), (-14.0, -52.2, 0.94), (-11.8, -52.6, 0.88)])
+    add_bush("bot_lane_W", "lane_trading", [(-26.6, -52.8, 0.95), (-23.6, -53.0, 1.02), (-20.6, -52.4, 0.95)])
+    add_bush("bot_lane_E", "lane_trading", [(20.6, -52.4, 0.95), (23.6, -53.0, 1.02), (26.6, -52.8, 0.95)])
     for side, sgn in [("B", -1.0), ("R", 1.0)]:
-        # Signature corner-wrapping Bot Tri-Bush L-chevron!
-        add_bush(f"{side}_bot_tribush", "gank_tribush", [(sgn * 27.2, -41.2, 1.15), (sgn * 29.8, -39.4, 1.3), (sgn * 31.8, -41.8, 1.1)])
-        add_bush(f"{side}_bot_riv_mouth", "gank_tribush", [(sgn * 14.8, -44.2, 1.05), (sgn * 17.5, -42.6, 1.15), (sgn * 19.8, -42.4, 1.0)])
+        # Signature corner-wrapping Bot Tri-Bush L-chevron (gentle bend -> zero self-intersection, >=1.1u clear!)
+        add_bush(f"{side}_bot_tribush", "gank_tribush", [(sgn * 28.0, -41.6, 0.95), (sgn * 30.6, -40.4, 1.02), (sgn * 33.4, -41.4, 0.95)])
+        add_bush(f"{side}_bot_riv_mouth", "gank_tribush", [(sgn * 14.2, -45.0, 0.98), (sgn * 17.0, -43.8, 1.04), (sgn * 19.6, -43.6, 0.95)])
 
-    # 7C. Mid River Pushed-Back Curved Brushes (Season 14 gank reaction margin)
-    for side, sgn in [("B", -1.0), ("R", 1.0)]:
-        add_bush(f"{side}_mid_riv_N", "mid_river_pushed", [(sgn * 11.4, 10.0, 1.1), (sgn * 13.2, 12.8, 1.2), (sgn * 14.0, 16.0, 1.05)])
-        add_bush(f"{side}_mid_riv_S", "mid_river_pushed", [(sgn * 11.4, -10.0, 1.1), (sgn * 13.2, -12.8, 1.2), (sgn * 14.0, -16.0, 1.05)])
+    # 7C. Mid River Pushed-Back Curved Brushes (shifted safely onto dry riverbanks > -0.35u)
+    add_bush("B_mid_riv_N", "mid_river_pushed", [(-11.4, 10.0, 0.98), (-12.5, 12.8, 1.04), (-13.1, 15.8, 0.96)])
+    add_bush("B_mid_riv_S", "mid_river_pushed", [(-13.4, -10.2, 0.88), (-14.2, -12.8, 0.94), (-14.8, -15.6, 0.88)])
+    add_bush("R_mid_riv_N", "mid_river_pushed", [(13.4, 10.2, 0.88), (14.2, 12.8, 0.94), (14.8, 15.6, 0.88)])
+    add_bush("R_mid_riv_S", "mid_river_pushed", [(11.4, -10.0, 0.98), (12.5, -12.8, 1.04), (13.1, -15.8, 0.96)])
 
-    # 7D. Objective Bank Preparation & River Pixel Bushes (180° rotational)
+    # 7D. Objective Bank Preparation & River Pixel Bushes (dry ground > -0.35u, zero wall overlap)
     add_bush("O1_riv_watch_W", "objective_vision", [(-10.5, 25.0, 1.05), (-10.2, 28.4, 1.1)])
-    add_bush("O1_back_flank", "objective_vision", [(15.2, 35.8, 1.0), (17.2, 34.0, 1.1), (17.5, 31.2, 0.95)])
+    add_bush("O1_back_flank", "objective_vision", [(17.6, 36.8, 0.92), (20.2, 35.8, 0.98), (22.6, 34.4, 0.92)])
     add_bush("O2_riv_watch_E", "objective_vision", [(10.5, -25.0, 1.05), (10.2, -28.4, 1.1)])
-    add_bush("O2_back_flank", "objective_vision", [(-14.0, -37.8, 0.95), (-11.2, -39.0, 1.0), (-8.4, -39.2, 0.9)])
+    add_bush("O2_back_flank", "objective_vision", [(-24.8, -26.8, 0.92), (-24.6, -29.4, 0.96), (-23.8, -32.0, 0.92)])
 
     # 7E. Jungle Corner-Wrap Ambush & Safe Invade Watch Bushes
     for side, sgn in [("B", -1.0), ("R", 1.0)]:
@@ -1797,9 +1794,14 @@ document.getElementById('metricsBox').innerHTML = mRows.map(([k,v]) => `<div cla
 def export_unity_map_json(spec, masks, metrics, out_path):
     """Export clean Unity JsonUtility-native JSON (no nested lists or Dictionary keys) with elevationGrid."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    elev_step = 4  # 1.0u sample grid -> 268 x 168 array
-    elev_sub = np.round(masks["elevation"][::elev_step, ::elev_step], 3)
-    h_e, w_e = elev_sub.shape
+    elev_step = 4  # 1.0u sample grid -> 268 x 168 array (4x4 block mean preserves exact +-X symmetry)
+    elev_full = masks["elevation"]
+    h_full, w_full = elev_full.shape
+    h_e, w_e = h_full // elev_step, w_full // elev_step
+    elev_sub = np.round(
+        elev_full[:h_e * elev_step, :w_e * elev_step].reshape(h_e, elev_step, w_e, elev_step).mean(axis=(1, 3)),
+        3,
+    )
 
     def v2(pt):
         return {"x": round(float(pt[0]), 2), "y": round(float(pt[1]), 2)}
@@ -1860,6 +1862,16 @@ def main():
     spec = build_world_spec()
     masks = build_grid_masks(spec)
     metrics = validate_and_measure(spec, masks)
+
+    # Strict geometric integrity guards (Stage 2B-1)
+    assert metrics["counts"]["wall_masses"] == 52, f"Expected 52 wall_masses, got {metrics['counts']['wall_masses']}"
+    assert metrics["counts"]["trees"] == 244, f"Expected 244 trees, got {metrics['counts']['trees']}"
+    assert metrics["counts"]["bushes"] == 37, f"Expected 37 bushes, got {metrics['counts']['bushes']}"
+    assert metrics["connectivity"]["isolated_nav_pixels"] == 0, f"Isolated nav pixels: {metrics['connectivity']['isolated_nav_pixels']}"
+    assert len(metrics["connectivity"]["unreachable_landmarks"]) == 0, f"Unreachable landmarks: {metrics['connectivity']['unreachable_landmarks']}"
+    assert len(metrics["connectivity"]["bush_wall_or_tree_overlaps"]) == 0, f"Bush overlaps: {metrics['connectivity']['bush_wall_or_tree_overlaps']}"
+    assert len(metrics["connectivity"]["tree_camp_or_tower_warnings"]) == 0, f"Tree warnings: {metrics['connectivity']['tree_camp_or_tower_warnings']}"
+    assert metrics["jungle_by_team"]["Blue"]["safe_vs_adv_gank_ratio"] >= 1.98, f"Safe/Adv gank ratio dropped: {metrics['jungle_by_team']['Blue']['safe_vs_adv_gank_ratio']}"
 
     (OUT_DIR / "battlefield_v2_geometry.json").write_text(json.dumps({"spec": spec, "metrics": metrics}, indent=2), encoding="utf-8")
     export_unity_map_json(spec, masks, metrics, UNITY_MAP_PATH)

@@ -738,6 +738,190 @@ namespace Moba.LaneSlice
             return NearestWalkable(c, false, extraBlocked);
         }
 
+        public Vector2 FindDynamicReturnSpot(
+            int wallPolyIndex,
+            Vector2 currentAcrossPos,
+            Vector2 fallbackOriginPos,
+            Vector2 initialJumpDir,
+            float maxWallThickness,
+            Func<Vector2, bool> extraBlocked)
+        {
+            if (wallPolyIndex < 0 || wallPolyIndex >= wallPolys.Count)
+            {
+                return NearestWalkable(fallbackOriginPos, false, extraBlocked);
+            }
+
+            Vector2 wallEdgePt = ClosestPointOnWallPolygon(wallPolyIndex, currentAcrossPos, out float edgeDist);
+            Vector2 revInit = initialJumpDir.sqrMagnitude > 0.0001f ? -initialJumpDir.normalized : Vector2.left;
+            Vector2 localDir = (wallEdgePt - currentAcrossPos).sqrMagnitude > 0.0001f
+                ? (wallEdgePt - currentAcrossPos).normalized
+                : revInit;
+
+            float[] angleOffsets = { 0f, 12f, -12f, 24f, -24f, 36f, -36f, 48f, -48f, 60f, -60f };
+            bool hasObstructedExit = false;
+            Vector2 bestObstructedExit = Vector2.zero;
+
+            for (int pass = 0; pass < 2; pass++)
+            {
+                int dirCount = pass == 0 ? angleOffsets.Length : 1;
+                for (int ai = 0; ai < dirCount; ai++)
+                {
+                    Vector2 dir;
+                    if (pass == 0)
+                    {
+                        float rad = angleOffsets[ai] * Mathf.Deg2Rad;
+                        float cs = Mathf.Cos(rad);
+                        float sn = Mathf.Sin(rad);
+                        dir = new Vector2(localDir.x * cs - localDir.y * sn, localDir.x * sn + localDir.y * cs).normalized;
+                    }
+                    else
+                    {
+                        float dot = Mathf.Clamp(Vector2.Dot(localDir, revInit), -1f, 1f);
+                        float angDeg = Mathf.Acos(dot) * Mathf.Rad2Deg;
+                        if (angDeg <= 10f) continue;
+                        dir = revInit;
+                    }
+
+                    if (TryProbeDynamicReturnRay(
+                        wallPolyIndex, currentAcrossPos, dir, edgeDist, maxWallThickness, extraBlocked,
+                        out Vector2 landSpot, out bool foundObstructed, out Vector2 exitEdge))
+                    {
+                        return landSpot;
+                    }
+
+                    if (!hasObstructedExit && foundObstructed)
+                    {
+                        hasObstructedExit = true;
+                        bestObstructedExit = exitEdge;
+                    }
+                }
+            }
+
+            // Obstructed landing around wall exit: pick nearest walkable point that crosses the wall
+            if (hasObstructedExit)
+            {
+                for (int ring = 1; ring <= 8; ring++)
+                {
+                    float r = ring * 0.50f;
+                    for (int i = 0; i < 20; i++)
+                    {
+                        float ang = i * Mathf.PI * 2f / 20f;
+                        Vector2 cand = ClampInsideBounds(bestObstructedExit + new Vector2(Mathf.Cos(ang) * r, Mathf.Sin(ang) * r));
+                        if (IsInsideWallPolygon(wallPolyIndex, cand)) continue;
+                        if (!IsWalkable(cand, false, extraBlocked) || !HasLandingClearance(cand, extraBlocked)) continue;
+                        if (SegmentCrossesWallPolygon(wallPolyIndex, currentAcrossPos, cand)) return cand;
+                    }
+                }
+            }
+
+            // Corner/curved-tip fallback: interpolate along chord toward fallback origin and try perpendicular/return rays
+            for (int s = 1; s <= 3; s++)
+            {
+                float frac = s * 0.25f;
+                Vector2 shifted = Vector2.Lerp(currentAcrossPos, fallbackOriginPos, frac);
+                Vector2 shiftDir = (fallbackOriginPos - shifted).sqrMagnitude > 0.01f
+                    ? (fallbackOriginPos - shifted).normalized
+                    : revInit;
+                if (TryProbeDynamicReturnRay(
+                    wallPolyIndex, shifted, shiftDir, edgeDist + 2.0f, maxWallThickness, extraBlocked,
+                    out Vector2 slideSpot, out _, out _))
+                {
+                    return slideSpot;
+                }
+            }
+
+            return FindSafeReturnSpot(wallPolyIndex, fallbackOriginPos, currentAcrossPos, extraBlocked);
+        }
+
+        private bool TryProbeDynamicReturnRay(
+            int wallPolyIndex,
+            Vector2 startPos,
+            Vector2 dir,
+            float edgeDist,
+            float maxWallThickness,
+            Func<Vector2, bool> extraBlocked,
+            out Vector2 landingSpot,
+            out bool foundObstructedExit,
+            out Vector2 obstructedExitPt)
+        {
+            landingSpot = Vector2.zero;
+            foundObstructedExit = false;
+            obstructedExitPt = Vector2.zero;
+
+            const float step = 0.15f;
+            float maxMarch = Mathf.Max(6.0f, edgeDist + maxWallThickness + 4.5f);
+            bool enteredWall = false;
+            bool exitedWall = false;
+            float wallEntryDist = 0f;
+
+            for (float d = step; d <= maxMarch; d += step)
+            {
+                Vector2 p = startPos + dir * d;
+                if (!IsInsideFloor(p)) return false;
+
+                bool insideTarget = IsInsideWallPolygon(wallPolyIndex, p);
+                for (int owi = 0; owi < wallPolys.Count; owi++)
+                {
+                    if (owi != wallPolyIndex && IsInsideWallPolygon(owi, p))
+                    {
+                        return false;
+                    }
+                }
+
+                if (!enteredWall)
+                {
+                    if (d > Mathf.Max(4.2f, edgeDist + 2.0f)) return false;
+                    if (insideTarget)
+                    {
+                        enteredWall = true;
+                        wallEntryDist = d;
+                    }
+                    continue;
+                }
+
+                if (!exitedWall)
+                {
+                    if (insideTarget)
+                    {
+                        if (d - wallEntryDist > maxWallThickness + step) return false;
+                    }
+                    else
+                    {
+                        exitedWall = true;
+                        if (!foundObstructedExit)
+                        {
+                            foundObstructedExit = true;
+                            obstructedExitPt = p;
+                        }
+                    }
+                }
+
+                if (exitedWall)
+                {
+                    if (insideTarget) return false;
+                    if (IsWalkable(p, false, extraBlocked) && HasLandingClearance(p, extraBlocked))
+                    {
+                        landingSpot = p;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private bool SegmentCrossesWallPolygon(int wallPolyIndex, Vector2 a, Vector2 b)
+        {
+            Vector2 d = b - a;
+            int samples = Mathf.Clamp(Mathf.CeilToInt(d.magnitude / 0.25f), 4, 48);
+            for (int i = 1; i < samples; i++)
+            {
+                Vector2 pt = a + d * (i / (float)samples);
+                if (IsInsideWallPolygon(wallPolyIndex, pt)) return true;
+            }
+            return false;
+        }
+
         public bool IsWallSegmentCrossable(Vector2 from, Vector2 to, float maxWallThickness, out float wallThicknessU)
         {
             int samples = 64;

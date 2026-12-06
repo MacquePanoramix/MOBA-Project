@@ -293,7 +293,10 @@ namespace Moba.LaneSlice
 
         private bool TryStartRecall(HeroState h)
         {
-            if (h == null || h.phase != LanePhase.Idle || h.stunTimer > 0f) return false;
+            if (h == null || h.phase != LanePhase.Idle || h.stunTimer > 0f || h.silenceTimer > 0f || h.bombWActive || h.bombWJumping)
+            {
+                return false;
+            }
             ClearAttackAndRoute(h);
             h.phase = LanePhase.Recalling;
             h.activeSlot = LaneAbilitySlot.None;

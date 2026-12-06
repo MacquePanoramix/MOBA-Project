@@ -45,6 +45,8 @@ namespace Moba.LaneSlice
         private float reactionDelayRemaining;
         private int lastThreatSignature;
         private bool retreatingToFountain;
+        private bool wasRecalling;
+        private float recallInterruptRetreatTimer;
         private bool hasLastMove;
         private Vector2 lastMoveSent;
         private bool hasLastAttackMove;
@@ -251,6 +253,7 @@ namespace Moba.LaneSlice
 
             Vector2 selfPos = new Vector2(self.x, self.y);
             bool inFountain = match.Map.IsInFountain(team, selfPos);
+            recallInterruptRetreatTimer = Mathf.Max(0f, recallInterruptRetreatTimer - dt);
             if (self.phase == LanePhase.Dead || inFountain)
             {
                 if (view.IsStandardMode && self.starterItemId == 0 && !match.Tuning.outerTowerEndsMatch)
@@ -264,15 +267,23 @@ namespace Moba.LaneSlice
             {
                 hasLastMove = false;
                 hasLastAttackMove = false;
+                wasRecalling = false;
+                recallInterruptRetreatTimer = 0f;
                 return;
             }
+
+            if (wasRecalling && self.phase != LanePhase.Recalling && !inFountain)
+            {
+                recallInterruptRetreatTimer = 3.0f;
+            }
+            wasRecalling = self.phase == LanePhase.Recalling;
 
             if (self.phase == LanePhase.Recalling)
             {
                 hasLastMove = false;
                 hasLastAttackMove = false;
-                if (brainKind == BotBrainKind.V050 && nearestEnemy != null &&
-                    Vector2.Distance(selfPos, new Vector2(nearestEnemy.x, nearestEnemy.y)) < 6.5f)
+                if ((brainKind == BotBrainKind.V050 || brainKind == BotBrainKind.LegacyV04) &&
+                    LaneBotMechanics.HasImmediateRecallThreat(view, selfPos, nearestEnemy, 6.5f))
                 {
                     // Cancel unsafe Recall under immediate visible threat
                     SendMoveIfNeeded(match, self, view.OwnFountainPos);
@@ -412,20 +423,8 @@ namespace Moba.LaneSlice
 
             if (currentDecision.goal == BotMacroGoalKind.Recall)
             {
-                bool towerClear = enemyTower == null || !enemyTower.alive ||
-                    Vector2.Distance(selfPos, new Vector2(enemyTower.x, enemyTower.y)) > enemyTower.attackRange + 1.5f;
-                bool monsterClear = true;
-                for (int mi = 0; mi < view.VisibleMonsters.Count; mi++)
-                {
-                    MonsterSnap mon = view.VisibleMonsters[mi];
-                    if (mon.hp > 0f && Vector2.Distance(selfPos, new Vector2(mon.x, mon.y)) <= 5.5f)
-                    {
-                        monsterClear = false;
-                        break;
-                    }
-                }
-                if (!inFountain && self.phase == LanePhase.Idle && towerClear && monsterClear &&
-                    (!enemyVisible || enemyDist > 9.5f))
+                if (!inFountain && recallInterruptRetreatTimer <= 0f &&
+                    LaneBotMechanics.IsSafeToChannelRecall(view, self, selfPos, enemyTower, enemyVisible, enemyDist))
                 {
                     SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.Recall });
                     return;
@@ -780,8 +779,10 @@ namespace Moba.LaneSlice
                 }
                 else
                 {
-                    if (view.IsStandardMode && !inFountain && self.phase == LanePhase.Idle &&
-                        (!enemyVisible || Vector2.Distance(selfPos, enemyPos) > 9.5f))
+                    BotTowerView legTower = FindNearestEnemyTower(view, selfPos);
+                    float legEnemyDist = enemyVisible ? Vector2.Distance(selfPos, enemyPos) : 99f;
+                    if (view.IsStandardMode && !inFountain && recallInterruptRetreatTimer <= 0f &&
+                        LaneBotMechanics.IsSafeToChannelRecall(view, self, selfPos, legTower, enemyVisible, legEnemyDist))
                     {
                         SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.Recall });
                         return;
@@ -793,8 +794,10 @@ namespace Moba.LaneSlice
             else if (hpPct < 0.24f || (self.resourceKind == HeroResourceKind.Mana && self.maxMana > 0f && self.mana < 28f && hpPct < 0.70f))
             {
                 retreatingToFountain = true;
-                if (view.IsStandardMode && !inFountain && self.phase == LanePhase.Idle &&
-                    (!enemyVisible || Vector2.Distance(selfPos, enemyPos) > 9.5f))
+                BotTowerView legTower = FindNearestEnemyTower(view, selfPos);
+                float legEnemyDist = enemyVisible ? Vector2.Distance(selfPos, enemyPos) : 99f;
+                if (view.IsStandardMode && !inFountain && recallInterruptRetreatTimer <= 0f &&
+                    LaneBotMechanics.IsSafeToChannelRecall(view, self, selfPos, legTower, enemyVisible, legEnemyDist))
                 {
                     SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.Recall });
                     return;

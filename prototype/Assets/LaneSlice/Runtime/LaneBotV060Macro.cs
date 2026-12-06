@@ -387,6 +387,24 @@ namespace Moba.LaneSlice
                         if (hpPct < 0.45f && bestCamp.isBuff) campScore -= 0.26f;
                         Consider(BotMacroGoalKind.Farm, campScore, bestCamp.anchor, role.ToString());
                     }
+                    else
+                    {
+                        BotCampMemory soonCamp = PickSoonestRespawningCamp(memory, role, selfPos, view.MatchTime, 16f);
+                        if (soonCamp != null)
+                        {
+                            Consider(BotMacroGoalKind.Farm, 0.48f * personality.farmingPreference, soonCamp.anchor, role.ToString(), travelScale: 0.35f);
+                        }
+                        else if (EvaluateJunglerLaneAssist(match, view, selfPos, out BotMacroGoalKind jgLaneGoal, out string jgLaneId, out Vector2 jgLanePos))
+                        {
+                            Consider(jgLaneGoal, 0.52f * personality.farmingPreference, jgLanePos, jgLaneId, travelScale: 0.40f);
+                        }
+                        else
+                        {
+                            BotCampMemory roamCamp = PickInvadeCamp(memory, selfPos);
+                            Vector2 roamPt = roamCamp != null ? roamCamp.anchor : FindPreCampLookout(match, view, role, 1);
+                            Consider(BotMacroGoalKind.Roam, 0.42f * personality.exploration, roamPt, "Jungle", travelScale: 0.45f);
+                        }
+                    }
 
                     if (role == BotRole.AdvancedJungle && view.VisibleMonsters.Count > 0)
                     {
@@ -796,9 +814,20 @@ namespace Moba.LaneSlice
             if (latePush && targetStruct != null && targetStruct.alive && !targetStruct.invulnerable)
             {
                 Vector2 structPos = new Vector2(targetStruct.x, targetStruct.y);
-                desiredDest = bestAllyDistFromOwnFountain > Vector2.Distance(homeLanePoint, view.OwnFountainPos)
+                bool canAdvancePastMid = bestAllyDistFromOwnFountain > Vector2.Distance(homeLanePoint, view.OwnFountainPos);
+                Vector2 rawPushDest = canAdvancePastMid
                     ? furthestAlliedMinion
-                    : structPos;
+                    : (!IsPointNearUntankedEnemyShootingTower(view, structPos) ? structPos : homeLanePoint);
+                if (IsPointNearUntankedEnemyShootingTower(view, rawPushDest) &&
+                    nearestEnemyTower != null && nearestEnemyTower.alive && nearestEnemyTower.attackRange > 0.1f)
+                {
+                    Vector2 tPos = new Vector2(nearestEnemyTower.x, nearestEnemyTower.y);
+                    Vector2 dirHome = (view.OwnFountainPos - tPos).sqrMagnitude > 0.01f
+                        ? (view.OwnFountainPos - tPos).normalized
+                        : Vector2.left;
+                    rawPushDest = match.Map.ClampInsideLane(tPos + dirHome * (nearestEnemyTower.attackRange + 2.6f));
+                }
+                desiredDest = rawPushDest;
                 goal = BotMacroGoalKind.Push;
                 score = p.farmWaveWeight * 0.90f * personality.aggression;
                 targetPos = ComputeCurvedLanePoint(match, laneId, selfPos, desiredDest);
@@ -827,7 +856,7 @@ namespace Moba.LaneSlice
                 {
                     Vector2 tPos = new Vector2(nearestEnemyTower.x, nearestEnemyTower.y);
                     Vector2 dirHome = (view.OwnFountainPos - tPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - tPos).normalized : dirBack;
-                    desiredDest = match.Map.ClampInsideLane(tPos + dirHome * (nearestEnemyTower.attackRange + 1.8f));
+                    desiredDest = match.Map.ClampInsideLane(tPos + dirHome * (nearestEnemyTower.attackRange + 2.6f));
                 }
             }
             goal = BotMacroGoalKind.Farm;
@@ -880,6 +909,100 @@ namespace Moba.LaneSlice
                 }
             }
             return bestStrict ?? bestFallback;
+        }
+
+        private static BotCampMemory PickSoonestRespawningCamp(
+            BotMemory memory, BotRole role, Vector2 selfPos, float now, float maxWaitSec)
+        {
+            if (memory == null) return null;
+            bool isSafeRole = role == BotRole.SafeJungle;
+            BotCampMemory best = null;
+            float bestEta = float.MaxValue;
+            IReadOnlyList<BotCampMemory> camps = memory.Camps;
+            for (int i = 0; i < camps.Count; i++)
+            {
+                BotCampMemory c = camps[i];
+                if (!c.isOwnSide || c.expectedAlive) continue;
+                bool isSafeZone = string.Equals(c.zone, "Safe", StringComparison.OrdinalIgnoreCase);
+                if (isSafeZone != isSafeRole) continue;
+                float eta = c.estimatedRespawnTime - now;
+                if (eta > maxWaitSec) continue;
+                float weighted = Mathf.Max(0f, eta) + Vector2.Distance(selfPos, c.anchor) * 0.12f;
+                if (weighted < bestEta)
+                {
+                    bestEta = weighted;
+                    best = c;
+                }
+            }
+            return best;
+        }
+
+        private static bool EvaluateJunglerLaneAssist(
+            LaneMatch match, TeamPerceptionView view, Vector2 selfPos,
+            out BotMacroGoalKind assistGoal, out string assistLane, out Vector2 assistPos)
+        {
+            assistGoal = BotMacroGoalKind.Farm;
+            assistLane = "Mid";
+            assistPos = Vector2.zero;
+
+            Vector2 bestPos = Vector2.zero;
+            string bestLane = "Mid";
+            BotMacroGoalKind bestGoal = BotMacroGoalKind.Farm;
+            float bestDist = float.MaxValue;
+
+            for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
+            {
+                MinionSnap em = view.VisibleEnemyMinions[i];
+                Vector2 mp = new Vector2(em.x, em.y);
+                float d = Vector2.Distance(selfPos, mp);
+                if (d > 65f) continue;
+                int alliesNear = 0;
+                for (int a = 0; a < view.Allies.Count; a++)
+                {
+                    HeroSnap ah = view.Allies[a];
+                    if (ah.phase != LanePhase.Dead && Vector2.Distance(new Vector2(ah.x, ah.y), mp) <= 16f) alliesNear++;
+                }
+                if (alliesNear <= 1 && d < bestDist)
+                {
+                    bestDist = d;
+                    bestPos = mp;
+                    bestLane = string.IsNullOrEmpty(em.laneId) ? "Mid" : em.laneId;
+                    bestGoal = BotMacroGoalKind.Farm;
+                }
+            }
+
+            if (bestDist >= float.MaxValue)
+            {
+                for (int i = 0; i < view.AlliedMinions.Count; i++)
+                {
+                    MinionSnap am = view.AlliedMinions[i];
+                    Vector2 mp = new Vector2(am.x, am.y);
+                    float d = Vector2.Distance(selfPos, mp);
+                    if (d > 65f) continue;
+                    int alliesNear = 0;
+                    for (int a = 0; a < view.Allies.Count; a++)
+                    {
+                        HeroSnap ah = view.Allies[a];
+                        if (ah.phase != LanePhase.Dead && Vector2.Distance(new Vector2(ah.x, ah.y), mp) <= 16f) alliesNear++;
+                    }
+                    if (alliesNear == 0 && d < bestDist)
+                    {
+                        bestDist = d;
+                        bestPos = mp;
+                        bestLane = string.IsNullOrEmpty(am.laneId) ? "Mid" : am.laneId;
+                        bestGoal = BotMacroGoalKind.Push;
+                    }
+                }
+            }
+
+            if (bestDist < float.MaxValue)
+            {
+                assistGoal = bestGoal;
+                assistLane = bestLane;
+                assistPos = ComputeCurvedLanePoint(match, bestLane, selfPos, bestPos);
+                return true;
+            }
+            return false;
         }
 
         private static BotCampMemory FindStartingCamp(BotMemory memory, BotRole role, Vector2 ownFountain)

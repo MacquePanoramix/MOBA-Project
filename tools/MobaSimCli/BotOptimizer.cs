@@ -31,6 +31,8 @@ namespace MobaSimCli
         public double avgStructDiff;
         public int totalAnomalies;
         public int criticalAnomalies;
+        public int warningAnomalies;
+        public bool passedCompetenceGates;
         public double wallSec;
         public double fitness;
         public double mechOverall;
@@ -220,7 +222,7 @@ namespace MobaSimCli
                     $"Wall={stats.wallSec:0.00}s | WinRate={stats.winRate * 100.0:0.00}% (Wins={stats.wins} Losses={stats.losses} Timeouts={stats.timeouts})\n" +
                     $"SideBreakdown: AsBlue={stats.winsAsBlue}/{pairCount} AsRed={stats.winsAsRed}/{pairCount}\n" +
                     $"AvgDuration={stats.avgDurationMin:0.0}m | GoldDiff={stats.avgGoldDiff:+0;-0;0} | KillDiff={stats.avgKillDiff:+0.0;-0.0;0.0} | ObjDiff={stats.avgObjDiff:+0.0;-0.0;0.0} | StructDiff={stats.avgStructDiff:+0.0;-0.0;0.0}\n" +
-                    $"Anomalies: Total={stats.totalAnomalies} Critical={stats.criticalAnomalies}\n";
+                    $"Anomalies: Total={stats.totalAnomalies} Critical={stats.criticalAnomalies} Warning={stats.warningAnomalies} | PassedGates={stats.passedCompetenceGates}\n";
                 File.WriteAllText(Path.Combine(outDir, "arena_summary.txt"), summary, new UTF8Encoding(false));
                 Console.WriteLine(summary);
             }
@@ -719,12 +721,17 @@ namespace MobaSimCli
                 double finishRate = (st.wins + st.losses) / (double)Math.Max(1, st.matches);
                 double structQuality = Math.Clamp(0.5 + st.avgStructDiff / 16.0, 0.0, 1.0);
                 double macroQuality = 0.50 * finishRate + 0.50 * structQuality;
-                double anomPenalty = Math.Clamp((st.totalAnomalies / (double)Math.Max(1, st.matches)) / 35.0, 0.0, 1.0);
+                double critPerMatch = st.criticalAnomalies / (double)Math.Max(1, st.matches);
+                double warnPerMatch = st.warningAnomalies / (double)Math.Max(1, st.matches);
+                double critPenalty = 0.25 * critPerMatch;
+                double warnPenalty = 0.12 * Math.Min(2.0, warnPerMatch / 12.0);
+                st.passedCompetenceGates = st.criticalAnomalies == 0 && st.timeouts == 0;
 
                 st.fitness = 0.50 * st.winRate
                            + 0.25 * (st.mechOverall / 100.0)
                            + 0.15 * macroQuality
-                           - 0.10 * anomPenalty;
+                           - critPenalty
+                           - warnPenalty;
                 finalStats.Add(st);
             }
             swM.Stop();
@@ -813,6 +820,8 @@ namespace MobaSimCli
                 avgStructDiff = sumStructDiff / n,
                 totalAnomalies = totalAnom,
                 criticalAnomalies = critAnom,
+                warningAnomalies = Math.Max(0, totalAnom - critAnom),
+                passedCompetenceGates = critAnom == 0 && timeouts == 0,
                 wallSec = wallSec,
             };
         }

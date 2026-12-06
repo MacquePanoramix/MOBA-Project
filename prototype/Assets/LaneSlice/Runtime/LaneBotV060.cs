@@ -52,6 +52,10 @@ namespace Moba.LaneSlice
         private Vector2 detourOverrideDest;
         private float miravelREmptyTimer;
         private float dodgeDebounceTimer;
+        private float waitTimingStreakSec;
+        private float waitTimingCooldownSec;
+        private float bombSurviveHoldTimer;
+        private float towerRetreatHoldTimer;
 
         public LaneOrderKind LastOrderIssued { get; private set; }
         public bool LastTickSawVisibleEnemy { get; private set; }
@@ -127,6 +131,10 @@ namespace Moba.LaneSlice
                 detourHoldTimer = 0f;
                 wasRecalling = false;
                 recallInterruptRetreatTimer = 0f;
+                waitTimingStreakSec = 0f;
+                waitTimingCooldownSec = 0f;
+                bombSurviveHoldTimer = 0f;
+                towerRetreatHoldTimer = 0f;
                 return;
             }
 
@@ -223,6 +231,9 @@ namespace Moba.LaneSlice
             // Track navigation stall / oscillation recovery & dodge debounce
             if (detourHoldTimer > 0f) detourHoldTimer = Mathf.Max(0f, detourHoldTimer - dt);
             if (dodgeDebounceTimer > 0f) dodgeDebounceTimer = Mathf.Max(0f, dodgeDebounceTimer - dt);
+            if (waitTimingCooldownSec > 0f) waitTimingCooldownSec = Mathf.Max(0f, waitTimingCooldownSec - dt);
+            if (bombSurviveHoldTimer > 0f) bombSurviveHoldTimer = Mathf.Max(0f, bombSurviveHoldTimer - dt);
+            if (towerRetreatHoldTimer > 0f) towerRetreatHoldTimer = Mathf.Max(0f, towerRetreatHoldTimer - dt);
             UpdateStuckDetector(selfPos, self, view, dt);
 
             decideAccum += dt;
@@ -339,8 +350,15 @@ namespace Moba.LaneSlice
             }
             bool enemyVisible = enemy != null;
             Vector2 enemyPos = enemyVisible ? new Vector2(enemy.x, enemy.y) : currentDecision.targetPos;
-            bool allowTowerDive = enemyVisible &&
-                (enemy.hp / Mathf.Max(1f, enemy.maxHp)) < 0.19f && hpPct > 0.54f && enemyDist < 4.6f;
+            bool allowTowerDive = false;
+            if (enemyVisible)
+            {
+                float eHpPctDive = enemy.hp / Mathf.Max(1f, enemy.maxHp);
+                bool hasTankMinion = enemyTower != null && enemyTower.alive &&
+                    LaneBotMechanics.HasHealthyAlliedMinionUnderTower(view, new Vector2(enemyTower.x, enemyTower.y), enemyTower.attackRange, 140f);
+                allowTowerDive = (hasTankMinion && (eHpPctDive < 0.30f || enemy.hp <= 220f) && hpPct > 0.48f && enemyDist <= 7.5f) ||
+                                 (eHpPctDive < 0.22f && enemy.hp <= 170f && hpPct > 0.62f && enemyDist <= 5.2f);
+            }
 
             // Miravel R channel: hold ONLY if useful/safe; cancel immediately if low HP, high danger, or no enemies near Sanctum!
             if (self.heroId == LaneHeroId.Miravel && self.phase == LanePhase.Channeling && self.activeSlot == LaneAbilitySlot.R)
@@ -394,10 +412,11 @@ namespace Moba.LaneSlice
                     !LaneBotMechanics.HasHealthyAlliedMinionUnderTower(view, tPos, enemyTower.attackRange, 140f);
                 if (towerTargetingMe || unsafeInside)
                 {
+                    towerRetreatHoldTimer = 1.2f;
                     Vector2 dirHome = (view.OwnFountainPos - tPos).sqrMagnitude > 0.01f
                         ? (view.OwnFountainPos - tPos).normalized
                         : (team == LaneTeam.Blue ? Vector2.left : Vector2.right);
-                    Vector2 safeSpot = match.Map.ClampInsideLane(tPos + dirHome * (enemyTower.attackRange + 2.3f));
+                    Vector2 safeSpot = match.Map.ClampInsideLane(tPos + dirHome * (enemyTower.attackRange + 2.6f));
                     SendMoveWithRecovery(match, self, selfPos, safeSpot);
                     return;
                 }
@@ -413,21 +432,30 @@ namespace Moba.LaneSlice
 
             // Evaluate local dodging BEFORE non-combat errands (ward/orb), with micro-oscillation debounce + static-walkable guard
             float hereDangerNow = LaneBotMechanics.EvaluateDangerAtPoint(match, view, self, selfPos, enemyTower);
+            bool holdingPassiveE = string.Equals(diagnostics.tacticalAction, "AllPassiveStackE", StringComparison.Ordinal);
+            int activePassiveBuffs = self.heroId == LaneHeroId.AllPassive
+                ? ((self.passiveQBuffTimer > 0f ? 1 : 0) + (self.passiveWBuffTimer > 0f ? 1 : 0) +
+                   (self.passiveEBuffTimer > 0f ? 1 : 0) + (self.passiveRBuffTimer > 0f ? 1 : 0))
+                : 0;
+            bool allPassiveCommitAwaken = self.heroId == LaneHeroId.AllPassive && hpPct > 0.36f &&
+                (self.passiveAwakened || (self.passiveRBuffTimer > 0.4f && activePassiveBuffs >= 2) || activePassiveBuffs >= 3);
             if (reactionDelayRemaining <= 0f &&
-                (dodgeDebounceTimer <= 0f || hereDangerNow >= 1.15f) &&
+                (!holdingPassiveE || hereDangerNow >= 1.60f) &&
+                (!allPassiveCommitAwaken || hereDangerNow >= 1.95f) &&
+                (dodgeDebounceTimer <= 0f || hereDangerNow >= 1.85f) &&
                 LaneBotMechanics.TryFindBestDodgeMove(
                     match, view, self, enemy, enemyTower, view.OwnFountainPos, skill,
                     personality.seed + self.id, out Vector2 dodgeDest, out float dodgeGain) &&
-                (dodgeGain >= 0.35f || hereDangerNow >= 1.15f) &&
+                (dodgeGain >= 0.35f || hereDangerNow >= 1.85f) &&
                 !LaneBotMechanics.ShouldPreserveActiveAnimation(self, skill, hpPct, urgentDodge: true))
             {
                 if (match.Map.NavGrid != null && !match.Map.NavGrid.IsStaticWalkable(dodgeDest))
                 {
                     dodgeDest = match.Map.NearestWalkable(dodgeDest, false, false);
                 }
-                if (Vector2.Distance(selfPos, dodgeDest) >= 0.7f)
+                if (Vector2.Distance(selfPos, dodgeDest) >= 1.1f)
                 {
-                    dodgeDebounceTimer = 0.42f;
+                    dodgeDebounceTimer = 0.65f;
                     diagnostics.dodgesAttempted++;
                     diagnostics.tacticalAction = "DodgeDanger";
                     SendMoveWithRecovery(match, self, selfPos, dodgeDest);
@@ -460,7 +488,15 @@ namespace Moba.LaneSlice
                 }
                 if (!enemyVisible || enemyDist > 6.5f)
                 {
-                    if (dObj > 1.2f) SendMoveWithRecovery(match, self, selfPos, currentDecision.targetPos);
+                    if (dObj > 1.2f)
+                    {
+                        SendMoveWithRecovery(match, self, selfPos, currentDecision.targetPos);
+                    }
+                    else if (self.speed > 0.12f || LastOrderIssued == LaneOrderKind.Move || LastOrderIssued == LaneOrderKind.AttackMove)
+                    {
+                        diagnostics.tacticalAction = "ContestObjectiveHold";
+                        SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.Stop });
+                    }
                     return;
                 }
             }
@@ -530,9 +566,18 @@ namespace Moba.LaneSlice
                 }
             }
 
-            // Jungler farm / invade / pre-60s patrol (never ignore close visible enemy fighters or gank opportunities!)
+            // Jungler farm / invade / pre-60s patrol (never ignore close visible enemy fighters or lane-assist goals!)
+            MonsterSnap nearMon = BotRoleUtil.IsJungler(role)
+                ? LaneBotMechanics.SelectBestJungleTarget(view, self, selfPos, 14f)
+                : null;
+            bool activeJungleGoal = nearMon != null ||
+                string.Equals(currentDecision.laneId, "SafeJungle", StringComparison.Ordinal) ||
+                string.Equals(currentDecision.laneId, "AdvancedJungle", StringComparison.Ordinal) ||
+                string.Equals(currentDecision.laneId, "Jungle", StringComparison.Ordinal) ||
+                currentDecision.goal == BotMacroGoalKind.Regroup;
             if (BotRoleUtil.IsJungler(role) &&
                 (!enemyVisible || enemyDist > 13.0f) &&
+                activeJungleGoal &&
                 (currentDecision.goal == BotMacroGoalKind.Farm ||
                  currentDecision.goal == BotMacroGoalKind.Invade ||
                  currentDecision.goal == BotMacroGoalKind.Roam ||
@@ -552,7 +597,6 @@ namespace Moba.LaneSlice
                     }
                 }
 
-                MonsterSnap nearMon = LaneBotMechanics.SelectBestJungleTarget(view, self, selfPos, 14f);
                 if (nearMon != null)
                 {
                     if (self.heroId == LaneHeroId.AllPassive && self.rankE >= 1 && !self.passiveAwakened &&
@@ -641,11 +685,76 @@ namespace Moba.LaneSlice
                         });
                         return;
                     }
-                    if (isNonShooting && self.heroId == LaneHeroId.Ogre && !IsAnyEnemyShootingTowerUnsafe(view, self, tPos) && distToStruct > 4.5f && !enemyVisible)
+                    if (self.heroId == LaneHeroId.Ogre && !IsAnyEnemyShootingTowerUnsafe(view, self, tPos) &&
+                        (isNonShooting || !enemyVisible || enemyDist > 4.5f))
                     {
-                        SendMoveWithRecovery(match, self, selfPos, tPos);
+                        if (distToStruct > 3.2f)
+                        {
+                            SendMoveWithRecovery(match, self, selfPos, tPos);
+                            return;
+                        }
+                        if (self.rankE >= 1 && self.cdE <= 0f)
+                        {
+                            diagnostics.tacticalAction = "OgreSiegeE";
+                            SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastE, point = tPos });
+                            return;
+                        }
+                        if (self.rankW >= 1 && self.cdW <= 0f)
+                        {
+                            diagnostics.tacticalAction = "OgreSiegeW";
+                            SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastW, point = tPos });
+                            return;
+                        }
+                        if (self.rankQ >= 1 && self.cdQ <= 0f)
+                        {
+                            diagnostics.tacticalAction = "OgreSiegeQ";
+                            SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastQ, point = tPos });
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // Active Defend wave-clear: immediately clear enemy minions besieging an allied structure
+            if (currentDecision.goal == BotMacroGoalKind.Defend && (!enemyVisible || enemyDist > 5.0f))
+            {
+                MinionSnap siegeMinion = null;
+                float bestMinD = float.MaxValue;
+                for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
+                {
+                    MinionSnap em = view.VisibleEnemyMinions[i];
+                    Vector2 mp = new Vector2(em.x, em.y);
+                    if (Vector2.Distance(mp, currentDecision.targetPos) <= 10.5f)
+                    {
+                        float ds = Vector2.Distance(selfPos, mp);
+                        if (ds < bestMinD)
+                        {
+                            bestMinD = ds;
+                            siegeMinion = em;
+                        }
+                    }
+                }
+                if (siegeMinion != null)
+                {
+                    Vector2 mp = new Vector2(siegeMinion.x, siegeMinion.y);
+                    diagnostics.tacticalAction = "DefendWaveClear";
+                    if (self.heroId == LaneHeroId.Ogre)
+                    {
+                        if (bestMinD <= 2.4f && self.rankE >= 1 && self.cdE <= 0f)
+                        {
+                            SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastE, point = mp });
+                            return;
+                        }
+                        if (bestMinD <= 4.3f && self.rankQ >= 1 && self.cdQ <= 0f)
+                        {
+                            SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastQ, point = mp });
+                            return;
+                        }
+                        SendMoveWithRecovery(match, self, selfPos, mp);
                         return;
                     }
+                    SendAttackOrderIfNeeded(match, self, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.AttackMinion, targetId = siegeMinion.id, point = mp });
+                    return;
                 }
             }
 
@@ -669,6 +778,20 @@ namespace Moba.LaneSlice
             bool enemyContested = enemyVisible && nearestEnemyDist <= 9.5f;
             BotLastHitResult lastHit = EvaluatePredictiveLastHitV060(
                 match, view, self, enemyTower, currentDecision.goal, suppressLastHits, enemyContested, 7.6f, skill);
+            if (lastHit.action == BotLastHitAction.WaitForTiming)
+            {
+                waitTimingStreakSec += Mathf.Max(0.08f, skill.tacticalIntervalSec);
+                if (waitTimingStreakSec >= 2.6f)
+                {
+                    waitTimingStreakSec = 0f;
+                    waitTimingCooldownSec = 1.2f;
+                    lastHit.action = BotLastHitAction.None;
+                }
+            }
+            else
+            {
+                waitTimingStreakSec = 0f;
+            }
 
             Vector2 advanceFallback = currentDecision.targetPos.sqrMagnitude > 0.01f
                 ? currentDecision.targetPos
@@ -678,8 +801,9 @@ namespace Moba.LaneSlice
             BotTacticalOutput tac = default;
             bool usedDirectLookahead = false;
             BotFightStance? stanceOverride = null;
-            bool runLookahead = enemyVisible &&
-                !(self.heroId == LaneHeroId.AllPassive && self.passiveAwakened && hpPct > 0.32f) &&
+            bool apCommitAwaken = self.heroId == LaneHeroId.AllPassive && hpPct > 0.34f &&
+                (self.passiveAwakened || (self.passiveRBuffTimer > 0.4f && activePassiveBuffs >= 2) || activePassiveBuffs >= 3);
+            bool runLookahead = enemyVisible && !apCommitAwaken &&
                 (enemyDist <= 9.2f || (enemyDist <= 11.8f && (hpPct < 0.72f || enemy.hp < enemy.maxHp * 0.72f)));
             if (runLookahead &&
                 LaneBotLookahead.TryPlanBestTacticalAction(
@@ -969,9 +1093,15 @@ namespace Moba.LaneSlice
             if (enemyVisible && !enemyUnderUnsafeTower && enemyDist <= match.Tuning.swordsmanQRange - 0.1f &&
                 self.rankQ >= 1 && self.cdQ <= 0f && (stance != BotFightStance.Disengage || enemyDist < 2.6f))
             {
-                float qWind = match.Tuning.swordsmanQWindupFormula.Evaluate(1, self.agility);
-                Vector2 aimQ = LaneBotMechanics.PredictInterceptPoint(match, memory, selfPos, enemy, qWind, 0f, skill, self.id, view.Tick, out float hitP);
-                if (hitP >= 0.36f) return MakeCast(LaneOrderKind.CastQ, aimQ, stance, "SwordsmanQ", true);
+                Vector2 eVelQ = memory != null && memory.TryGetEnemy(enemy.id, out BotEnemyMemory emQ) ? emQ.lastSeenVel : Vector2.zero;
+                Vector2 toE = enemyDist > 0.01f ? (enemyPos - selfPos) / enemyDist : Vector2.right;
+                bool fleeingOut = Vector2.Dot(eVelQ, toE) > 1.0f;
+                if (!fleeingOut || enemyDist <= match.Tuning.swordsmanQRange - 0.55f)
+                {
+                    float qWind = match.Tuning.swordsmanQWindupFormula.Evaluate(1, self.agility);
+                    Vector2 aimQ = LaneBotMechanics.PredictInterceptPoint(match, memory, selfPos, enemy, qWind, 0f, skill, self.id, view.Tick, out float hitP);
+                    if (hitP >= 0.36f) return MakeCast(LaneOrderKind.CastQ, aimQ, stance, "SwordsmanQ", true);
+                }
             }
 
             if (lastHit.action == BotLastHitAction.AttackNow && lastHit.target != null)
@@ -1109,9 +1239,12 @@ namespace Moba.LaneSlice
             }
 
             // Bounded intentional Stop pre-stack for E stacks when safe -> feeds Awakening reliably without idling!
-            if (self.rankE >= 1 && !self.passiveAwakened && self.passiveEBuffTimer <= 0.1f && self.passiveEStacks < 3 &&
-                hpPct > 0.45f && !IsUnsafeTowerZone(view, self, enemyTower, selfPos) &&
-                (self.passiveWBuffTimer > 0.8f || (enemyVisible && enemyDist > 5.2f && enemyDist <= 15.0f)))
+            if (self.rankE >= 1 && !self.passiveAwakened && self.passiveEBuffTimer <= 0.65f && self.passiveEStacks < 3 &&
+                hpPct > 0.34f && !IsUnsafeTowerZone(view, self, enemyTower, selfPos) &&
+                !(enemyVisible && enemyDist <= 4.5f) &&
+                (self.passiveWBuffTimer > 0.45f || self.passiveQBuffTimer > 0.45f || self.passiveRBuffTimer > 0.45f ||
+                 (enemyVisible && enemyDist > 4.5f && enemyDist <= 18.0f) ||
+                 (view.VisibleEnemyMinions.Count == 0 && self.phase == LanePhase.Idle)))
             {
                 return MakeCast(LaneOrderKind.Stop, selfPos, stance, "AllPassiveStackE", false);
             }
@@ -1168,11 +1301,16 @@ namespace Moba.LaneSlice
                 return MakeCast(LaneOrderKind.CastW, view.OwnFountainPos, stance, "BombWReturn", false);
             }
 
-            // Survive-until-detonation rule
+            // Survive-until-detonation rule (with hysteresis hold to prevent 2s BombSurvive <-> BombAdv oscillation)
             float pendingOnEnemy = enemyVisible ? LaneBotTactics.ComputePendingBombDamageOn(view, self.id, enemy) : 0f;
             bool bombsLethal = enemyVisible && pendingOnEnemy >= enemy.hp * 0.90f;
+            if (bombSurviveHoldTimer > 0f && (!enemyVisible || hpPct < 0.72f))
+            {
+                return MakeMove(match.Map.ClampInsideLane(selfPos + (view.OwnFountainPos - selfPos).normalized * 4.5f), BotFightStance.Disengage, "BombSurvive");
+            }
             if (enemyVisible && (bombsLethal || (stance == BotFightStance.Disengage && (self.activeOwnedBombCount >= 1 || hpPct < 0.42f))))
             {
+                bombSurviveHoldTimer = 2.4f;
                 if (enemyDist <= match.Tuning.bombQCastRange + 0.3f && self.rankQ >= 1 && self.cdQ <= 0f && self.mana >= self.costQ)
                 {
                     return MakeCast(LaneOrderKind.CastQ, enemyPos, BotFightStance.Disengage, "BombQPeel", false);
@@ -1248,7 +1386,7 @@ namespace Moba.LaneSlice
         // -------------------------------------------------------------------------
         // Accurate Last-Hitting & Full-Kit Jungle Clear
         // -------------------------------------------------------------------------
-        private static BotLastHitResult EvaluatePredictiveLastHitV060(
+        private BotLastHitResult EvaluatePredictiveLastHitV060(
             LaneMatch match, TeamPerceptionView view, HeroSnap self, BotTowerView enemyTower,
             BotMacroGoalKind goal, bool suppressLastHits, bool enemyContested, float maxScanRange,
             BotSkillProfile skill)
@@ -1330,8 +1468,7 @@ namespace Moba.LaneSlice
                 }
 
                 bool needWait = (!canSwingSoon && confirmedHp <= basicDmg + 12f) ||
-                    (m.hp > basicDmg && hasIncoming && projectedHp <= basicDmg * 1.85f) ||
-                    (!enemyContested && holdWave && m.hp > basicDmg && m.hp <= basicDmg * 2.0f);
+                    (m.hp > basicDmg && hasIncoming && projectedHp <= basicDmg * 1.85f);
                 if (needWait)
                 {
                     waitTiming = true;
@@ -1361,7 +1498,7 @@ namespace Moba.LaneSlice
                 res.target = bestKillable;
                 return res;
             }
-            if (waitTiming && skill.tier != BotDifficulty.Beginner)
+            if (waitTiming && waitTimingCooldownSec <= 0f && skill.tier != BotDifficulty.Beginner)
             {
                 res.action = BotLastHitAction.WaitForTiming;
                 Vector2 spot = selfPos;
@@ -1597,8 +1734,23 @@ namespace Moba.LaneSlice
                 if (sq > maxSq) continue;
                 float d = Mathf.Sqrt(sq);
                 float eHpPct = e.maxHp > 0f ? e.hp / e.maxHp : 1f;
+                bool nearInjuredAlly = false;
+                for (int a = 0; a < view.Allies.Count; a++)
+                {
+                    HeroSnap ah = view.Allies[a];
+                    if (ah.id == self.id || ah.phase == LanePhase.Dead) continue;
+                    if (ah.maxHp > 0f && ah.hp / ah.maxHp < 0.55f &&
+                        Vector2.Distance(ePos, new Vector2(ah.x, ah.y)) <= 5.5f)
+                    {
+                        nearInjuredAlly = true;
+                        break;
+                    }
+                }
                 float score = (1.45f - eHpPct) * 2.6f
                     + (eHpPct < 0.28f ? 1.8f : 0f)
+                    + (eHpPct < 0.60f ? 0.75f : 0f)
+                    + (e.hp < 260f ? 1.2f : 0f)
+                    + (nearInjuredAlly ? 1.6f : 0f)
                     + (self.heroId == LaneHeroId.Swordsman && self.swordMarkedTargetId == e.id ? 1.4f : 0f)
                     + (self.heroId == LaneHeroId.LaserShooter ? e.laserStacks * 0.45f : 0f)
                     + ((e.heroId == LaneHeroId.LaserShooter || e.heroId == LaneHeroId.Miravel || e.heroId == LaneHeroId.BombPlanter) ? 0.45f : 0f)
@@ -1818,7 +1970,24 @@ namespace Moba.LaneSlice
             Vector2 pos = new Vector2(self.x, self.y);
             bool staticWalkable = match.Map == null || match.Map.NavGrid == null || match.Map.NavGrid.IsStaticWalkable(pos);
             float distToDest = Vector2.Distance(pos, destination);
-            if ((distToDest <= 0.75f || (distToDest <= 2.2f && self.speed < 0.08f)) && self.phase == LanePhase.Idle && staticWalkable)
+
+            // Prevent tower-edge AttackMove ping-pong: if safely hovering right outside an untanked enemy tower and destination pushes inside, hold outside cleanly
+            BotTowerView nearestTw = FindNearestEnemyTower(view, pos);
+            bool towerEdgeHold = false;
+            if (nearestTw != null && nearestTw.alive && nearestTw.attackRange > 0.1f && staticWalkable && self.phase == LanePhase.Idle)
+            {
+                Vector2 twPos = new Vector2(nearestTw.x, nearestTw.y);
+                float dSelfTw = Vector2.Distance(pos, twPos);
+                float dDestTw = Vector2.Distance(destination, twPos);
+                if (towerRetreatHoldTimer > 0f ||
+                    (dSelfTw > nearestTw.attackRange + 0.8f && dSelfTw <= nearestTw.attackRange + 3.6f &&
+                     dDestTw <= nearestTw.attackRange + 2.4f && IsUnsafeTowerZone(view, self, nearestTw, destination)))
+                {
+                    towerEdgeHold = true;
+                }
+            }
+
+            if ((towerEdgeHold || distToDest <= 0.75f || (distToDest <= 2.2f && self.speed < 0.08f)) && self.phase == LanePhase.Idle && staticWalkable)
             {
                 LaneBotMechanics.GetBasicAttackSpec(match.Tuning, self, out float basicRange, out _, out _, out _);
                 bool anyTargetInRange = false;
@@ -1826,7 +1995,8 @@ namespace Moba.LaneSlice
                 float checkSq = checkR * checkR;
                 for (int i = 0; i < view.VisibleEnemies.Count; i++)
                 {
-                    if ((new Vector2(view.VisibleEnemies[i].x, view.VisibleEnemies[i].y) - pos).sqrMagnitude <= checkSq)
+                    Vector2 ep = new Vector2(view.VisibleEnemies[i].x, view.VisibleEnemies[i].y);
+                    if ((ep - pos).sqrMagnitude <= checkSq && !IsUnsafeTowerZone(view, self, nearestTw, ep))
                     {
                         anyTargetInRange = true;
                         break;
@@ -1836,7 +2006,8 @@ namespace Moba.LaneSlice
                 {
                     for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
                     {
-                        if ((new Vector2(view.VisibleEnemyMinions[i].x, view.VisibleEnemyMinions[i].y) - pos).sqrMagnitude <= checkSq)
+                        Vector2 mp = new Vector2(view.VisibleEnemyMinions[i].x, view.VisibleEnemyMinions[i].y);
+                        if ((mp - pos).sqrMagnitude <= checkSq && !IsUnsafeTowerZone(view, self, nearestTw, mp))
                         {
                             anyTargetInRange = true;
                             break;
@@ -1960,7 +2131,7 @@ namespace Moba.LaneSlice
             Vector2 vel = memory != null && enemy != null && memory.TryGetEnemy(enemy.id, out BotEnemyMemory em)
                 ? em.lastSeenVel
                 : Vector2.zero;
-            return ClampSafe(match, view, self, enemyTower, selfPos, enemyPos + vel * 0.45f, allowDive);
+            return ClampSafe(match, view, self, enemyTower, selfPos, enemyPos + vel * 0.58f, allowDive);
         }
 
         private static Vector2 ClampSafe(LaneMatch match, TeamPerceptionView view, HeroSnap self, BotTowerView enemyTower, Vector2 selfPos, Vector2 desired, bool allowDive)
@@ -1970,7 +2141,7 @@ namespace Moba.LaneSlice
             if (!unsafePt) return desired;
             Vector2 tPos = new Vector2(enemyTower.x, enemyTower.y);
             Vector2 dirHome = (view.OwnFountainPos - tPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - tPos).normalized : Vector2.left;
-            return match.Map.ClampInsideLane(tPos + dirHome * (enemyTower.attackRange + 1.4f));
+            return match.Map.ClampInsideLane(tPos + dirHome * (enemyTower.attackRange + 2.6f));
         }
 
         private static Vector2 FindNearbyUnwardedBush(LaneMatch match, TeamPerceptionView view, Vector2 selfPos)

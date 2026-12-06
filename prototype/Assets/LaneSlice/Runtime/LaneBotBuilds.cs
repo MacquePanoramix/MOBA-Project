@@ -54,19 +54,34 @@ namespace Moba.LaneSlice
             int[] outPlan6,
             out BotBuildArchetype archetype)
         {
+            BuildAdaptivePlan(heroId, role, self, memory, isStandardMode, outPlan6, out archetype, useAdaptivePolicy: true);
+        }
+
+        public static void BuildAdaptivePlan(
+            LaneHeroId heroId,
+            BotRole role,
+            HeroSnap self,
+            BotMemory memory,
+            bool isStandardMode,
+            int[] outPlan6,
+            out BotBuildArchetype archetype,
+            bool useAdaptivePolicy)
+        {
             archetype = ChooseArchetype(heroId, role);
 
             float physThreat = 1f, magThreat = 1f, healThreat = 0.5f, maxEnemyHp = 800f;
-            if (memory != null)
+            if (useAdaptivePolicy && memory != null)
             {
                 memory.AggregateObservedEnemyThreats(out physThreat, out magThreat, out healThreat, out maxEnemyHp);
             }
 
             bool usesMana = LaneMatch.GetHeroResourceKind(heroId) == HeroResourceKind.Mana;
-            bool needAntiHeal = healThreat >= 2.1f;
-            bool favorArmor = physThreat >= magThreat * 1.15f;
-            bool favorMr = magThreat >= physThreat * 1.15f;
-            bool highHpEnemies = maxEnemyHp >= 1500f;
+            bool needAntiHeal = useAdaptivePolicy && healThreat >= 2.1f;
+            bool favorArmor = useAdaptivePolicy && physThreat >= magThreat * 1.15f;
+            bool favorMr = useAdaptivePolicy && magThreat >= physThreat * 1.15f;
+            bool highHpEnemies = useAdaptivePolicy && maxEnemyHp >= 1500f;
+            bool behindSurvive = useAdaptivePolicy && self != null && self.deaths >= self.kills + 2;
+            bool snowballOffense = useAdaptivePolicy && self != null && self.kills >= self.deaths + 2 && !behindSurvive;
 
             switch (archetype)
             {
@@ -126,6 +141,33 @@ namespace Moba.LaneSlice
                     break;
             }
 
+            if (useAdaptivePolicy)
+            {
+                if (needAntiHeal && outPlan6[1] != LaneItemIds.BlightedThorn && outPlan6[0] != LaneItemIds.BlightedThorn)
+                {
+                    PromotePlanItem(outPlan6, LaneItemIds.BlightedThorn, 1);
+                }
+                if (behindSurvive)
+                {
+                    PromotePlanItem(outPlan6, favorArmor ? LaneItemIds.CowardsShield : LaneItemIds.GiantsHeart, 1);
+                }
+                else if (snowballOffense)
+                {
+                    int offId = (archetype == BotBuildArchetype.IntAmpCaster)
+                        ? LaneItemIds.BananaBlade
+                        : LaneItemIds.ExecutionersAxe;
+                    PromotePlanItem(outPlan6, offId, 1);
+                }
+                else if (favorArmor)
+                {
+                    PromotePlanItem(outPlan6, LaneItemIds.CowardsShield, 2);
+                }
+                else if (favorMr)
+                {
+                    PromotePlanItem(outPlan6, LaneItemIds.ChaliceOfLife, 2);
+                }
+            }
+
             // Hard safety guarantee: NEVER put a Mana item in a resourceless hero's build plan
             if (!usesMana)
             {
@@ -137,6 +179,25 @@ namespace Moba.LaneSlice
                     }
                 }
             }
+        }
+
+        private static void PromotePlanItem(int[] plan, int itemId, int targetSlot)
+        {
+            if (plan == null || targetSlot < 0 || targetSlot >= plan.Length) return;
+            for (int i = 0; i < plan.Length; i++)
+            {
+                if (plan[i] == itemId)
+                {
+                    if (i > targetSlot)
+                    {
+                        int tmp = plan[targetSlot];
+                        plan[targetSlot] = itemId;
+                        plan[i] = tmp;
+                    }
+                    return;
+                }
+            }
+            plan[targetSlot] = itemId;
         }
 
         private static BotBuildArchetype ChooseArchetype(LaneHeroId heroId, BotRole role)

@@ -81,6 +81,7 @@ namespace Moba.LaneSlice
             LaneV060Stage1Checks.Run();
             LaneV060Stage2Checks.Run();
             LaneV060Stage2B1Checks.Run();
+            LaneV060Stage2B2Checks.Run();
             Debug.Log("[LaneEditor] All WoodlandLane & Sylvan V2 automated checks PASSED.");
         }
 

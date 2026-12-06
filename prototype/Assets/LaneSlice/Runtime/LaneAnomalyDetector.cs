@@ -26,6 +26,13 @@ namespace Moba.LaneSlice
         FailedObjectiveResolution = 15,
         NonFinishingMatch = 16,
         BrokenDamageAttribution = 17,
+        StuckMinionCluster = 18,
+        FailedLaneProgression = 19,
+        InvalidMinionOrMonsterState = 20,
+        InvalidProjectileBehavior = 21,
+        InvalidStructureTargeting = 22,
+        UnexpectedEntityAccumulation = 23,
+        InvalidSummonOrObstacleState = 24,
     }
 
     public enum AnomalySeverity : byte
@@ -103,6 +110,8 @@ namespace Moba.LaneSlice
 
             public int failedMoveStreak;
             public float failedMoveWindowTimer;
+            public Vector2 failedMoveAnchorPos;
+            public bool hasFailedMoveAnchor;
 
             // Nav loop / oscillation detection
             public readonly Queue<(float t, Vector2 p)> recentPathSamples = new Queue<(float, Vector2)>(32);
@@ -138,6 +147,32 @@ namespace Moba.LaneSlice
         private float blueThreatStructIgnoredStreak;
         private float redThreatStructIgnoredStreak;
         private float sampleTimer;
+
+        private struct UnitMoveWatch
+        {
+            public Vector2 anchor;
+            public float stuckSec;
+            public float unwalkableSec;
+            public int lastTickSeen;
+        }
+
+        private struct ProjWatch
+        {
+            public Vector2 lastPos;
+            public float firstSeenTime;
+            public float stationarySec;
+            public int lastTickSeen;
+        }
+
+        private readonly Dictionary<int, UnitMoveWatch> minionWatch = new Dictionary<int, UnitMoveWatch>(64);
+        private readonly Dictionary<int, float> monsterWallWatch = new Dictionary<int, float>(32);
+        private readonly Dictionary<int, ProjWatch> projWatch = new Dictionary<int, ProjWatch>(64);
+        private readonly Dictionary<int, float> towerTargetWatch = new Dictionary<int, float>(32);
+        private readonly Dictionary<int, float> laneClusterStallSec = new Dictionary<int, float>(8);
+        private readonly List<int> pruneKeyScratch = new List<int>(64);
+        private readonly Dictionary<int, HeroSnap> heroByIdScratch = new Dictionary<int, HeroSnap>(16);
+        private readonly Dictionary<int, MinionSnap> minionByIdScratch = new Dictionary<int, MinionSnap>(96);
+        private readonly Dictionary<int, IllusionSnap> illusionByIdScratch = new Dictionary<int, IllusionSnap>(16);
 
         public IReadOnlyList<AnomalyRecord> Anomalies => anomalies;
 
@@ -223,6 +258,8 @@ namespace Moba.LaneSlice
                     st.hasNavSamplePos = false;
                     st.unexplainedIdleStreak = 0f;
                     st.failedMoveStreak = 0;
+                    st.failedMoveWindowTimer = 0f;
+                    st.hasFailedMoveAnchor = false;
                     st.recentPathSamples.Clear();
                     st.navReversalCount = 0;
                     st.prevPhase = hs.phase;
@@ -241,6 +278,9 @@ namespace Moba.LaneSlice
                     (hs.attackTargetKind != 0 && (hs.phase == LanePhase.Windup || hs.phase == LanePhase.Recover));
                 st.prevCs = hs.creepScore;
                 st.prevHeroDmg = hs.damageDealtToHeroes;
+
+                bool recoveringInFountain = IsRecoveringInFountain(hs);
+                bool capturingObjective = IsActivelyCapturingObjective(snap, pos, bot);
 
                 // 2. Illegal terrain position check
                 bool isSpecialMobility = hs.bombWJumping || hs.phase == LanePhase.ExecuteDash || hs.phase == LanePhase.BarricadeRun;
@@ -264,17 +304,21 @@ namespace Moba.LaneSlice
                     }
                 }
 
-                // 3. Prolonged unexplained idle vs bounded tactical wait
+                // 3. Prolonged unexplained idle vs bounded tactical wait & legitimate recovery/objective capture
                 string tact = bot != null && bot.Diagnostics != null ? bot.Diagnostics.tacticalAction : string.Empty;
                 bool isIntentionalWait = (string.Equals(tact, "WaitForTiming", StringComparison.Ordinal) ||
                     string.Equals(tact, "AllPassiveStackE", StringComparison.Ordinal) ||
                     string.Equals(tact, "AllPassiveWaitAndStackE", StringComparison.Ordinal)) && st.unexplainedIdleStreak < 4.5f;
 
-                bool stationaryNow = moved < 0.04f && !activeAction && !didCombatOrFarm && t >= 0f;
+                bool stationaryNow = moved < 0.04f && !activeAction && !didCombatOrFarm &&
+                    !recoveringInFountain && !capturingObjective && t >= 0f;
                 if (stationaryNow && !isIntentionalWait)
                 {
                     st.unexplainedIdleStreak += dt;
-                    st.cumulativeUnexplainedIdle += dt;
+                    if (st.unexplainedIdleStreak >= 3.0f)
+                    {
+                        st.cumulativeUnexplainedIdle += dt;
+                    }
                     if (st.unexplainedIdleStreak >= 25f)
                     {
                         EmitOnce(AnomalyKind.ProlongedUnexplainedIdle, AnomalySeverity.Critical, snap.tick, t, hs, bot,
@@ -288,31 +332,48 @@ namespace Moba.LaneSlice
                 }
                 else
                 {
-                    if (!isIntentionalWait) st.unexplainedIdleStreak = 0f;
+                    if (recoveringInFountain || capturingObjective || !isIntentionalWait) st.unexplainedIdleStreak = 0f;
                     else st.unexplainedIdleStreak += dt * 0.5f; // Bounded waits still age so infinite WaitForTiming gets caught
                 }
 
-                // 4. Repeated failed move orders (strictly Idle with no active auto-attack target)
-                if (bot != null && (bot.LastOrderIssued == LaneOrderKind.Move || bot.LastOrderIssued == LaneOrderKind.AttackMove) &&
-                    hs.phase == LanePhase.Idle && hs.attackTargetKind == 0 &&
-                    moved < 0.015f && !activeAction && t >= 0f)
-                {
-                    st.failedMoveWindowTimer += dt;
-                    if (st.failedMoveWindowTimer >= 0.5f)
-                    {
-                        st.failedMoveWindowTimer -= 0.5f;
-                        st.failedMoveStreak++;
-                        if (st.failedMoveStreak >= 12)
-                        {
-                            EmitOnce(AnomalyKind.RepeatedFailedMoveOrders, AnomalySeverity.Warning, snap.tick, t, hs, bot,
-                                $"Repeated stalled move/attack-move orders ({st.failedMoveStreak} half-sec checks, <0.25u displacement) at ({pos.x:0.0},{pos.y:0.0})", st);
-                        }
-                    }
-                }
-                else if (moved > 0.20f)
+                // 4. Repeated failed move orders (anchor-distance reset works accurately at 2.40 u/s)
+                if (st.hasFailedMoveAnchor && Vector2.Distance(pos, st.failedMoveAnchorPos) >= 0.85f)
                 {
                     st.failedMoveStreak = 0;
                     st.failedMoveWindowTimer = 0f;
+                    st.hasFailedMoveAnchor = false;
+                }
+
+                bool moveCommandActive = bot != null &&
+                    (bot.LastOrderIssued == LaneOrderKind.Move || bot.LastOrderIssued == LaneOrderKind.AttackMove);
+                if (moveCommandActive && hs.phase == LanePhase.Idle && hs.attackTargetKind == 0 &&
+                    !activeAction && !didCombatOrFarm && !recoveringInFountain && !capturingObjective && t >= 0f)
+                {
+                    if (!st.hasFailedMoveAnchor)
+                    {
+                        st.failedMoveAnchorPos = pos;
+                        st.hasFailedMoveAnchor = true;
+                    }
+                    if (Vector2.Distance(pos, st.failedMoveAnchorPos) < 0.85f)
+                    {
+                        st.failedMoveWindowTimer += dt;
+                        if (st.failedMoveWindowTimer >= 0.5f)
+                        {
+                            st.failedMoveWindowTimer -= 0.5f;
+                            st.failedMoveStreak++;
+                            if (st.failedMoveStreak >= 12)
+                            {
+                                EmitOnce(AnomalyKind.RepeatedFailedMoveOrders, AnomalySeverity.Warning, snap.tick, t, hs, bot,
+                                    $"Repeated stalled move/attack-move orders ({st.failedMoveStreak} half-sec checks, <0.85u from anchor) at ({pos.x:0.0},{pos.y:0.0})", st);
+                            }
+                        }
+                    }
+                }
+                else if (recoveringInFountain || capturingObjective || didCombatOrFarm || !moveCommandActive)
+                {
+                    st.failedMoveStreak = 0;
+                    st.failedMoveWindowTimer = 0f;
+                    st.hasFailedMoveAnchor = false;
                 }
 
                 // 5. Navigation loop / oscillation check (every 0.5s)
@@ -463,6 +524,9 @@ namespace Moba.LaneSlice
 
             // 10. Team structure & Core defense checks
             CheckCoreAndTowerDefense(snap, bots, dt);
+
+            // 11. Whole-battlefield entity QA (minions, monsters, projectiles, towers, summons, obstacles, counts)
+            CheckBattlefieldEntities(snap, dt, sampleNavThisTick);
         }
 
         public void FinalizeMatch(MatchSimResult res, LaneSnapshot finalSnap)
@@ -818,6 +882,381 @@ namespace Moba.LaneSlice
         }
 
         private static bool IsInvalidFloat(float v) => float.IsNaN(v) || float.IsInfinity(v);
+
+        private static bool IsRecoveringInFountain(HeroSnap hs)
+        {
+            if (hs == null || !hs.inFountain) return false;
+            float hpPct = hs.maxHp > 0f ? hs.hp / hs.maxHp : 1f;
+            if (hpPct < 0.92f) return true;
+            if (hs.resourceKind == HeroResourceKind.Mana && hs.maxMana > 0f && hs.mana / hs.maxMana < 0.92f) return true;
+            return false;
+        }
+
+        private static bool IsActivelyCapturingObjective(LaneSnapshot snap, Vector2 pos, LaneBot bot)
+        {
+            if (snap == null || snap.majorObjectives == null) return false;
+            bool contestingGoal = bot != null && bot.Diagnostics != null &&
+                bot.Diagnostics.currentGoal == BotMacroGoalKind.ContestObjective;
+            for (int i = 0; i < snap.majorObjectives.Count; i++)
+            {
+                MajorObjectiveSnap mo = snap.majorObjectives[i];
+                if (mo == null) continue;
+                bool activePhase = mo.phase == MajorObjectivePhase.Capturing ||
+                    (contestingGoal && mo.phase == MajorObjectivePhase.Alive);
+                if (!activePhase) continue;
+                float rad = Mathf.Max(4.5f, mo.radius + 1.5f);
+                float dx = pos.x - mo.x;
+                float dy = pos.y - mo.y;
+                if (dx * dx + dy * dy <= rad * rad) return true;
+            }
+            return false;
+        }
+
+        private void CheckBattlefieldEntities(LaneSnapshot snap, float dt, bool pruneNow)
+        {
+            float t = snap.matchTime;
+            int tick = snap.tick;
+
+            heroByIdScratch.Clear();
+            for (int i = 0; i < snap.heroes.Count; i++)
+            {
+                HeroSnap h = snap.heroes[i];
+                if (h != null) heroByIdScratch[h.id] = h;
+            }
+
+            minionByIdScratch.Clear();
+            if (snap.minions != null)
+            {
+                for (int i = 0; i < snap.minions.Count; i++)
+                {
+                    MinionSnap m = snap.minions[i];
+                    if (m != null) minionByIdScratch[m.id] = m;
+                }
+            }
+
+            illusionByIdScratch.Clear();
+            if (snap.illusions != null)
+            {
+                for (int i = 0; i < snap.illusions.Count; i++)
+                {
+                    IllusionSnap il = snap.illusions[i];
+                    if (il != null) illusionByIdScratch[il.id] = il;
+                }
+            }
+
+            // A. Unexpected entity accumulation guard
+            int mCnt = snap.minions != null ? snap.minions.Count : 0;
+            int pCnt = snap.projectiles != null ? snap.projectiles.Count : 0;
+            int iCnt = snap.illusions != null ? snap.illusions.Count : 0;
+            int wCnt = snap.wards != null ? snap.wards.Count : 0;
+            int bCnt = snap.barricades != null ? snap.barricades.Count : 0;
+            int bombCnt = snap.bombs != null ? snap.bombs.Count : 0;
+            if (mCnt > 120 || pCnt > 160 || iCnt > 24 || wCnt > 60 || bCnt > 24 || bombCnt > 60)
+            {
+                EmitGlobalOnce(AnomalyKind.UnexpectedEntityAccumulation, AnomalySeverity.Critical, tick, t,
+                    $"Unexpected entity accumulation: minions={mCnt} proj={pCnt} ill={iCnt} wards={wCnt} bar={bCnt} bombs={bombCnt}");
+            }
+
+            // B. Minion state, stuck-cluster & lane progression checks
+            if (snap.minions != null)
+            {
+                int[] laneCounts = new int[6];
+                float[] minXs = { float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue };
+                float[] maxXs = { float.MinValue, float.MinValue, float.MinValue, float.MinValue, float.MinValue, float.MinValue };
+                float[] minYs = { float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue };
+                float[] maxYs = { float.MinValue, float.MinValue, float.MinValue, float.MinValue, float.MinValue, float.MinValue };
+
+                for (int i = 0; i < snap.minions.Count; i++)
+                {
+                    MinionSnap m = snap.minions[i];
+                    if (m == null) continue;
+                    Vector2 mp = new Vector2(m.x, m.y);
+                    bool badNums = IsInvalidFloat(m.x) || IsInvalidFloat(m.y) || IsInvalidFloat(m.hp) || IsInvalidFloat(m.maxHp) || m.hp <= 0f;
+                    bool oob = map != null && (Mathf.Abs(mp.x) > map.HalfLength + 4f || Mathf.Abs(mp.y) > map.HalfWidth + 4f);
+                    if (badNums || oob)
+                    {
+                        EmitGlobalOnce(AnomalyKind.InvalidMinionOrMonsterState, AnomalySeverity.Critical, tick, t,
+                            $"Invalid minion #{m.id} ({m.team} {m.laneId}): hp={m.hp:0.0} pos=({m.x:0.0},{m.y:0.0}) oob={oob}");
+                        continue;
+                    }
+
+                    if (!minionWatch.TryGetValue(m.id, out UnitMoveWatch mw))
+                    {
+                        mw = new UnitMoveWatch { anchor = mp, stuckSec = 0f, unwalkableSec = 0f, lastTickSeen = tick };
+                    }
+                    mw.lastTickSeen = tick;
+
+                    bool wallBad = map != null && map.NavGrid != null && !map.NavGrid.IsStaticWalkable(mp);
+                    mw.unwalkableSec = wallBad ? (mw.unwalkableSec + dt) : 0f;
+                    if (mw.unwalkableSec >= 2.5f)
+                    {
+                        EmitGlobalOnce(AnomalyKind.InvalidMinionOrMonsterState, AnomalySeverity.Critical, tick, t,
+                            $"Minion #{m.id} ({m.team} {m.laneId}) trapped inside static terrain at ({mp.x:0.0},{mp.y:0.0}) for {mw.unwalkableSec:0.0}s");
+                    }
+
+                    if (t >= 0f && snap.baseGatesOpen)
+                    {
+                        bool combatNear4 = m.windingUp || IsHostileUnitOrTowerNear(snap, m.team, mp, 4.2f);
+                        if (combatNear4 || Vector2.Distance(mp, mw.anchor) >= 1.0f)
+                        {
+                            mw.anchor = mp;
+                            mw.stuckSec = 0f;
+                        }
+                        else
+                        {
+                            mw.stuckSec += dt;
+                            if (mw.stuckSec >= 14.0f)
+                            {
+                                EmitGlobalOnce(AnomalyKind.StuckMinionCluster, AnomalySeverity.Warning, tick, t,
+                                    $"Stuck minion #{m.id} ({m.team} {m.laneId}) stationary <1.0u without combat for {mw.stuckSec:0.0}s at ({mp.x:0.0},{mp.y:0.0})");
+                            }
+                        }
+
+                        if (t >= 240f && !m.windingUp && mw.stuckSec >= 2.5f && !IsHostileUnitOrTowerNear(snap, m.team, mp, 6.5f))
+                        {
+                            int lIdx = LaneBucketIndex(m.laneId);
+                            int bucket = ((m.team == LaneTeam.Red ? 1 : 0) * 3) + lIdx;
+                            laneCounts[bucket]++;
+                            if (mp.x < minXs[bucket]) minXs[bucket] = mp.x;
+                            if (mp.x > maxXs[bucket]) maxXs[bucket] = mp.x;
+                            if (mp.y < minYs[bucket]) minYs[bucket] = mp.y;
+                            if (mp.y > maxYs[bucket]) maxYs[bucket] = mp.y;
+                        }
+                    }
+
+                    minionWatch[m.id] = mw;
+                }
+
+                for (int b = 0; b < 6; b++)
+                {
+                    bool congested = laneCounts[b] >= 14 && (maxXs[b] - minXs[b]) <= 9.5f && (maxYs[b] - minYs[b]) <= 9.5f;
+                    float prevS = laneClusterStallSec.TryGetValue(b, out float sv) ? sv : 0f;
+                    float nextS = congested ? (prevS + dt) : 0f;
+                    laneClusterStallSec[b] = nextS;
+                    if (nextS >= 18.0f)
+                    {
+                        string tm = (b / 3) == 0 ? "Blue" : "Red";
+                        string ln = (b % 3) == 0 ? "Top" : ((b % 3) == 1 ? "Mid" : "Bot");
+                        EmitGlobalOnce(AnomalyKind.FailedLaneProgression, AnomalySeverity.Warning, tick, t,
+                            $"Failed lane progression: {laneCounts[b]} {tm} {ln} minions stalled in {maxXs[b] - minXs[b]:0.0}x{maxYs[b] - minYs[b]:0.0}u cluster for {nextS:0.0}s");
+                    }
+                }
+            }
+
+            // C. Monsters state check
+            if (snap.monsters != null)
+            {
+                for (int i = 0; i < snap.monsters.Count; i++)
+                {
+                    MonsterSnap mon = snap.monsters[i];
+                    if (mon == null) continue;
+                    Vector2 mp = new Vector2(mon.x, mon.y);
+                    bool badNums = IsInvalidFloat(mon.x) || IsInvalidFloat(mon.y) || IsInvalidFloat(mon.hp) || IsInvalidFloat(mon.maxHp) || mon.hp <= 0f;
+                    bool oob = map != null && (Mathf.Abs(mp.x) > map.HalfLength + 4f || Mathf.Abs(mp.y) > map.HalfWidth + 4f);
+                    if (badNums || oob)
+                    {
+                        EmitGlobalOnce(AnomalyKind.InvalidMinionOrMonsterState, AnomalySeverity.Critical, tick, t,
+                            $"Invalid monster #{mon.id} ({mon.campId}): hp={mon.hp:0.0} pos=({mon.x:0.0},{mon.y:0.0}) oob={oob}");
+                        continue;
+                    }
+                    bool wallBad = map != null && map.NavGrid != null && !map.NavGrid.IsStaticWalkable(mp);
+                    float wSec = wallBad ? ((monsterWallWatch.TryGetValue(mon.id, out float prevW) ? prevW : 0f) + dt) : 0f;
+                    monsterWallWatch[mon.id] = wSec;
+                    if (wSec >= 2.5f)
+                    {
+                        EmitGlobalOnce(AnomalyKind.InvalidMinionOrMonsterState, AnomalySeverity.Critical, tick, t,
+                            $"Monster #{mon.id} ({mon.campId}) inside static terrain for {wSec:0.0}s at ({mp.x:0.0},{mp.y:0.0})");
+                    }
+                }
+            }
+
+            // D. Projectile lifetime/movement/bounds check
+            if (snap.projectiles != null)
+            {
+                for (int i = 0; i < snap.projectiles.Count; i++)
+                {
+                    ProjectileSnap pr = snap.projectiles[i];
+                    if (pr == null) continue;
+                    Vector2 pp = new Vector2(pr.x, pr.y);
+                    bool badNums = IsInvalidFloat(pr.x) || IsInvalidFloat(pr.y) || IsInvalidFloat(pr.targetX) || IsInvalidFloat(pr.targetY);
+                    bool oob = map != null && (Mathf.Abs(pp.x) > map.HalfLength + 20f || Mathf.Abs(pp.y) > map.HalfWidth + 20f);
+                    if (badNums || oob)
+                    {
+                        EmitGlobalOnce(AnomalyKind.InvalidProjectileBehavior, AnomalySeverity.Critical, tick, t,
+                            $"Invalid projectile #{pr.id} ({pr.kind}) at ({pr.x:0.0},{pr.y:0.0})");
+                        continue;
+                    }
+                    if (!projWatch.TryGetValue(pr.id, out ProjWatch pw))
+                    {
+                        pw = new ProjWatch { lastPos = pp, firstSeenTime = t, stationarySec = 0f, lastTickSeen = tick };
+                    }
+                    else
+                    {
+                        pw.lastTickSeen = tick;
+                        pw.stationarySec = Vector2.Distance(pp, pw.lastPos) < 0.02f ? (pw.stationarySec + dt) : 0f;
+                        pw.lastPos = pp;
+                        if ((t - pw.firstSeenTime) > 12.0f || pw.stationarySec >= 1.5f)
+                        {
+                            EmitGlobalOnce(AnomalyKind.InvalidProjectileBehavior, AnomalySeverity.Critical, tick, t,
+                                $"Stuck projectile #{pr.id} ({pr.kind}) age={t - pw.firstSeenTime:0.0}s stationary={pw.stationarySec:0.0}s at ({pp.x:0.0},{pp.y:0.0})");
+                        }
+                    }
+                    projWatch[pr.id] = pw;
+                }
+            }
+
+            // E. Tower health & targeting validity check
+            if (snap.towers != null)
+            {
+                for (int i = 0; i < snap.towers.Count; i++)
+                {
+                    TowerSnap tw = snap.towers[i];
+                    if (tw == null || !tw.alive) continue;
+                    if (IsInvalidFloat(tw.hp) || IsInvalidFloat(tw.maxHp) || tw.hp > tw.maxHp + 1f)
+                    {
+                        EmitGlobalOnce(AnomalyKind.InvalidStructureTargeting, AnomalySeverity.Critical, tick, t,
+                            $"Invalid structure HP on {tw.team} {tw.laneId} {tw.structureKind}: {tw.hp:0.0}/{tw.maxHp:0.0}");
+                        continue;
+                    }
+                    bool badTarget = false;
+                    if (tw.attackRange > 0.1f && tw.targetId > 0 && tw.targetKind != (int)LaneTargetKind.None)
+                    {
+                        float maxReach = tw.attackRange + 5.5f;
+                        if (tw.targetKind == (int)LaneTargetKind.Hero)
+                        {
+                            if (heroByIdScratch.TryGetValue(tw.targetId, out HeroSnap th))
+                            {
+                                badTarget = th.phase == LanePhase.Dead ||
+                                            Vector2.Distance(new Vector2(tw.x, tw.y), new Vector2(th.x, th.y)) > maxReach;
+                            }
+                            else if (illusionByIdScratch.TryGetValue(tw.targetId, out IllusionSnap ti))
+                            {
+                                badTarget = ti.hp <= 0f || ti.timeLeft <= 0f ||
+                                            Vector2.Distance(new Vector2(tw.x, tw.y), new Vector2(ti.x, ti.y)) > maxReach;
+                            }
+                            else
+                            {
+                                badTarget = true;
+                            }
+                        }
+                        else if (tw.targetKind == (int)LaneTargetKind.Minion)
+                        {
+                            badTarget = !minionByIdScratch.TryGetValue(tw.targetId, out MinionSnap tm) ||
+                                        tm.hp <= 0f ||
+                                        Vector2.Distance(new Vector2(tw.x, tw.y), new Vector2(tm.x, tm.y)) > maxReach;
+                        }
+                    }
+                    float btSec = badTarget ? ((towerTargetWatch.TryGetValue(tw.id, out float prevBt) ? prevBt : 0f) + dt) : 0f;
+                    towerTargetWatch[tw.id] = btSec;
+                    if (btSec >= 2.0f)
+                    {
+                        EmitGlobalOnce(AnomalyKind.InvalidStructureTargeting, AnomalySeverity.Critical, tick, t,
+                            $"Tower {tw.team} {tw.laneId} {tw.structureKind} holds invalid/out-of-range targetKind={tw.targetKind} id={tw.targetId} for {btSec:0.0}s");
+                    }
+                }
+            }
+
+            // F. Summons, Wards, Bombs & Barricades sanity
+            if (snap.illusions != null)
+            {
+                for (int i = 0; i < snap.illusions.Count; i++)
+                {
+                    IllusionSnap il = snap.illusions[i];
+                    if (il == null) continue;
+                    bool oob = map != null && (Mathf.Abs(il.x) > map.HalfLength + 4f || Mathf.Abs(il.y) > map.HalfWidth + 4f);
+                    if (IsInvalidFloat(il.x) || IsInvalidFloat(il.y) || IsInvalidFloat(il.hp) || oob || il.timeLeft > 360f)
+                    {
+                        EmitGlobalOnce(AnomalyKind.InvalidSummonOrObstacleState, AnomalySeverity.Critical, tick, t,
+                            $"Invalid illusion #{il.id}: pos=({il.x:0.0},{il.y:0.0}) hp={il.hp:0.0} timeLeft={il.timeLeft:0.0}");
+                    }
+                }
+            }
+            if (snap.wards != null)
+            {
+                for (int i = 0; i < snap.wards.Count; i++)
+                {
+                    WardSnap w = snap.wards[i];
+                    if (w == null) continue;
+                    bool oob = map != null && (Mathf.Abs(w.x) > map.HalfLength + 4f || Mathf.Abs(w.y) > map.HalfWidth + 4f);
+                    if (IsInvalidFloat(w.x) || IsInvalidFloat(w.y) || oob || w.timeLeft > 360f)
+                    {
+                        EmitGlobalOnce(AnomalyKind.InvalidSummonOrObstacleState, AnomalySeverity.Critical, tick, t,
+                            $"Invalid ward #{w.id}: pos=({w.x:0.0},{w.y:0.0}) timeLeft={w.timeLeft:0.0}");
+                    }
+                }
+            }
+            if (snap.bombs != null)
+            {
+                for (int i = 0; i < snap.bombs.Count; i++)
+                {
+                    BombSnap b = snap.bombs[i];
+                    if (b == null) continue;
+                    bool oob = map != null && (Mathf.Abs(b.x) > map.HalfLength + 4f || Mathf.Abs(b.y) > map.HalfWidth + 4f);
+                    if (IsInvalidFloat(b.x) || IsInvalidFloat(b.y) || oob || b.timeLeft > 360f)
+                    {
+                        EmitGlobalOnce(AnomalyKind.InvalidSummonOrObstacleState, AnomalySeverity.Critical, tick, t,
+                            $"Invalid bomb #{b.id}: pos=({b.x:0.0},{b.y:0.0}) timeLeft={b.timeLeft:0.0}");
+                    }
+                }
+            }
+            if (snap.barricades != null)
+            {
+                for (int i = 0; i < snap.barricades.Count; i++)
+                {
+                    BarricadeSnap bar = snap.barricades[i];
+                    if (bar == null) continue;
+                    bool oob = map != null && (Mathf.Abs(bar.x) > map.HalfLength + 4f || Mathf.Abs(bar.y) > map.HalfWidth + 4f);
+                    if (IsInvalidFloat(bar.x) || IsInvalidFloat(bar.y) || oob || bar.timeLeft > 360f)
+                    {
+                        EmitGlobalOnce(AnomalyKind.InvalidSummonOrObstacleState, AnomalySeverity.Critical, tick, t,
+                            $"Invalid barricade #{bar.id}: pos=({bar.x:0.0},{bar.y:0.0}) timeLeft={bar.timeLeft:0.0}");
+                    }
+                }
+            }
+
+            // Periodic prune of despawned entity watches
+            if (pruneNow)
+            {
+                pruneKeyScratch.Clear();
+                foreach (var kv in minionWatch)
+                {
+                    if (kv.Value.lastTickSeen != tick) pruneKeyScratch.Add(kv.Key);
+                }
+                for (int i = 0; i < pruneKeyScratch.Count; i++) minionWatch.Remove(pruneKeyScratch[i]);
+
+                pruneKeyScratch.Clear();
+                foreach (var kv in projWatch)
+                {
+                    if (kv.Value.lastTickSeen != tick) pruneKeyScratch.Add(kv.Key);
+                }
+                for (int i = 0; i < pruneKeyScratch.Count; i++) projWatch.Remove(pruneKeyScratch[i]);
+            }
+        }
+
+        private static int LaneBucketIndex(string laneId)
+        {
+            if (string.Equals(laneId, "Top", StringComparison.OrdinalIgnoreCase)) return 0;
+            if (string.Equals(laneId, "Bot", StringComparison.OrdinalIgnoreCase)) return 2;
+            return 1;
+        }
+
+        private static bool IsHostileUnitOrTowerNear(LaneSnapshot snap, LaneTeam friendlyTeam, Vector2 center, float radius)
+        {
+            if (HasHostileNear(snap, friendlyTeam, center, radius)) return true;
+            if (snap.towers != null)
+            {
+                float rSq = radius * radius;
+                for (int i = 0; i < snap.towers.Count; i++)
+                {
+                    TowerSnap tw = snap.towers[i];
+                    if (tw == null || !tw.alive || tw.team == friendlyTeam) continue;
+                    float dx = tw.x - center.x;
+                    float dy = tw.y - center.y;
+                    if (dx * dx + dy * dy <= rSq) return true;
+                }
+            }
+            return false;
+        }
 
         public static string FormatTraceText(IReadOnlyList<BotTraceEntry> trace)
         {

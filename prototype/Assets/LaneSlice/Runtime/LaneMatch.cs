@@ -3477,6 +3477,7 @@ namespace Moba.LaneSlice
             for (int i = 0; i < minions.Count; i++)
             {
                 MinionState m = minions[i];
+                if (m.hp <= 0f) continue;
                 snap.minions.Add(new MinionSnap
                 {
                     id = m.id,

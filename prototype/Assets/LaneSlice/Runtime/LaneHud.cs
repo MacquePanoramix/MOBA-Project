@@ -72,6 +72,8 @@ namespace Moba.LaneSlice
 
         private Vector2 lobbyRosterScroll;
         private Vector2 aiDiagScroll;
+        private Vector2 scoreboardScroll;
+        private MatchHudRects hudLayout;
         private string seedInput = "1001";
 
         public void RequestBlurTextInput()
@@ -225,6 +227,77 @@ namespace Moba.LaneSlice
             GUI.color = prev;
         }
 
+        private static string FormatTeamBlessingNames(int[] prosperityIds, int siegeId, float siegeTimer)
+        {
+            var sb = new System.Text.StringBuilder();
+            if (prosperityIds != null)
+            {
+                for (int i = 0; i < prosperityIds.Length; i++)
+                {
+                    if (LaneObjectiveBlessings.TryGet(prosperityIds[i], out ObjectiveBlessingDef def))
+                    {
+                        if (sb.Length > 0) sb.Append(", ");
+                        sb.Append($"<color=#7ef2aa>{def.name}</color>");
+                    }
+                }
+            }
+            if (siegeId > 0 && LaneObjectiveBlessings.TryGet(siegeId, out ObjectiveBlessingDef sDef))
+            {
+                if (sb.Length > 0) sb.Append(", ");
+                string rem = siegeTimer > 0.1f ? $" ({siegeTimer:0}s)" : string.Empty;
+                sb.Append($"<color=#ff9860>{sDef.name}{rem}</color>");
+            }
+            return sb.ToString();
+        }
+
+        private static string BuildBlessingsHoverTooltip(LaneSnapshot s)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append("<b>ACTIVE EPIC BLESSINGS</b>");
+            if (s.majorObjectives != null)
+            {
+                for (int i = 0; i < s.majorObjectives.Count; i++)
+                {
+                    MajorObjectiveSnap mo = s.majorObjectives[i];
+                    if (mo.upcomingBlessingId > 0 && !string.IsNullOrEmpty(mo.upcomingBlessingName))
+                    {
+                        string col = mo.kind == MajorObjectiveKind.Siege ? "#ff9c52" : "#7ef2aa";
+                        sb.Append($"\n<color={col}>Next {mo.kind}:</color> <b>{mo.upcomingBlessingName}</b> — {mo.upcomingBlessingShortDesc}");
+                    }
+                }
+            }
+            AppendTeamBlessingTooltip(sb, "BLUE", "#6bb8ff", s.blueProsperityBlessings, s.blueSiegeBlessingId, s.blueSiegeBuffTimer);
+            AppendTeamBlessingTooltip(sb, "RED", "#ff7870", s.redProsperityBlessings, s.redSiegeBlessingId, s.redSiegeBuffTimer);
+            return sb.ToString();
+        }
+
+        private static void AppendTeamBlessingTooltip(
+            System.Text.StringBuilder sb,
+            string teamLabel,
+            string teamColor,
+            int[] prosIds,
+            int siegeId,
+            float siegeTimer)
+        {
+            bool any = (prosIds != null && prosIds.Length > 0) || siegeId > 0;
+            if (!any) return;
+            sb.Append($"\n\n<color={teamColor}><b>{teamLabel} TEAM:</b></color>");
+            if (prosIds != null)
+            {
+                for (int i = 0; i < prosIds.Length; i++)
+                {
+                    if (LaneObjectiveBlessings.TryGet(prosIds[i], out ObjectiveBlessingDef def))
+                    {
+                        sb.Append($"\n• <color=#7ef2aa>{def.name}:</color> {def.shortDesc}");
+                    }
+                }
+            }
+            if (siegeId > 0 && LaneObjectiveBlessings.TryGet(siegeId, out ObjectiveBlessingDef sDef))
+            {
+                sb.Append($"\n• <color=#ff9c52>{sDef.name} ({siegeTimer:0}s):</color> {sDef.shortDesc}");
+            }
+        }
+
         public void Draw(Camera cam, bool camLocked)
         {
             PointerOverUi = false;
@@ -265,43 +338,80 @@ namespace Moba.LaneSlice
             }
 
             DrawRtsSelectionBox();
-            bool prevGuiEnabled = GUI.enabled;
-            if (SettingsOpen) GUI.enabled = false;
-            DrawTopBar(self, enemy, camLocked);
-            DrawStatusBar(self, enemy);
-            if (DebugBarOpen && !SettingsOpen) DrawDebugBar(self);
-            DrawCenterBanners(self);
-            if (scene.IsSpectator && !SettingsOpen) DrawSpectatorBar();
-            DrawRtsSelectionBar();
-            HeroSnap dockHero = self;
-            if (dockHero == null && scene.IsSpectator && snap.heroes.Count > 0)
+
+            bool hasActiveCapture = false;
+            bool hasBlessings = (snap.blueProsperityBlessings != null && snap.blueProsperityBlessings.Length > 0) ||
+                                (snap.redProsperityBlessings != null && snap.redProsperityBlessings.Length > 0) ||
+                                snap.blueSiegeBlessingId > 0 ||
+                                snap.redSiegeBlessingId > 0;
+            if (snap.majorObjectives != null)
             {
-                for (int i = 0; i < snap.heroes.Count; i++)
+                for (int i = 0; i < snap.majorObjectives.Count; i++)
                 {
-                    if (snap.heroes[i].id == scene.SpectatorSelectedHeroId) { dockHero = snap.heroes[i]; break; }
+                    if (snap.majorObjectives[i].phase == MajorObjectivePhase.Capturing) hasActiveCapture = true;
+                    if (snap.majorObjectives[i].upcomingBlessingId > 0) hasBlessings = true;
                 }
-                if (dockHero == null) dockHero = snap.heroes[0];
             }
-            if (dockHero != null)
+
+            hudLayout = LaneHudLayout.ComputeMatchLayout(
+                Screen.width,
+                Screen.height,
+                snap.isStandardMode,
+                scene.IsSpectator,
+                hasActiveCapture,
+                hasBlessings,
+                scene.IsRtsActiveForCurrentHero,
+                DebugBarOpen && !SettingsOpen,
+                AiDiagnosticsOpen && DebugBarOpen && !SettingsOpen,
+                scene.ActiveMapHalfLength,
+                scene.ActiveMapHalfWidth);
+
+            Matrix4x4 prevMatrix = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(hudLayout.uiScale, hudLayout.uiScale, 1f));
+            try
             {
-                DrawTimingCheckOverlay(dockHero);
-                DrawBottomDock(dockHero, readOnly: scene.IsSpectator);
+                bool prevGuiEnabled = GUI.enabled;
+                if (SettingsOpen) GUI.enabled = false;
+                DrawTopBar(self, enemy, camLocked);
+                DrawStatusBar(self, enemy);
+                if (DebugBarOpen && !SettingsOpen) DrawDebugBar(self);
+                DrawCenterBanners(self);
+                if (scene.IsSpectator && !SettingsOpen) DrawSpectatorBar();
+                DrawRtsSelectionBar();
+                HeroSnap dockHero = self;
+                if (dockHero == null && scene.IsSpectator && snap.heroes.Count > 0)
+                {
+                    for (int i = 0; i < snap.heroes.Count; i++)
+                    {
+                        if (snap.heroes[i].id == scene.SpectatorSelectedHeroId) { dockHero = snap.heroes[i]; break; }
+                    }
+                    if (dockHero == null) dockHero = snap.heroes[0];
+                }
+                if (dockHero != null)
+                {
+                    DrawTimingCheckOverlay(dockHero);
+                    DrawBottomDock(dockHero, readOnly: scene.IsSpectator);
+                }
+                DrawMinimap(self, enemy);
+                if (ScoreboardOpen && !SettingsOpen) DrawScoreboardOverlay();
+                if (DebugBarOpen && AiDiagnosticsOpen && !SettingsOpen) DrawAiDiagnosticsPanel();
+                if (HeroSheetOpen && !SettingsOpen) DrawHeroSheetDrawer(dockHero, inMatch: true);
+                if (ItemCompendiumOpen && !SettingsOpen) DrawEncyclopediaDrawer(inMatch: true);
+                if (ShopOpen && self != null && !scene.IsSpectator && !SettingsOpen) DrawShopDrawer(self);
+                if (ShowHelp && !SettingsOpen) DrawHelpOverlay();
+                GUI.enabled = prevGuiEnabled;
+                if (SettingsOpen)
+                {
+                    DrawBox(new Rect(0, 0, hudLayout.uiW, hudLayout.uiH), new Color(0.03f, 0.04f, 0.05f, 0.58f));
+                    DrawSettingsDrawer(self, inMatch: true);
+                }
+                UpdateTextFocusState();
+                DrawHoverTooltip();
             }
-            DrawMinimap(self, enemy);
-            if (ScoreboardOpen && !SettingsOpen) DrawScoreboardOverlay();
-            if (DebugBarOpen && AiDiagnosticsOpen && !SettingsOpen) DrawAiDiagnosticsPanel();
-            if (HeroSheetOpen && !SettingsOpen) DrawHeroSheetDrawer(dockHero, inMatch: true);
-            if (ItemCompendiumOpen && !SettingsOpen) DrawEncyclopediaDrawer(inMatch: true);
-            if (ShopOpen && self != null && !scene.IsSpectator && !SettingsOpen) DrawShopDrawer(self);
-            if (ShowHelp && !SettingsOpen) DrawHelpOverlay();
-            GUI.enabled = prevGuiEnabled;
-            if (SettingsOpen)
+            finally
             {
-                DrawBox(new Rect(0, 0, Screen.width, Screen.height), new Color(0.03f, 0.04f, 0.05f, 0.58f));
-                DrawSettingsDrawer(self, inMatch: true);
+                GUI.matrix = prevMatrix;
             }
-            UpdateTextFocusState();
-            DrawHoverTooltip();
         }
 
         private void UpdateTextFocusState()
@@ -320,39 +430,56 @@ namespace Moba.LaneSlice
             {
                 hoverTooltipText = null;
             }
-            if (SettingsOpen)
-            {
-                DrawBox(new Rect(0, 0, Screen.width, Screen.height), new Color(0.08f, 0.10f, 0.11f, 0.96f));
-                DrawSettingsDrawer(null, inMatch: false);
-                UpdateTextFocusState();
-                DrawHoverTooltip();
-                return;
-            }
-            if (HeroSheetOpen)
-            {
-                DrawBox(new Rect(0, 0, Screen.width, Screen.height), new Color(0.08f, 0.10f, 0.11f, 0.96f));
-                DrawHeroSheetDrawer(null, inMatch: false);
-                UpdateTextFocusState();
-                DrawHoverTooltip();
-                return;
-            }
-            if (ItemCompendiumOpen)
-            {
-                DrawBox(new Rect(0, 0, Screen.width, Screen.height), new Color(0.08f, 0.10f, 0.11f, 0.96f));
-                DrawEncyclopediaDrawer(inMatch: false);
-                UpdateTextFocusState();
-                DrawHoverTooltip();
-                return;
-            }
 
-            float w = Mathf.Min(1140f, Screen.width - 32f);
-            float h = Mathf.Min(700f, Screen.height - 32f);
-            float cardW = (w - 40f - 8f * (AllHeroOrder.Length - 1)) / AllHeroOrder.Length;
-            var panel = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
-            DrawBox(new Rect(0, 0, Screen.width, Screen.height), new Color(0.08f, 0.10f, 0.11f, 0.94f));
-            DrawBox(panel, new Color(0.13f, 0.16f, 0.18f, 0.98f));
+            hudLayout = LaneHudLayout.ComputeMatchLayout(
+                Screen.width,
+                Screen.height,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                160f,
+                100f);
 
-            GUILayout.BeginArea(new Rect(panel.x + 18, panel.y + 14, panel.width - 36, panel.height - 28));
+            Matrix4x4 prevMatrix = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(hudLayout.uiScale, hudLayout.uiScale, 1f));
+            try
+            {
+                if (SettingsOpen)
+                {
+                    DrawBox(new Rect(0, 0, hudLayout.uiW, hudLayout.uiH), new Color(0.08f, 0.10f, 0.11f, 0.96f));
+                    DrawSettingsDrawer(null, inMatch: false);
+                    UpdateTextFocusState();
+                    DrawHoverTooltip();
+                    return;
+                }
+                if (HeroSheetOpen)
+                {
+                    DrawBox(new Rect(0, 0, hudLayout.uiW, hudLayout.uiH), new Color(0.08f, 0.10f, 0.11f, 0.96f));
+                    DrawHeroSheetDrawer(null, inMatch: false);
+                    UpdateTextFocusState();
+                    DrawHoverTooltip();
+                    return;
+                }
+                if (ItemCompendiumOpen)
+                {
+                    DrawBox(new Rect(0, 0, hudLayout.uiW, hudLayout.uiH), new Color(0.08f, 0.10f, 0.11f, 0.96f));
+                    DrawEncyclopediaDrawer(inMatch: false);
+                    UpdateTextFocusState();
+                    DrawHoverTooltip();
+                    return;
+                }
+
+                Rect panel = hudLayout.lobby;
+                float w = panel.width;
+                float cardW = (w - 40f - 8f * (AllHeroOrder.Length - 1)) / AllHeroOrder.Length;
+                DrawBox(new Rect(0, 0, hudLayout.uiW, hudLayout.uiH), new Color(0.08f, 0.10f, 0.11f, 0.94f));
+                DrawBox(panel, new Color(0.13f, 0.16f, 0.18f, 0.98f));
+
+                GUILayout.BeginArea(new Rect(panel.x + 18, panel.y + 14, panel.width - 36, panel.height - 28));
             GUILayout.Label("<b><size=20>ULTIMATE FREE MOBA</size></b>  <color=#b0bec8><size=13>— Woodland Lane Prototype</size></color>");
             string rtsTag = scene.Settings != null && scene.Settings.Data.enableOptionalRtsControls ? "RTS: ON" : "RTS: OFF";
             GUILayout.Label(
@@ -420,20 +547,34 @@ namespace Moba.LaneSlice
                     }
                 }
                 GUI.backgroundColor = Color.white;
+                GUILayout.Space(8);
+                GUILayout.Label("Jungle:", GUILayout.Width(46f));
+                foreach (var jg in new[] { (30f, "0:30"), (45f, "0:45"), (60f, "1:00") })
+                {
+                    GUI.backgroundColor = Mathf.Abs(scene.JungleFirstSpawnOverride - jg.Item1) < 1f ? new Color(0.35f, 0.78f, 0.52f) : Color.white;
+                    if (GUILayout.Button(jg.Item2, GUILayout.Width(38f), GUILayout.Height(24f)))
+                    {
+                        scene.SetJungleFirstSpawnSeconds(jg.Item1);
+                    }
+                }
+                GUI.backgroundColor = Color.white;
             }
             GUILayout.EndHorizontal();
 
             GUILayout.Space(4);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("<b>Format:</b>", GUILayout.Width(58f));
+            GUILayout.Label("<b>Format:</b>", GUILayout.Width(54f));
             foreach (var rp in new[]
             {
-                (RosterPresetKind.OneVsOne, "1v1", 44f),
-                (RosterPresetKind.TwoVsTwo, "2v2", 44f),
-                (RosterPresetKind.BotVsBotSpectate, "BvB 2v2", 68f),
-                (RosterPresetKind.SixVsSixMirrored, "6v6 Mirrored", 96f),
-                (RosterPresetKind.SixVsSixAsymmetricMirrored, "6v6 Asym", 78f),
-                (RosterPresetKind.SixVsSixSpectate, "6v6 Spectate", 96f),
+                (RosterPresetKind.OneVsOne, "1v1", 36f),
+                (RosterPresetKind.TwoVsTwo, "2v2", 36f),
+                (RosterPresetKind.ThreeVsThree, "3v3", 36f),
+                (RosterPresetKind.FourVsFour, "4v4", 36f),
+                (RosterPresetKind.FiveVsFive, "5v5", 36f),
+                (RosterPresetKind.SixVsSixMirrored, "6v6", 36f),
+                (RosterPresetKind.SixVsSixAsymmetricMirrored, "Asym 6v6", 68f),
+                (RosterPresetKind.BotVsBotSpectate, "BvB 2v2", 62f),
+                (RosterPresetKind.SixVsSixSpectate, "6v6 Spec", 66f),
             })
             {
                 GUI.backgroundColor = scene.SelectedRosterPreset == rp.Item1 ? new Color(0.35f, 0.78f, 0.52f) : Color.white;
@@ -443,22 +584,22 @@ namespace Moba.LaneSlice
                 }
             }
             GUI.backgroundColor = Color.white;
-            if (GUILayout.Button("Swap Sides", GUILayout.Width(84f), GUILayout.Height(22f)))
+            if (GUILayout.Button("Swap Sides", GUILayout.Width(78f), GUILayout.Height(22f)))
             {
                 scene.SwapLobbySides();
             }
             GUILayout.Space(6);
-            GUILayout.Label("Seed:", GUILayout.Width(38f));
+            GUILayout.Label("Seed:", GUILayout.Width(36f));
             GUI.SetNextControlName("LobbySeedInput");
-            seedInput = GUILayout.TextField(seedInput, 9, GUILayout.Width(64f));
+            seedInput = GUILayout.TextField(seedInput, 9, GUILayout.Width(60f));
             if (int.TryParse(seedInput, out int parsedSeed)) scene.SetMatchSeed(parsedSeed);
-            if (GUILayout.Button("Rnd", GUILayout.Width(38f), GUILayout.Height(22f)))
+            if (GUILayout.Button("Rnd", GUILayout.Width(36f), GUILayout.Height(22f)))
             {
                 scene.RandomizeMatchSeed();
                 seedInput = scene.MatchSeed.ToString();
             }
             GUI.backgroundColor = scene.BotPersonalityVariation ? new Color(0.55f, 0.85f, 1f) : Color.white;
-            if (GUILayout.Button(scene.BotPersonalityVariation ? "Pers:Var" : "Pers:Fix", GUILayout.Width(72f), GUILayout.Height(22f)))
+            if (GUILayout.Button(scene.BotPersonalityVariation ? "Pers:Var" : "Pers:Fix", GUILayout.Width(66f), GUILayout.Height(22f)))
             {
                 scene.ToggleBotPersonalityVariation();
             }
@@ -487,7 +628,7 @@ namespace Moba.LaneSlice
             {
                 GUILayout.Space(3);
                 EnsureStyles();
-                lobbyRosterScroll = GUILayout.BeginScrollView(lobbyRosterScroll, GUILayout.Height(144f));
+                lobbyRosterScroll = GUILayout.BeginScrollView(lobbyRosterScroll, GUILayout.Height(156f));
                 GUILayout.BeginHorizontal();
 
                 void DrawTeamColumn(LaneTeam teamFilter, string title, string titleHex)
@@ -518,7 +659,8 @@ namespace Moba.LaneSlice
                         {
                             scene.CycleRosterSlotDifficulty(si);
                         }
-                        if (GUILayout.Button(sl.brainKind == BotBrainKind.V050 ? "V5" : "V4", compactBtnStyle, GUILayout.Width(30f), GUILayout.Height(19f)))
+                        string bLbl = sl.brainKind == BotBrainKind.V060 ? "V6" : (sl.brainKind == BotBrainKind.V050 ? "V5" : "V4");
+                        if (GUILayout.Button(bLbl, compactBtnStyle, GUILayout.Width(30f), GUILayout.Height(19f)))
                         {
                             scene.CycleRosterSlotBrain(si);
                         }
@@ -659,6 +801,11 @@ namespace Moba.LaneSlice
             GUILayout.EndHorizontal();
 
             GUILayout.EndArea();
+            }
+            finally
+            {
+                GUI.matrix = prevMatrix;
+            }
         }
 
         private void DrawHeroPickCard(LaneHeroId id, float cardW)
@@ -856,8 +1003,20 @@ namespace Moba.LaneSlice
                 Vector3 scr = cam.WorldToScreenPoint(new Vector3(t.x, scene.SampleMapElevation(t.x, t.y) + (t.structureKind == LaneStructureKind.Core ? 5.1f : 4.1f), t.y));
                 if (scr.z <= 0f) continue;
                 Color col = t.team == LaneTeam.Blue ? new Color(0.28f, 0.72f, 1f) : new Color(0.96f, 0.34f, 0.28f);
-                DrawBar(new Rect(scr.x - 48f, Screen.height - scr.y, 96f, 10f), t.hp / Mathf.Max(1f, t.maxHp), col);
-                GUI.Label(new Rect(scr.x - 36f, Screen.height - scr.y - 18f, 80f, 18f), $"{Mathf.CeilToInt(t.hp)} HP");
+                Rect barR = new Rect(scr.x - 48f, Screen.height - scr.y, 96f, 10f);
+                DrawBar(barR, t.hp / Mathf.Max(1f, t.maxHp), col);
+                if (t.platesActive && t.maxPlates > 0 && t.platesRemaining > 0)
+                {
+                    int pipCount = t.maxPlates;
+                    for (int p = 1; p < pipCount; p++)
+                    {
+                        float px = barR.x + (barR.width * p / pipCount);
+                        bool intact = (pipCount - p) <= t.platesRemaining;
+                        DrawBox(new Rect(px - 0.75f, barR.y, 1.5f, barR.height), intact ? new Color(0.98f, 0.82f, 0.28f, 0.95f) : new Color(0.15f, 0.15f, 0.18f, 0.75f));
+                    }
+                }
+                string plateTag = (t.platesActive && t.platesRemaining > 0) ? $" <color=#ffd258>[{t.platesRemaining}P]</color>" : string.Empty;
+                GUI.Label(new Rect(scr.x - 46f, Screen.height - scr.y - 18f, 118f, 18f), $"{Mathf.CeilToInt(t.hp)} HP{plateTag}");
             }
         }
 
@@ -886,7 +1045,7 @@ namespace Moba.LaneSlice
 
         private void DrawTopBar(HeroSnap self, HeroSnap enemy, bool camLocked)
         {
-            var bar = new Rect(10f, 8f, Screen.width - 20f, 36f);
+            Rect bar = hudLayout.topBar;
             TrackPointer(bar);
             DrawBox(bar, new Color(0.09f, 0.11f, 0.13f, 0.88f));
 
@@ -977,10 +1136,44 @@ namespace Moba.LaneSlice
         private void DrawCenterBanners(HeroSnap self)
         {
             EnsureStyles();
+            float bannerY = hudLayout.topBar.yMax + 6f;
+
+            if (snap.isStandardMode && hudLayout.blessingsStrip.height > 0f)
+            {
+                Rect bStrip = hudLayout.blessingsStrip;
+                TrackPointer(bStrip);
+                DrawBox(bStrip, new Color(0.07f, 0.10f, 0.14f, 0.90f));
+                string bTxt = FormatTeamBlessingNames(snap.blueProsperityBlessings, snap.blueSiegeBlessingId, snap.blueSiegeBuffTimer);
+                string rTxt = FormatTeamBlessingNames(snap.redProsperityBlessings, snap.redSiegeBlessingId, snap.redSiegeBuffTimer);
+                string upTxt = string.Empty;
+                if (snap.majorObjectives != null)
+                {
+                    for (int i = 0; i < snap.majorObjectives.Count; i++)
+                    {
+                        MajorObjectiveSnap mo = snap.majorObjectives[i];
+                        if (mo.upcomingBlessingId > 0 && !string.IsNullOrEmpty(mo.upcomingBlessingName))
+                        {
+                            string col = mo.kind == MajorObjectiveKind.Siege ? "#ff9c52" : "#7ef2aa";
+                            upTxt += $"  <color={col}>Next {(mo.kind == MajorObjectiveKind.Siege ? "Siege" : "Pros")}:</color> {mo.upcomingBlessingName}";
+                        }
+                    }
+                }
+                string stripMarkup =
+                    $"<color=#6bb8ff><b>B:</b></color> {(string.IsNullOrEmpty(bTxt) ? "-" : bTxt)}  •  " +
+                    $"<color=#ff7870><b>R:</b></color> {(string.IsNullOrEmpty(rTxt) ? "-" : rTxt)}{upTxt}";
+                GUI.Label(new Rect(bStrip.x + 8f, bStrip.y + 2f, bStrip.width - 16f, 18f), stripMarkup, compactRowLabelStyle);
+                if (Event.current.type == EventType.Repaint && bStrip.Contains(Event.current.mousePosition))
+                {
+                    SetHoverTooltip(BuildBlessingsHoverTooltip(snap), new Vector2(bStrip.x * hudLayout.uiScale, bStrip.y * hudLayout.uiScale), bStrip.size);
+                }
+                bannerY = Mathf.Max(bannerY, bStrip.yMax + 4f);
+            }
+
             if (snap.isStandardMode && snap.majorObjectives != null && snap.majorObjectives.Count > 0 && !snap.gameOver)
             {
-                float barW = 540f;
-                var strip = new Rect((Screen.width - barW) * 0.5f, 44f, barW, 24f);
+                Rect strip = hudLayout.objectiveStrip.width > 100f
+                    ? hudLayout.objectiveStrip
+                    : new Rect((hudLayout.uiW - 600f) * 0.5f, bannerY, 600f, 22f);
                 DrawBox(strip, new Color(0.08f, 0.11f, 0.14f, 0.88f));
                 string oTxt = string.Empty;
                 MajorObjectiveSnap activeCap = null;
@@ -991,65 +1184,80 @@ namespace Moba.LaneSlice
                     scene.GetEffectiveVision(out bool revealPitAll, out LaneTeam viewPitTeam);
                     bool pitVis = revealPitAll || !snap.isStandardMode ||
                         (viewPitTeam == LaneTeam.Blue ? mo.pitVisibleToBlue : mo.pitVisibleToRed);
+                    string blessHint = mo.upcomingBlessingId > 0 && !string.IsNullOrEmpty(mo.upcomingBlessingName)
+                        ? $" [{mo.upcomingBlessingName}]"
+                        : string.Empty;
                     if (mo.phase == MajorObjectivePhase.Alive)
                         oTxt += pitVis
-                            ? $"<color=#ffe066>{nm}: ALIVE ({Mathf.CeilToInt(mo.monsterHp)} HP)</color>   "
-                            : $"<color=#ffe066>{nm}: ALIVE</color>   ";
+                            ? $"<color=#ffe066>{nm}: ALIVE ({Mathf.CeilToInt(mo.monsterHp)} HP){blessHint}</color>   "
+                            : $"<color=#ffe066>{nm}: ALIVE{blessHint}</color>   ";
                     else if (mo.phase == MajorObjectivePhase.Capturing)
                     {
                         activeCap = mo;
-                        oTxt += $"<color=#ff9c52>{nm}: CAPTURING</color>   ";
+                        oTxt += $"<color=#ff9c52>{nm}: CAPTURING{blessHint}</color>   ";
                     }
                     else if (mo.phase == MajorObjectivePhase.Respawning)
                     {
                         float rem = Mathf.Max(0f, mo.respawnTimer);
-                        oTxt += $"{nm}: {Mathf.FloorToInt(rem / 60f):00}:{Mathf.FloorToInt(rem % 60f):00}   ";
+                        oTxt += $"{nm}: {Mathf.FloorToInt(rem / 60f):00}:{Mathf.FloorToInt(rem % 60f):00}{blessHint}   ";
                     }
                     else
                     {
                         float openAt = mo.kind == MajorObjectiveKind.Siege ? scene.ActiveTuning.siegeInitialSpawnTime : scene.ActiveTuning.prosperityInitialSpawnTime;
                         float rem = Mathf.Max(0f, openAt - Mathf.Max(0f, snap.matchTime));
-                        oTxt += $"{nm}: {Mathf.FloorToInt(rem / 60f):00}:{Mathf.FloorToInt(rem % 60f):00}   ";
+                        oTxt += $"{nm}: {Mathf.FloorToInt(rem / 60f):00}:{Mathf.FloorToInt(rem % 60f):00}{blessHint}   ";
                     }
                 }
                 if (snap.blueSiegeBuffTimer > 0f) oTxt += $"<color=#5ec4ff>Blue Siege {snap.blueSiegeBuffTimer:0}s</color> ";
                 if (snap.redSiegeBuffTimer > 0f) oTxt += $"<color=#ff6e66>Red Siege {snap.redSiegeBuffTimer:0}s</color>";
-                GUI.Label(new Rect(strip.x + 8f, strip.y + 3f, strip.width - 16f, 20f), oTxt, compactRowLabelStyle);
+                GUI.Label(new Rect(strip.x + 8f, strip.y + 2f, strip.width - 16f, 18f), oTxt, compactRowLabelStyle);
+                bannerY = Mathf.Max(bannerY, strip.yMax + 4f);
 
                 if (activeCap != null)
                 {
-                    var capRect = new Rect((Screen.width - 420f) * 0.5f, 70f, 420f, 26f);
+                    Rect capRect = hudLayout.captureBar.width > 100f
+                        ? hudLayout.captureBar
+                        : new Rect((hudLayout.uiW - 440f) * 0.5f, bannerY, 440f, 28f);
                     DrawBox(capRect, new Color(0.10f, 0.12f, 0.15f, 0.94f));
-                    float norm = 0.5f - 0.5f * Mathf.Clamp(activeCap.captureProgress, -1f, 1f); // 0=Blue(100%), 1=Red(100%)
                     float mag = Mathf.Clamp01(Mathf.Abs(activeCap.captureProgress));
                     Color barCol = activeCap.contested
                         ? new Color(1f, 0.85f, 0.25f, 0.9f)
                         : (activeCap.captureProgress >= 0f ? new Color(0.25f, 0.65f, 1f, 0.9f) : new Color(0.95f, 0.30f, 0.28f, 0.9f));
-                    DrawBox(new Rect(capRect.x + 6f, capRect.y + 18f, (capRect.width - 12f) * mag, 5f), barCol);
+                    DrawBox(new Rect(capRect.x + 6f, capRect.y + 20f, (capRect.width - 12f) * mag, 5f), barCol);
                     string holder = activeCap.contested ? "CONTESTED (FROZEN)"
                         : (activeCap.controllingTeam == 0 ? $"BLUE {Mathf.RoundToInt(mag * 100f)}% (Secure {Mathf.RoundToInt(activeCap.secureProgress * 100f)}%)"
                         : (activeCap.controllingTeam == 1 ? $"RED {Mathf.RoundToInt(mag * 100f)}% (Secure {Mathf.RoundToInt(activeCap.secureProgress * 100f)}%)"
                         : $"UNOCCUPIED ({Mathf.RoundToInt(mag * 100f)}%)"));
                     string capNm = activeCap.kind == MajorObjectiveKind.Siege ? "SIEGE" : "PROSPERITY";
                     GUI.Label(new Rect(capRect.x + 8f, capRect.y + 2f, capRect.width - 16f, 18f), $"<b>{capNm}: {holder}</b>");
-                    _ = norm;
+                    bannerY = Mathf.Max(bannerY, capRect.yMax + 4f);
                 }
+            }
+
+            if (scene.IsSpectator && hudLayout.spectatorBar.height > 0f)
+            {
+                bannerY = Mathf.Max(bannerY, hudLayout.spectatorBar.yMax + 4f);
+            }
+            if (DebugBarOpen && hudLayout.debugBar.height > 0f)
+            {
+                bannerY = Mathf.Max(bannerY, hudLayout.debugBar.yMax + 4f);
             }
 
             if (!string.IsNullOrEmpty(snap.banner))
             {
-                float bY = scene.IsSpectator ? (snap.isStandardMode ? 158f : 114f) : (snap.isStandardMode ? 98f : 52f);
-                var r = new Rect((Screen.width - 520f) * 0.5f, bY, 520f, 34f);
+                float bW = Mathf.Min(540f, hudLayout.uiW - 40f);
+                var r = new Rect((hudLayout.uiW - bW) * 0.5f, bannerY, bW, 34f);
                 DrawBox(r, new Color(0.12f, 0.10f, 0.14f, 0.88f));
                 GUI.Label(new Rect(r.x + 12f, r.y + 6f, r.width - 24f, 24f), $"<b><size=15>{snap.banner}</size></b>");
+                bannerY = r.yMax + 4f;
             }
 
             if (self != null && self.heroId == LaneHeroId.Ogre && self.phase == LanePhase.Channeling && self.activeSlot == LaneAbilitySlot.R && !snap.gameOver)
             {
                 string qKey = KeyLabel(ControlCommand.CastQ);
                 string wKey = KeyLabel(ControlCommand.CastW);
-                float cw = 560f;
-                var cr = new Rect((Screen.width - cw) * 0.5f, 104f, cw, 46f);
+                float cw = Mathf.Min(560f, hudLayout.uiW - 40f);
+                var cr = new Rect((hudLayout.uiW - cw) * 0.5f, bannerY, cw, 46f);
                 DrawBox(cr, new Color(0.16f, 0.12f, 0.05f, 0.94f));
                 string slots = string.Empty;
                 for (int i = 0; i < tuning.ogreRMaxStrikes; i++)
@@ -1068,11 +1276,12 @@ namespace Moba.LaneSlice
                     $"<b><color=#ffcf44>RAMPAGE CHANNEL ({self.phaseTimer:0.0}s) — Press [{qKey}] or [{wKey}] at cursor to queue strikes!</color></b>");
                 GUI.Label(new Rect(cr.x + 12f, cr.y + 23f, cr.width - 24f, 20f),
                     $"<color=#fff2c2>Queued ({self.rComboCount}/{tuning.ogreRMaxStrikes}):  <b>{slots}</b></color>");
+                bannerY = cr.yMax + 4f;
             }
 
             if (self != null && self.phase == LanePhase.Recalling && !snap.gameOver)
             {
-                var rr = new Rect((Screen.width - 320f) * 0.5f, 156f, 320f, 36f);
+                var rr = new Rect((hudLayout.uiW - 320f) * 0.5f, bannerY + 4f, 320f, 36f);
                 DrawBox(rr, new Color(0.08f, 0.14f, 0.22f, 0.94f));
                 DrawBar(new Rect(rr.x + 12f, rr.y + 22f, rr.width - 24f, 8f), self.recallProgress, new Color(0.32f, 0.82f, 1f));
                 GUI.Label(new Rect(rr.x + 12f, rr.y + 2f, rr.width - 24f, 18f),
@@ -1081,7 +1290,7 @@ namespace Moba.LaneSlice
 
             if (snap.gameOver)
             {
-                var win = new Rect((Screen.width - 360f) * 0.5f, (Screen.height - 150f) * 0.42f, 360f, 150f);
+                var win = new Rect((hudLayout.uiW - 360f) * 0.5f, (hudLayout.uiH - 150f) * 0.42f, 360f, 150f);
                 TrackPointer(win);
                 DrawBox(win, new Color(0.10f, 0.12f, 0.14f, 0.96f));
                 GUILayout.BeginArea(new Rect(win.x + 16, win.y + 14, win.width - 32, win.height - 28));
@@ -1101,17 +1310,21 @@ namespace Moba.LaneSlice
 
         private void DrawBottomDock(HeroSnap h, bool readOnly = false)
         {
-            float dockW = Mathf.Min(900f, Screen.width - 220f);
-            float dockH = 142f;
-            var dock = new Rect(10f, Screen.height - dockH - 10f, dockW, dockH);
+            Rect dock = hudLayout.bottomDock.width > 100f
+                ? hudLayout.bottomDock
+                : new Rect(10f, hudLayout.uiH - 176f, Mathf.Min(980f, hudLayout.uiW - 270f), 166f);
             TrackPointer(dock);
             DrawBox(dock, new Color(0.09f, 0.11f, 0.13f, 0.92f));
 
-            GUILayout.BeginArea(new Rect(dock.x + 10, dock.y + 8, dock.width - 20, dock.height - 16));
+            float innerW = dock.width - 20f;
+            float leftColW = Mathf.Clamp(innerW * 0.30f, 250f, 286f);
+            float rightColW = Mathf.Clamp(innerW * 0.27f, 224f, 260f);
+
+            GUILayout.BeginArea(new Rect(dock.x + 10, dock.y + 8, innerW, dock.height - 16));
             GUILayout.BeginHorizontal();
 
             // Left: Separated Conventional Stats vs Scaling Attributes
-            GUILayout.BeginVertical(GUILayout.Width(252f));
+            GUILayout.BeginVertical(GUILayout.Width(leftColW));
             GUILayout.Label($"<b>{LaneNames.DisplayName(h.heroId)}</b> Lvl {h.level}  ({Mathf.RoundToInt(h.xp)}/{Mathf.RoundToInt(h.xpToNext)} XP)");
             string regenCol = h.netRegenRate < -0.05f ? "#ff7b7b" : "#9effbe";
             GUILayout.Label($"HP {Mathf.CeilToInt(h.hp)}/{Mathf.RoundToInt(h.maxHp)} <color={regenCol}>({h.netRegenRate:+0.0;-0.0;+0.0}/s)</color>" +
@@ -1126,7 +1339,7 @@ namespace Moba.LaneSlice
             GUILayout.Label($"<color=#9ad8ff>Scalars (0 free): STR {h.strength:0} • AGI {h.agility:0} • INT {h.intelligence:0}</color>");
             if (h.heroId == LaneHeroId.Ogre)
             {
-                GUILayout.Label($"<color=#ffd070>Ogre Speed: Wind {h.ogreWindupSpeed:0.00}x (AGI) • Rec {h.ogreRecoverSpeed:0.00}x (AS)</color>");
+                GUILayout.Label($"<color=#ffd070>Ogre: Wind {h.ogreWindupSpeed:0.00}x (AGI) • Rec {h.ogreRecoverSpeed:0.00}x (AS)</color>");
             }
             else if (h.heroId == LaneHeroId.Swordsman && (h.swordStacks != 0 || h.swordMarkedTargetId > 0))
             {
@@ -1137,7 +1350,7 @@ namespace Moba.LaneSlice
                 if (h.passiveAwakened)
                 {
                     string awTxt = h.passiveAwakenMaintained
-                        ? $"AWAKENED (MAINTAINED — {h.lifesteal * 100f:0}% LS, {h.tenacity * 100f:0}% Ten)"
+                        ? $"AWAKENED (HOLD — {h.lifesteal * 100f:0}% LS, {h.tenacity * 100f:0}% Ten)"
                         : $"AWAKENED: {h.passiveAwakenTimer:0.0}s / {h.passiveAwakenMaxDuration:0.0}s (+50% Buffs)";
                     GUILayout.Label($"<color=#ffe066><b>{awTxt}</b></color>");
                 }
@@ -1150,9 +1363,10 @@ namespace Moba.LaneSlice
             }
             else if (h.heroId == LaneHeroId.BombPlanter)
             {
+                string wallCdTag = h.bombWLastWallCd > 0.05f ? $" • WallCD {h.bombWLastWallCd:0.0}s" : "";
                 string wInfo = h.bombWActive
-                    ? $"<color=#ffcf5c>W CORRIDOR {h.bombWTimeLeft:0.0}s (Press {KeyLabel(ControlCommand.CastW)} return)</color>"
-                    : (h.bombWCanJump ? $"<color=#5cf2d6>WALL HOP READY ({KeyLabel(ControlCommand.CastW)} Free)</color>" : $"Bombs:{h.activeOwnedBombCount} • ItemHP:+{h.itemBonusHp:0}");
+                    ? $"<color=#ffcf5c>W WINDOW {h.bombWTimeLeft:0.0}s ({KeyLabel(ControlCommand.CastW)} return)</color>"
+                    : (h.bombWCanJump ? $"<color=#5cf2d6>WALL HOP READY ({KeyLabel(ControlCommand.CastW)} Free)</color>" : $"Bombs:{h.activeOwnedBombCount} • ItemHP:+{h.itemBonusHp:0}{wallCdTag}");
                 GUILayout.Label(wInfo);
             }
             GUILayout.EndVertical();
@@ -1194,7 +1408,7 @@ namespace Moba.LaneSlice
             }
             GUILayout.FlexibleSpace();
             GUI.enabled = !readOnly && h.phase == LanePhase.Idle;
-            if (GUILayout.Button($"[{KeyLabel(ControlCommand.Recall)}] Recall", GUILayout.Width(86f), GUILayout.Height(18f)))
+            if (GUILayout.Button($"[{KeyLabel(ControlCommand.Recall)}] Recall", GUILayout.Width(94f), GUILayout.Height(20f)))
             {
                 scene.SendLocalRecall();
             }
@@ -1203,21 +1417,22 @@ namespace Moba.LaneSlice
             GUILayout.EndVertical();
 
             // Right: Gold, Starter Slot, Shared Wards & 6 Regular Slots
-            GUILayout.BeginVertical(GUILayout.Width(214f));
+            bool stdMode = snap != null && snap.isStandardMode;
+            float tileW = Mathf.Floor((rightColW - 10f) / 3f);
+            GUILayout.BeginVertical(GUILayout.Width(rightColW));
             GUILayout.BeginHorizontal();
-            GUILayout.Label($"<b>Gold: <color=#ffdf5c>{h.gold}g</color></b>", GUILayout.Width(86f));
+            GUILayout.Label($"<b>Gold: <color=#ffdf5c>{h.gold}g</color></b>", GUILayout.Width(96f));
             GUI.enabled = !readOnly;
-            if (GUILayout.Button($"[5]Obs:{h.wardCharges}", GUILayout.Width(58f), GUILayout.Height(18f)))
+            if (GUILayout.Button($"[5]Obs:{h.wardCharges}", GUILayout.Width(72f), GUILayout.Height(20f)))
             {
                 scene.IssueLocalOrder(new LaneOrder { team = localTeam, kind = LaneOrderKind.PlaceObserverWard, point = new Vector2(h.x, h.y) });
             }
-            if (GUILayout.Button($"[6]Sen", GUILayout.Width(52f), GUILayout.Height(18f)))
+            if (GUILayout.Button("[6]Sen", GUILayout.Width(64f), GUILayout.Height(20f)))
             {
                 scene.IssueLocalOrder(new LaneOrder { team = localTeam, kind = LaneOrderKind.PlaceSentryWard, point = new Vector2(h.x, h.y) });
             }
             GUI.enabled = true;
             GUILayout.EndHorizontal();
-            bool stdMode = snap != null && snap.isStandardMode;
             if (h.starterItemId > 0 && LaneItems.TryGet(h.starterItemId, out LaneItemDef sDef, stdMode))
             {
                 string stMeta = h.lanternCharges > 0 ? $" ({h.lanternCharges}c)" : (h.hatchetMomentumStacks > 0 ? $" (x{h.hatchetMomentumStacks})" : "");
@@ -1242,11 +1457,11 @@ namespace Moba.LaneSlice
                     bool hasItem = id > 0 && LaneItems.TryGet(id, out def, stdMode);
                     if (hasItem)
                     {
-                        GUILayout.Box(GUIContent.none, sheetFactPillStyle, GUILayout.Width(58f), GUILayout.Height(28f));
+                        GUILayout.Box(GUIContent.none, sheetFactPillStyle, GUILayout.Width(tileW), GUILayout.Height(34f));
                         Rect boxR = GUILayoutUtility.GetLastRect();
-                        GUI.DrawTexture(new Rect(boxR.x + 2f, boxR.y + 3f, 22f, 22f), LaneItemIcons.GetIcon(def.Id), ScaleMode.ScaleToFit);
-                        string shortLbl = def.Name.Substring(0, Mathf.Min(5, def.Name.Length));
-                        GUI.Label(new Rect(boxR.x + 25f, boxR.y + 4f, boxR.width - 26f, 20f), $"<b>{shortLbl}</b>", sheetSectionStyle);
+                        GUI.DrawTexture(new Rect(boxR.x + 2f, boxR.y + 5f, 24f, 24f), LaneItemIcons.GetIcon(def.Id), ScaleMode.ScaleToFit);
+                        string shortLbl = def.Name.Length > 11 ? def.Name.Substring(0, 10) + "…" : def.Name;
+                        GUI.Label(new Rect(boxR.x + 27f, boxR.y + 3f, boxR.width - 29f, 28f), $"<b>{shortLbl}</b>", sheetSectionStyle);
                         if (Event.current.type == EventType.Repaint && boxR.Contains(Event.current.mousePosition))
                         {
                             SetHoverTooltip(LaneHeroSheet.BuildItemTooltip(def, canShopNow), GUIUtility.GUIToScreenPoint(boxR.position), boxR.size);
@@ -1254,7 +1469,7 @@ namespace Moba.LaneSlice
                     }
                     else
                     {
-                        GUILayout.Box("-", GUILayout.Width(58f), GUILayout.Height(28f));
+                        GUILayout.Box("-", GUILayout.Width(tileW), GUILayout.Height(34f));
                     }
                 }
                 GUILayout.EndHorizontal();
@@ -1276,7 +1491,7 @@ namespace Moba.LaneSlice
             bool noMana = usesMana && rank > 0 && (h.mana + 0.0001f < requiredMana);
 
             GUI.color = noMana ? new Color(0.75f, 0.80f, 0.90f, 0.90f) : Color.white;
-            GUILayout.BeginVertical("box", GUILayout.Width(80f), GUILayout.Height(94f));
+            GUILayout.BeginVertical("box", GUILayout.Width(90f), GUILayout.Height(106f));
             GUI.color = Color.white;
             GUILayout.Label($"<b>[{key}]</b> {(rank > 0 ? $"R{rank}" : "Lock")}");
             bool isPassiveSlot = (h.heroId == LaneHeroId.Miravel && slot == LaneAbilitySlot.Q) ||
@@ -1332,6 +1547,10 @@ namespace Moba.LaneSlice
             {
                 GUILayout.Label($"<color=#ff9070><b>{cd:0.0}s</b></color>");
             }
+            else if (h.heroId == LaneHeroId.BombPlanter && slot == LaneAbilitySlot.W && h.bombWLastWallCd > 0.05f && !h.bombWActive)
+            {
+                GUILayout.Label($"<color=#ffc868><b>Wall {h.bombWLastWallCd:0.0}s</b></color>");
+            }
             else if (noMana)
             {
                 GUILayout.Label("<color=#ff7878><b>NO MANA</b></color>");
@@ -1361,7 +1580,7 @@ namespace Moba.LaneSlice
             Rect slotRect = GUILayoutUtility.GetLastRect();
             if (Event.current.type == EventType.Repaint && slotRect.Contains(Event.current.mousePosition))
             {
-                LaneHeroSheet.AbilityCardData card = LaneHeroSheet.BuildAbilityTooltip(h.heroId, slot, tuning, h);
+                LaneHeroSheet.AbilityCardData card = LaneHeroSheet.BuildAbilityTooltip(h.heroId, slot, scene.ActiveTuning, h);
                 if (card != null)
                 {
                     SetHoverTooltip(FormatAbilityTooltip(card), GUIUtility.GUIToScreenPoint(slotRect.position), slotRect.size);
@@ -1386,9 +1605,10 @@ namespace Moba.LaneSlice
 
             if (active == null && timingFlashTimer <= 0f) return;
 
-            float w = 340f;
-            float h = 50f;
-            var panel = new Rect((Screen.width - w) * 0.5f, Screen.height - 208f, w, h);
+            Rect panel = hudLayout.timingOverlay.width > 100f
+                ? hudLayout.timingOverlay
+                : new Rect((hudLayout.uiW - 340f) * 0.5f, hudLayout.uiH - 270f, 340f, 50f);
+            float w = panel.width;
             DrawBox(panel, new Color(0.06f, 0.08f, 0.11f, 0.92f));
             // High-contrast geometric border (accessible without color alone)
             DrawBox(new Rect(panel.x, panel.y, panel.width, 2f), Color.white);
@@ -1463,10 +1683,12 @@ namespace Moba.LaneSlice
 
         private void DrawDebugBar(HeroSnap self)
         {
-            float debugY = scene.IsSpectator ? (snap != null && snap.isStandardMode ? 132f : 108f) : 76f;
+            Rect r = hudLayout.debugBar.width > 100f
+                ? hudLayout.debugBar
+                : new Rect(10f, scene.IsSpectator ? 132f : 76f, Mathf.Min(900f, hudLayout.uiW - 20f), 64f);
             if (!scene.IsDeveloperControlsAllowed)
             {
-                var ro = new Rect(10f, debugY, Mathf.Min(780f, Screen.width - 20f), 30f);
+                var ro = new Rect(r.x, r.y, Mathf.Min(780f, r.width), 30f);
                 TrackPointer(ro);
                 DrawBox(ro, new Color(0.11f, 0.14f, 0.16f, 0.92f));
                 GUILayout.BeginArea(new Rect(ro.x + 8f, ro.y + 4f, ro.width - 16f, ro.height - 6f));
@@ -1481,8 +1703,6 @@ namespace Moba.LaneSlice
                 return;
             }
 
-            float maxDevW = (AiDiagnosticsOpen && Screen.width >= 1100) ? Screen.width - 394f : Screen.width - 20f;
-            var r = new Rect(10f, debugY, Mathf.Min(886f, maxDevW), 62f);
             TrackPointer(r);
             DrawBox(r, new Color(0.10f, 0.13f, 0.16f, 0.94f));
             GUILayout.BeginArea(new Rect(r.x + 8f, r.y + 4f, r.width - 16f, r.height - 8f));
@@ -1544,10 +1764,10 @@ namespace Moba.LaneSlice
         {
             float halfL = Mathf.Max(1f, scene.ActiveMapHalfLength);
             float halfW = Mathf.Max(1f, scene.ActiveMapHalfWidth);
-            float mw = halfL > 60f ? 240f : 192f;
-            float mh = halfL > 60f ? Mathf.Clamp(mw * (halfW / halfL), 116f, 152f) : 76f;
-            var r = new Rect(Screen.width - mw - 10f, Screen.height - mh - 10f, mw, mh);
-            LastMinimapRect = r;
+            Rect r = hudLayout.minimap.width > 50f
+                ? hudLayout.minimap
+                : new Rect(hudLayout.uiW - 258f, hudLayout.uiH - 160f, 248f, 150f);
+            LastMinimapRect = LaneUiScale.ToScreenPixels(r, hudLayout.uiScale);
             TrackPointer(r);
             DrawBox(r, new Color(0.08f, 0.10f, 0.11f, 0.94f));
             scene.GetEffectiveVision(out bool spectatorReveal, out LaneTeam viewTeam);
@@ -1697,15 +1917,13 @@ namespace Moba.LaneSlice
                 preview.Select(inspectedHero, previewSlot, 0);
             }
 
-            float w = inMatch
-                ? Mathf.Min(Screen.width - 20f, Mathf.Clamp(Screen.width * 0.84f, 760f, 1180f))
-                : Mathf.Min(Screen.width - 20f, Mathf.Clamp(Screen.width * 0.88f, 780f, 1260f));
-            float h = inMatch
-                ? Mathf.Min(Screen.height - 164f, Mathf.Clamp(Screen.height * 0.82f, 460f, 760f))
-                : Mathf.Min(Screen.height - 24f, Mathf.Clamp(Screen.height * 0.88f, 540f, 840f));
-            var r = inMatch
-                ? new Rect(10f, 52f, w, h)
-                : new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
+            Rect r = inMatch
+                ? (hudLayout.drawer.width > 100f
+                    ? hudLayout.drawer
+                    : new Rect(14f, 52f, Mathf.Max(920f, hudLayout.uiW - 28f), Mathf.Max(420f, hudLayout.uiH - 228f)))
+                : (hudLayout.lobby.width > 100f
+                    ? hudLayout.lobby
+                    : new Rect(14f, 12f, Mathf.Max(960f, hudLayout.uiW - 28f), Mathf.Max(540f, hudLayout.uiH - 24f)));
             TrackPointer(r);
             DrawBox(r, new Color(0.08f, 0.10f, 0.13f, 0.98f));
 
@@ -1753,8 +1971,9 @@ namespace Moba.LaneSlice
             bool hasLiveMatchHero = liveSelf != null && liveSelf.heroId == inspectedHero;
             bool usingSandbox = !hasLiveMatchHero || previewSandboxMode;
             PreviewStatOverrides activeOverrides = preview != null ? preview.Overrides : default;
+            LaneTuning guideTuning = scene != null && scene.ActiveTuning != null ? scene.ActiveTuning : tuning;
             LaneHeroSheet.HeroGuideData guide = heroGuideCache.GetOrBuild(
-                inspectedHero, tuning, liveSelf, usingSandbox, activeOverrides, out _);
+                inspectedHero, guideTuning, liveSelf, usingSandbox, activeOverrides, out _);
 
             GUILayout.BeginHorizontal();
 
@@ -1858,11 +2077,14 @@ namespace Moba.LaneSlice
                     for (int s = 0; s < card.ScalingRows.Count; s++)
                     {
                         LaneHeroSheet.ScalingRow row = card.ScalingRows[s];
+                        string valText = string.IsNullOrEmpty(row.SummaryText)
+                            ? string.Empty
+                            : $": <color=#d8e4ed>{row.SummaryText}</color>";
                         string liveSuffix = string.IsNullOrEmpty(row.LiveText)
                             ? string.Empty
                             : $"  <color={LaneHeroSheet.ColLive}><b>(Now: {row.LiveText})</b></color>";
                         GUILayout.Label(
-                            $"  • <color={row.StatColorHex}><b>{row.StatTag}</b></color> → <color={LaneHeroSheet.ColText}>{row.AffectedProperty}</color> <color={LaneHeroSheet.ColMuted}>[{row.CurveLabel}]</color>{liveSuffix}",
+                            $"  • <color={row.StatColorHex}><b>{row.StatTag}</b></color> → <color={LaneHeroSheet.ColText}>{row.AffectedProperty}</color> <color={LaneHeroSheet.ColMuted}>[{row.CurveLabel}]</color>{valText}{liveSuffix}",
                             sheetTextStyle);
                     }
                 }
@@ -1959,7 +2181,7 @@ namespace Moba.LaneSlice
 
             GUILayout.Space(4);
             float boxW = Mathf.Max(240f, rightW - 22f);
-            float boxH = Mathf.Clamp(boxW * 0.56f, 150f, 224f);
+            float boxH = Mathf.Clamp(boxW * 0.52f, 136f, Mathf.Min(224f, r.height * 0.34f));
             Rect texRect = GUILayoutUtility.GetRect(boxW, boxH);
             DrawBox(texRect, new Color(0.05f, 0.07f, 0.10f, 1f));
             if (demosOn && preview != null && preview.PreviewTexture != null)
@@ -2144,13 +2366,19 @@ namespace Moba.LaneSlice
             }
 
             float px = 12f;
-            float py = 48f;
+            float py = hudLayout.topBar.yMax + 4f;
+            if (hudLayout.blessingsStrip.height > 0f) py = Mathf.Max(py, hudLayout.blessingsStrip.yMax + 4f);
+            if (hudLayout.objectiveStrip.height > 0f) py = Mathf.Max(py, hudLayout.objectiveStrip.yMax + 4f);
+            if (hudLayout.captureBar.height > 0f) py = Mathf.Max(py, hudLayout.captureBar.yMax + 4f);
+            if (hudLayout.spectatorBar.height > 0f) py = Mathf.Max(py, hudLayout.spectatorBar.yMax + 4f);
+            if (hudLayout.debugBar.height > 0f) py = Mathf.Max(py, hudLayout.debugBar.yMax + 4f);
+            float wrapW = hudLayout.uiW > 100f ? hudLayout.uiW : Screen.width;
             for (int i = 0; i < pills.Count; i++)
             {
                 GUIContent gc = new GUIContent(pills[i].text);
                 Vector2 sz = sheetTextStyle.CalcSize(gc);
                 float pw = Mathf.Clamp(sz.x + 14f, 88f, 220f);
-                if (px + pw > Screen.width - 12f)
+                if (px + pw > wrapW - 12f)
                 {
                     px = 12f;
                     py += 24f;
@@ -2165,7 +2393,8 @@ namespace Moba.LaneSlice
         private void SetHoverTooltip(string text, Vector2 screenPos, Vector2 size)
         {
             hoverTooltipText = text;
-            hoverTooltipAnchor = new Rect(screenPos.x, screenPos.y, size.x, size.y);
+            float s = hudLayout.uiScale > 0.1f ? hudLayout.uiScale : 1f;
+            hoverTooltipAnchor = new Rect(screenPos.x / s, screenPos.y / s, size.x, size.y);
         }
 
         private void DrawHoverTooltip()
@@ -2173,13 +2402,15 @@ namespace Moba.LaneSlice
             if (Event.current.type != EventType.Repaint || string.IsNullOrEmpty(hoverTooltipText)) return;
             EnsureStyles();
 
+            float uiW = hudLayout.uiW > 100f ? hudLayout.uiW : Screen.width;
+            float uiH = hudLayout.uiH > 100f ? hudLayout.uiH : Screen.height;
             float tipW = 320f;
             float tipH = tooltipStyle.CalcHeight(new GUIContent(hoverTooltipText), tipW) + 4f;
-            float tx = Mathf.Clamp(hoverTooltipAnchor.x, 8f, Screen.width - tipW - 8f);
+            float tx = Mathf.Clamp(hoverTooltipAnchor.x, 8f, uiW - tipW - 8f);
             float ty = hoverTooltipAnchor.y - tipH - 8f;
             if (ty < 8f)
             {
-                ty = Mathf.Min(Screen.height - tipH - 8f, hoverTooltipAnchor.y + hoverTooltipAnchor.height + 8f);
+                ty = Mathf.Min(uiH - tipH - 8f, hoverTooltipAnchor.y + hoverTooltipAnchor.height + 8f);
             }
 
             GUI.Label(new Rect(tx, ty, tipW, tipH), hoverTooltipText, tooltipStyle);
@@ -2205,7 +2436,8 @@ namespace Moba.LaneSlice
                 for (int i = 0; i < card.ScalingRows.Count; i++)
                 {
                     LaneHeroSheet.ScalingRow row = card.ScalingRows[i];
-                    s += $"\n• <color={row.StatColorHex}><b>{row.StatTag}</b></color> → {row.AffectedProperty}";
+                    string valText = string.IsNullOrEmpty(row.SummaryText) ? string.Empty : $": {row.SummaryText}";
+                    s += $"\n• <color={row.StatColorHex}><b>{row.StatTag}</b></color> → {row.AffectedProperty}{valText}";
                 }
             }
             if (!string.IsNullOrEmpty(card.LiveLine)) s += $"\n{card.LiveLine}";
@@ -2386,7 +2618,8 @@ namespace Moba.LaneSlice
 
         private void TrackPointer(Rect guiRect)
         {
-            Vector2 guiMouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            float s = hudLayout.uiScale > 0.1f ? hudLayout.uiScale : 1f;
+            Vector2 guiMouse = new Vector2(Input.mousePosition.x / s, (Screen.height - Input.mousePosition.y) / s);
             if (guiRect.Contains(guiMouse)) PointerOverUi = true;
         }
     }

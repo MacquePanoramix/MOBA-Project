@@ -1936,12 +1936,17 @@ namespace Moba.LaneSlice
                 }
                 else if (v.phase == LanePhase.Windup)
                 {
-                    rightArmEuler = new Vector3(-52f * p, -10f * p, 0f);
+                    bodyEuler = new Vector3(-6f * p, -26f * p, 0f);
+                    rightArmEuler = new Vector3(-118f * p, -22f * p, -16f * p);
+                    leftArmEuler = new Vector3(22f * p, 18f * p, 12f * p);
                 }
                 else if (v.basicPunchTimer > 0f)
                 {
                     float s = v.basicPunchTimer / 0.24f;
-                    rightArmEuler = new Vector3(Mathf.Lerp(-45f, 55f, 1f - s), 0f, 0f);
+                    float tSwing = 1f - s;
+                    bodyEuler = new Vector3(12f * tSwing, Mathf.Lerp(-22f, 24f, tSwing), 0f);
+                    rightArmEuler = new Vector3(Mathf.Lerp(-110f, 62f, tSwing), 14f * tSwing, 0f);
+                    leftArmEuler = new Vector3(Mathf.Lerp(20f, -18f, tSwing), -10f * tSwing, 0f);
                 }
             }
 
@@ -2204,6 +2209,27 @@ namespace Moba.LaneSlice
                 case LaneEventKind.BombPlant:
                     c = new Color(1f, 0.58f, 0.16f, 0.92f);
                     startS = 0.45f; endS = 1.25f; duration = 0.34f;
+                    if (sfxSource && sfxSwordLight) sfxSource.PlayOneShot(sfxSwordLight, 0.48f);
+                    break;
+                case LaneEventKind.RecallInterrupted:
+                    c = new Color(1f, 0.36f, 0.20f, 0.94f);
+                    startS = 0.5f; endS = 1.6f; rise = 0.8f; duration = 0.40f;
+                    if (sfxSource && sfxSwordHeavy) sfxSource.PlayOneShot(sfxSwordHeavy, 0.52f);
+                    break;
+                case LaneEventKind.ObjectiveBlessingAnnounced:
+                    c = new Color(0.95f, 0.82f, 0.28f, 0.92f);
+                    startS = 0.9f; endS = 3.2f; rise = 0.4f; duration = 0.75f;
+                    break;
+                case LaneEventKind.ObjectiveBlessingClaimed:
+                    c = ev.team == LaneTeam.Blue ? new Color(0.28f, 0.78f, 1f, 0.98f) : new Color(1f, 0.40f, 0.32f, 0.98f);
+                    startS = 1.1f; endS = 4.4f; rise = 0.9f; duration = 0.85f;
+                    if (sfxSource && sfxOgreCentral) sfxSource.PlayOneShot(sfxOgreCentral, 0.65f);
+                    break;
+                case LaneEventKind.TowerPlateBroken:
+                    c = new Color(1f, 0.84f, 0.24f, 0.98f);
+                    startS = 0.8f; endS = 3.0f; rise = 0.7f; duration = 0.55f;
+                    TriggerShake(0.14f, 0.12f);
+                    if (sfxSource && sfxSwordHeavy) sfxSource.PlayOneShot(sfxSwordHeavy, 0.72f);
                     break;
                 case LaneEventKind.BombDetonate:
                     c = new Color(1f, 0.32f, 0.12f, 0.98f);

@@ -47,9 +47,9 @@ namespace Moba.LaneSlice
                 blurTextInputRequested = false;
             }
 
-            float sw = Mathf.Clamp(Screen.width - 24f, 960f, 1240f);
-            float sh = Mathf.Clamp(Screen.height - 186f, 470f, 675f);
-            var r = new Rect((Screen.width - sw) * 0.5f, 48f, sw, sh);
+            Rect r = hudLayout.drawer.width > 100f
+                ? hudLayout.drawer
+                : new Rect(12f, 52f, Mathf.Max(920f, hudLayout.uiW - 24f), Mathf.Max(420f, hudLayout.uiH - 228f));
             TrackPointer(r);
             LaneUiCommon.DrawBorderedPanel(r, LaneUiCommon.ColBgDark, new Color(0.32f, 0.42f, 0.55f, 0.96f), 1.5f);
 

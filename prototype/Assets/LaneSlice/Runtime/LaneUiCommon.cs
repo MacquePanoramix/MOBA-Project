@@ -450,9 +450,7 @@ namespace Moba.LaneSlice
             float textX = iconR.xMax + 5f;
             float nameW = Mathf.Max(20f, r.xMax - textX - 4f - (cw > 0f ? cw + 2f : 0f));
             float metaW = Mathf.Max(20f, r.xMax - textX - 4f);
-            int maxNameChars = nameW < 62f ? 10 : (nameW < 78f ? 13 : 17);
-            string shortName = AbbreviateNodeName(node.Item.Name, maxNameChars);
-            GUI.Label(new Rect(textX, r.y + 4f, nameW, 20f), $"<b>{shortName}</b>", cachedNodeNameStyle);
+            GUI.Label(new Rect(textX, r.y + 3f, nameW, 24f), $"<b>{node.Item.Name}</b>", cachedNodeNameStyle);
 
             string priceTxt;
             if (!shopMode)
@@ -630,6 +628,7 @@ namespace Moba.LaneSlice
                 {
                     fontSize = 11,
                     richText = true,
+                    wordWrap = true,
                     clipping = TextClipping.Clip,
                     alignment = TextAnchor.UpperLeft,
                 };
@@ -676,6 +675,192 @@ namespace Moba.LaneSlice
                 return parsed;
             }
             return fallback;
+        }
+    }
+
+    /// <summary>
+    /// Resolution-independent logical UI coordinate helpers. Maps physical screen pixels
+    /// into a guaranteed minimum logical canvas (at least 1440x810 at 1x) so panels keep
+    /// legible proportions and clean margins across 1280x720, 1920x1080, 2560x1440, and 21:9.
+    /// </summary>
+    public static class LaneUiScale
+    {
+        public const float RefWidth = 1440f;
+        public const float RefHeight = 810f;
+        public const float MinScale = 0.80f;
+        public const float MaxScale = 2.00f;
+
+        public static float ComputeScale(int screenWidth, int screenHeight)
+        {
+            float sx = Mathf.Max(640, screenWidth) / RefWidth;
+            float sy = Mathf.Max(480, screenHeight) / RefHeight;
+            return Mathf.Clamp(Mathf.Min(sx, sy), MinScale, MaxScale);
+        }
+
+        public static Vector2 LogicalSize(int screenWidth, int screenHeight, out float uiScale)
+        {
+            uiScale = ComputeScale(screenWidth, screenHeight);
+            return new Vector2(
+                Mathf.Max(640, screenWidth) / uiScale,
+                Mathf.Max(480, screenHeight) / uiScale);
+        }
+
+        public static Rect ToScreenPixels(Rect logicalRect, float uiScale)
+        {
+            return new Rect(
+                logicalRect.x * uiScale,
+                logicalRect.y * uiScale,
+                logicalRect.width * uiScale,
+                logicalRect.height * uiScale);
+        }
+    }
+
+    /// <summary>
+    /// Non-overlapping logical UI panel bounds computed from current screen & match state.
+    /// </summary>
+    public struct MatchHudRects
+    {
+        public float uiScale;
+        public float uiW;
+        public float uiH;
+        public Rect topBar;
+        public Rect blessingsStrip;
+        public Rect objectiveStrip;
+        public Rect captureBar;
+        public Rect spectatorBar;
+        public Rect debugBar;
+        public Rect bottomDock;
+        public Rect rtsBar;
+        public Rect minimap;
+        public Rect timingOverlay;
+        public Rect aiDiag;
+        public Rect scoreboard;
+        public Rect drawer;
+        public Rect lobby;
+    }
+
+    public static class LaneHudLayout
+    {
+        public static MatchHudRects ComputeMatchLayout(
+            int screenWidth,
+            int screenHeight,
+            bool isStandardMode,
+            bool isSpectator,
+            bool hasActiveCaptureBar,
+            bool hasActiveBlessings,
+            bool hasRtsUnits,
+            bool debugOpen,
+            bool aiDiagOpen,
+            float mapHalfLength,
+            float mapHalfWidth)
+        {
+            Vector2 logical = LaneUiScale.LogicalSize(screenWidth, screenHeight, out float uiScale);
+            float uiW = logical.x;
+            float uiH = logical.y;
+
+            Rect topBar = new Rect(10f, 8f, uiW - 20f, 36f);
+            float cursorY = topBar.yMax + 2f;
+
+            Rect blessingsStrip = Rect.zero;
+            if (isStandardMode && hasActiveBlessings)
+            {
+                float bw = Mathf.Min(720f, uiW - 40f);
+                blessingsStrip = new Rect((uiW - bw) * 0.5f, cursorY, bw, 22f);
+                cursorY = blessingsStrip.yMax + 2f;
+            }
+
+            Rect objectiveStrip = Rect.zero;
+            if (isStandardMode)
+            {
+                float ow = Mathf.Min(640f, uiW - 40f);
+                objectiveStrip = new Rect((uiW - ow) * 0.5f, cursorY, ow, 22f);
+                cursorY = objectiveStrip.yMax + 2f;
+            }
+
+            Rect captureBar = Rect.zero;
+            if (hasActiveCaptureBar)
+            {
+                float cw = Mathf.Min(440f, uiW - 40f);
+                captureBar = new Rect((uiW - cw) * 0.5f, cursorY, cw, 28f);
+                cursorY = captureBar.yMax + 4f;
+            }
+
+            float mw = mapHalfLength > 60f ? 248f : 196f;
+            float mh = mapHalfLength > 60f
+                ? Mathf.Clamp(mw * (mapHalfWidth / Mathf.Max(1f, mapHalfLength)), 118f, 156f)
+                : 78f;
+            Rect minimap = new Rect(uiW - mw - 10f, uiH - mh - 10f, mw, mh);
+
+            float dockH = 166f;
+            float dockW = Mathf.Min(980f, uiW - mw - 30f);
+            Rect bottomDock = new Rect(10f, uiH - dockH - 10f, dockW, dockH);
+
+            float rtsW = Mathf.Min(680f, uiW - mw - 30f);
+            Rect rtsBar = new Rect(10f, bottomDock.y - 38f, rtsW, 30f);
+
+            Rect timingOverlay = new Rect((uiW - 340f) * 0.5f, bottomDock.y - 96f, 340f, 50f);
+
+            float topStackY = cursorY + 2f;
+            Rect spectatorBar = Rect.zero;
+            if (isSpectator)
+            {
+                float sw = Mathf.Min(1240f, uiW - 20f);
+                spectatorBar = new Rect(10f, topStackY, sw, 54f);
+                topStackY = spectatorBar.yMax + 4f;
+            }
+
+            Rect debugBar = Rect.zero;
+            if (debugOpen)
+            {
+                float dw = aiDiagOpen ? Mathf.Min(920f, uiW - 404f) : Mathf.Min(920f, uiW - 20f);
+                debugBar = new Rect(10f, topStackY, Mathf.Max(320f, dw), 64f);
+                topStackY = debugBar.yMax + 4f;
+            }
+
+            float diagW = Mathf.Min(376f, uiW * 0.34f);
+            float diagY = Mathf.Max(topBar.yMax + 6f, isSpectator ? spectatorBar.yMax + 6f : cursorY + 4f);
+            float diagMaxH = Mathf.Max(160f, minimap.y - diagY - 8f);
+            Rect aiDiag = new Rect(uiW - diagW - 10f, diagY, diagW, Mathf.Min(480f, diagMaxH));
+
+            float modalTop = Mathf.Max(topBar.yMax + 6f, cursorY + 4f);
+            if (isSpectator && spectatorBar.height > 0f)
+            {
+                modalTop = Mathf.Max(modalTop, spectatorBar.yMax + 4f);
+            }
+            float modalBottom = (hasRtsUnits ? rtsBar.y : bottomDock.y) - 8f;
+            float modalH = Mathf.Max(220f, modalBottom - modalTop);
+
+            float drawerW = Mathf.Min(1220f, uiW - 36f);
+            Rect drawer = new Rect((uiW - drawerW) * 0.5f, modalTop, drawerW, modalH);
+
+            float sbW = Mathf.Min(1160f, uiW - 36f);
+            float sbH = Mathf.Min(580f, modalH);
+            Rect scoreboard = new Rect((uiW - sbW) * 0.5f, modalTop, sbW, sbH);
+
+            float lobbyW = Mathf.Min(1280f, uiW - 32f);
+            float lobbyH = Mathf.Min(776f, uiH - 20f);
+            Rect lobby = new Rect((uiW - lobbyW) * 0.5f, (uiH - lobbyH) * 0.5f, lobbyW, lobbyH);
+
+            return new MatchHudRects
+            {
+                uiScale = uiScale,
+                uiW = uiW,
+                uiH = uiH,
+                topBar = topBar,
+                blessingsStrip = blessingsStrip,
+                objectiveStrip = objectiveStrip,
+                captureBar = captureBar,
+                spectatorBar = spectatorBar,
+                debugBar = debugBar,
+                bottomDock = bottomDock,
+                rtsBar = rtsBar,
+                minimap = minimap,
+                timingOverlay = timingOverlay,
+                aiDiag = aiDiag,
+                scoreboard = scoreboard,
+                drawer = drawer,
+                lobby = lobby,
+            };
         }
     }
 }

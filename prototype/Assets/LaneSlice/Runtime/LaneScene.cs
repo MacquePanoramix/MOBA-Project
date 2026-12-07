@@ -99,6 +99,7 @@ namespace Moba.LaneSlice
         public int SpectatorSelectedHeroId { get; set; }
         public bool SimPaused { get; set; }
         private int pendingSingleStepTicks;
+        public float JungleFirstSpawnOverride { get; private set; } = 60f;
         public float ExploreReferenceSpeed => exploreReferenceSpeed;
         public LaneTuning ActiveTuning => activeTuning ?? tuning;
         public float ActiveMapHalfLength => match != null && match.Map != null ? match.Map.HalfLength : ActiveTuning.laneHalfLength;
@@ -430,6 +431,15 @@ namespace Moba.LaneSlice
             }
         }
 
+        public void SetJungleFirstSpawnSeconds(float sec)
+        {
+            JungleFirstSpawnOverride = Mathf.Clamp(sec, 15f, 90f);
+            if (activeTuning != null && activeTuning.isStandardMode)
+            {
+                activeTuning.jungleFirstSpawnSeconds = JungleFirstSpawnOverride;
+            }
+        }
+
         public void OrderCutNearestTree()
         {
             if (latestSnap == null) return;
@@ -469,6 +479,10 @@ namespace Moba.LaneSlice
             if (selectedMatchMode == MatchModeId.QuickTesting_WoodlandLane)
             {
                 activeTuning.matchMode = MatchModeId.QuickTesting_WoodlandLane;
+            }
+            else
+            {
+                activeTuning.jungleFirstSpawnSeconds = JungleFirstSpawnOverride;
             }
 
             if (lobbyRoster.Count == 0) ApplyRosterPreset(RosterPresetKind.OneVsOne);
@@ -873,6 +887,7 @@ namespace Moba.LaneSlice
                 ? tuning
                 : LaneRulesetPresets.Create(selectedMatchMode, exploreReferenceSpeed);
             if (selectedMatchMode == MatchModeId.QuickTesting_WoodlandLane) activeTuning.matchMode = MatchModeId.QuickTesting_WoodlandLane;
+            else activeTuning.jungleFirstSpawnSeconds = JungleFirstSpawnOverride;
 
             if (lobbyRoster.Count == 0) ApplyRosterPreset(RosterPresetKind.OneVsOne);
             if (lobbyRoster.Count == 2 && lobbyRoster[1].peerId > 0)

@@ -120,32 +120,47 @@ namespace Moba.LaneSlice
             }
             else if (heroId == LaneHeroId.AllPassive)
             {
-                Color plate = new Color(0.26f, 0.25f, 0.30f);
-                Color bronze = new Color(0.76f, 0.56f, 0.24f);
-                Color auraCore = new Color(1.0f, 0.78f, 0.26f);
-                Color wrap = new Color(0.46f, 0.22f, 0.16f);
+                Color plate = new Color(0.24f, 0.25f, 0.31f);
+                Color trim = new Color(0.38f, 0.40f, 0.48f);
+                Color bronze = new Color(0.84f, 0.62f, 0.24f);
+                Color auraCore = new Color(1.0f, 0.82f, 0.28f);
+                Color wrap = new Color(0.52f, 0.20f, 0.14f);
 
+                // Armored warrior greaves + bronze knee guards
                 var legGeo = new DuelGeometry();
-                legGeo.Column(new Vector3(0f, -0.58f, 0f), 0.58f, new Vector2(0.16f, 0.17f), new Vector2(0.13f, 0.14f), 7, plate);
-                legGeo.Column(new Vector3(0f, -0.18f, 0.02f), 0.10f, new Vector2(0.15f, 0.15f), new Vector2(0.15f, 0.15f), 7, bronze);
+                legGeo.Column(new Vector3(0f, -0.58f, 0f), 0.14f, new Vector2(0.18f, 0.20f), new Vector2(0.15f, 0.17f), 7, bronze);
+                legGeo.Column(new Vector3(0f, -0.44f, 0f), 0.44f, new Vector2(0.16f, 0.17f), new Vector2(0.14f, 0.15f), 7, plate);
+                legGeo.Column(new Vector3(0f, -0.18f, 0.04f), 0.11f, new Vector2(0.16f, 0.16f), new Vector2(0.15f, 0.15f), 7, bronze);
                 set.legMesh = legGeo.Bake("AllPassiveLeg");
 
+                // Broad armored cuirass, belt + waist tassets, layered shoulder pauldrons, glowing rune core, visored crested helm
                 var bodyGeo = new DuelGeometry();
-                bodyGeo.Column(Vector3.zero, 0.72f, new Vector2(0.36f, 0.30f), new Vector2(0.32f, 0.27f), 8, plate);
-                bodyGeo.Column(new Vector3(0f, 0.36f, 0.24f), 0.20f, new Vector2(0.12f, 0.08f), new Vector2(0.10f, 0.07f), 8, auraCore);
-                bodyGeo.Column(new Vector3(0f, 0.10f, 0f), 0.14f, new Vector2(0.35f, 0.29f), new Vector2(0.35f, 0.29f), 8, wrap);
-                bodyGeo.Column(new Vector3(0f, 0.72f, 0.03f), 0.32f, new Vector2(0.19f, 0.19f), new Vector2(0.17f, 0.17f), 8, bronze);
-                bodyGeo.Column(new Vector3(0f, 0.96f, 0.02f), 0.10f, new Vector2(0.14f, 0.18f), new Vector2(0.06f, 0.08f), 8, auraCore);
+                bodyGeo.Column(new Vector3(0f, -0.02f, 0f), 0.16f, new Vector2(0.32f, 0.26f), new Vector2(0.28f, 0.24f), 8, wrap);
+                bodyGeo.Column(new Vector3(-0.22f, -0.08f, 0.02f), 0.22f, new Vector2(0.13f, 0.16f), new Vector2(0.10f, 0.14f), 6, plate);
+                bodyGeo.Column(new Vector3(0.22f, -0.08f, 0.02f), 0.22f, new Vector2(0.13f, 0.16f), new Vector2(0.10f, 0.14f), 6, plate);
+                bodyGeo.Column(new Vector3(0f, 0.10f, 0f), 0.62f, new Vector2(0.35f, 0.28f), new Vector2(0.39f, 0.30f), 8, plate);
+                bodyGeo.Column(new Vector3(0f, 0.12f, 0f), 0.12f, new Vector2(0.37f, 0.30f), new Vector2(0.37f, 0.30f), 8, bronze);
+                bodyGeo.Column(new Vector3(-0.38f, 0.50f, 0f), 0.20f, new Vector2(0.17f, 0.22f), new Vector2(0.13f, 0.18f), 7, trim);
+                bodyGeo.Column(new Vector3(-0.40f, 0.60f, 0f), 0.08f, new Vector2(0.14f, 0.19f), new Vector2(0.08f, 0.12f), 7, bronze);
+                bodyGeo.Column(new Vector3(0.38f, 0.50f, 0f), 0.20f, new Vector2(0.17f, 0.22f), new Vector2(0.13f, 0.18f), 7, trim);
+                bodyGeo.Column(new Vector3(0.40f, 0.60f, 0f), 0.08f, new Vector2(0.14f, 0.19f), new Vector2(0.08f, 0.12f), 7, bronze);
+                bodyGeo.Column(new Vector3(0f, 0.40f, 0.26f), 0.20f, new Vector2(0.13f, 0.08f), new Vector2(0.11f, 0.07f), 8, auraCore);
+                bodyGeo.Column(new Vector3(0f, 0.72f, 0.03f), 0.30f, new Vector2(0.20f, 0.21f), new Vector2(0.18f, 0.19f), 8, bronze);
+                bodyGeo.Column(new Vector3(0f, 0.80f, 0.12f), 0.10f, new Vector2(0.16f, 0.11f), new Vector2(0.15f, 0.10f), 6, plate);
+                bodyGeo.Column(new Vector3(0f, 0.98f, 0.01f), 0.16f, new Vector2(0.07f, 0.22f), new Vector2(0.04f, 0.14f), 6, auraCore);
                 set.torsoMesh = bodyGeo.Bake("AllPassiveTorso");
 
+                // Heavy armored brawler gauntlets with rune knuckles
                 var lGeo = new DuelGeometry();
-                lGeo.Beam(Vector3.zero, new Vector3(-0.04f, -0.30f, 0.22f), 0.10f, 0.11f, wrap, 7);
-                lGeo.Column(new Vector3(-0.04f, -0.36f, 0.28f), 0.22f, new Vector2(0.15f, 0.17f), new Vector2(0.14f, 0.15f), 7, bronze);
+                lGeo.Beam(Vector3.zero, new Vector3(-0.04f, -0.30f, 0.22f), 0.11f, 0.12f, trim, 7);
+                lGeo.Column(new Vector3(-0.04f, -0.37f, 0.28f), 0.24f, new Vector2(0.16f, 0.18f), new Vector2(0.15f, 0.16f), 7, bronze);
+                lGeo.Column(new Vector3(-0.04f, -0.34f, 0.36f), 0.12f, new Vector2(0.12f, 0.07f), new Vector2(0.10f, 0.06f), 6, auraCore);
                 set.leftArmMesh = lGeo.Bake("AllPassiveLeftGauntlet");
 
                 var rGeo = new DuelGeometry();
-                rGeo.Beam(Vector3.zero, new Vector3(0.04f, -0.30f, 0.22f), 0.10f, 0.11f, wrap, 7);
-                rGeo.Column(new Vector3(0.04f, -0.36f, 0.28f), 0.22f, new Vector2(0.15f, 0.17f), new Vector2(0.14f, 0.15f), 7, bronze);
+                rGeo.Beam(Vector3.zero, new Vector3(0.04f, -0.30f, 0.22f), 0.11f, 0.12f, trim, 7);
+                rGeo.Column(new Vector3(0.04f, -0.37f, 0.28f), 0.24f, new Vector2(0.16f, 0.18f), new Vector2(0.15f, 0.16f), 7, bronze);
+                rGeo.Column(new Vector3(0.04f, -0.34f, 0.36f), 0.12f, new Vector2(0.12f, 0.07f), new Vector2(0.10f, 0.06f), 6, auraCore);
                 set.rightArmMesh = rGeo.Bake("AllPassiveRightGauntlet");
             }
             else if (heroId == LaneHeroId.BombPlanter)

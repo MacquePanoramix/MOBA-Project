@@ -12,9 +12,9 @@ namespace Moba.LaneSlice
             if (!scene.IsSpectator || snap == null || snap.gameOver) return;
             EnsureStyles();
 
-            float specW = Mathf.Min(1160f, Screen.width - 20f);
-            float specY = snap.isStandardMode ? 72f : 48f;
-            var sr = new Rect((Screen.width - specW) * 0.5f, specY, specW, 54f);
+            Rect sr = hudLayout.spectatorBar.width > 100f
+                ? hudLayout.spectatorBar
+                : new Rect(10f, snap.isStandardMode ? 72f : 48f, Mathf.Min(1220f, hudLayout.uiW - 20f), 54f);
             TrackPointer(sr);
             DrawBox(sr, new Color(0.07f, 0.11f, 0.16f, 0.94f));
 
@@ -113,9 +113,9 @@ namespace Moba.LaneSlice
             EnsureStyles();
             scene.GetEffectiveVision(out bool revealAll, out LaneTeam viewTeam);
 
-            float w = Mathf.Min(1120f, Screen.width - 28f);
-            float h = Mathf.Min(520f, Screen.height - 180f);
-            var r = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
+            Rect r = hudLayout.scoreboard.width > 100f
+                ? hudLayout.scoreboard
+                : new Rect(14f, 60f, Mathf.Min(1160f, hudLayout.uiW - 28f), Mathf.Min(580f, hudLayout.uiH - 230f));
             TrackPointer(r);
             DrawBox(r, new Color(0.06f, 0.08f, 0.11f, 0.96f));
 
@@ -150,13 +150,25 @@ namespace Moba.LaneSlice
                 for (int i = 0; i < snap.majorObjectives.Count; i++)
                 {
                     MajorObjectiveSnap mo = snap.majorObjectives[i];
-                    objSummary += $"{mo.kind}={mo.phase}  ";
+                    string upTag = mo.upcomingBlessingId > 0 && !string.IsNullOrEmpty(mo.upcomingBlessingName)
+                        ? $" [{mo.upcomingBlessingName}]"
+                        : string.Empty;
+                    objSummary += $"{mo.kind}={mo.phase}{upTag}  ";
                 }
                 objSummary += $"| SiegeBuff B:{snap.blueSiegeBuffTimer:0}s R:{snap.redSiegeBuffTimer:0}s";
                 GUILayout.Label(objSummary, sheetTextStyle);
             }
+            string bBless = FormatTeamBlessingNames(snap.blueProsperityBlessings, snap.blueSiegeBlessingId, snap.blueSiegeBuffTimer);
+            string rBless = FormatTeamBlessingNames(snap.redProsperityBlessings, snap.redSiegeBlessingId, snap.redSiegeBuffTimer);
+            if (!string.IsNullOrEmpty(bBless) || !string.IsNullOrEmpty(rBless))
+            {
+                GUILayout.Label(
+                    $"<b>Blessings:</b>  <color=#6bb8ff>Blue:</color> {(string.IsNullOrEmpty(bBless) ? "None" : bBless)}   •   <color=#ff7870>Red:</color> {(string.IsNullOrEmpty(rBless) ? "None" : rBless)}",
+                    sheetTextStyle);
+            }
             GUILayout.Space(6f);
 
+            scoreboardScroll = GUILayout.BeginScrollView(scoreboardScroll);
             GUILayout.BeginHorizontal();
             void DrawTeamTable(LaneTeam team, string title, string colorHex)
             {
@@ -181,14 +193,18 @@ namespace Moba.LaneSlice
                     GUILayout.BeginHorizontal();
                     string deadTag = hs.phase == LanePhase.Dead ? $" <color=#ff8888>({hs.respawnTimer:0}s)</color>" : "";
                     GUILayout.Label($"<b>{LaneNames.ShortName(hs.heroId)}</b>{roleTag} L{hs.level}{deadTag}", compactRowLabelStyle, GUILayout.Width(164f));
-                    GUILayout.Label($"{hs.kills}/{hs.deaths}/{hs.assists}", compactRowLabelStyle, GUILayout.Width(54f));
-                    GUILayout.Label($"CS:{hs.creepScore} JG:{hs.monsterKills}", compactRowLabelStyle, GUILayout.Width(84f));
+                    GUILayout.Label($"{hs.kills}/{hs.deaths}/{hs.assists}", compactRowLabelStyle, GUILayout.Width(52f));
+                    GUILayout.Label($"CS:{hs.creepScore} JG:{hs.monsterKills}", compactRowLabelStyle, GUILayout.Width(82f));
                     GUILayout.Label(showFull ? $"{hs.gold}g ({hs.totalGoldEarned})" : "?g", compactRowLabelStyle, GUILayout.Width(86f));
-                    GUILayout.Label(showFull ? $"Dmg:{Mathf.RoundToInt(hs.damageDealtToHeroes)}" : "Dmg:?", compactRowLabelStyle, GUILayout.Width(68f));
+                    GUILayout.Label(showFull ? $"Dmg:{Mathf.RoundToInt(hs.damageDealtToHeroes)}" : "Dmg:?", compactRowLabelStyle, GUILayout.Width(66f));
 
-                    // Items (6-slot icons)
+                    // Starter + 6 regular item icons
                     if (showFull)
                     {
+                        if (hs.starterItemId > 0)
+                        {
+                            GUILayout.Label(LaneItemIcons.GetIcon(hs.starterItemId), GUILayout.Width(18f), GUILayout.Height(18f));
+                        }
                         for (int sl = 0; sl < LaneItems.MaxSlots; sl++)
                         {
                             int itemId = hs.items[sl];
@@ -211,6 +227,7 @@ namespace Moba.LaneSlice
             DrawTeamTable(LaneTeam.Blue, "BLUE TEAM", "#6bb8ff");
             DrawTeamTable(LaneTeam.Red, "RED TEAM", "#ff7870");
             GUILayout.EndHorizontal();
+            GUILayout.EndScrollView();
             GUILayout.EndArea();
         }
 
@@ -219,10 +236,9 @@ namespace Moba.LaneSlice
             if (snap == null) return;
             EnsureStyles();
 
-            float w = 368f;
-            float h = Mathf.Min(470f, Screen.height - 230f);
-            float topY = scene.IsSpectator ? 132f : 144f;
-            var pr = new Rect(Screen.width - w - 10f, topY, w, h);
+            Rect pr = hudLayout.aiDiag.width > 100f
+                ? hudLayout.aiDiag
+                : new Rect(hudLayout.uiW - 378f, scene.IsSpectator ? 132f : 144f, 368f, Mathf.Min(470f, hudLayout.uiH - 280f));
             TrackPointer(pr);
             DrawBox(pr, new Color(0.06f, 0.09f, 0.13f, 0.95f));
 

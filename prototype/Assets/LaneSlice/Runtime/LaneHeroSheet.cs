@@ -82,6 +82,11 @@ namespace Moba.LaneSlice
 
         private static string F(float v, string fmt = "0") => v.ToString(fmt, Inv);
 
+        private static string FormatCoeff(float v) =>
+            Mathf.Abs(v) > 0.00001f && Mathf.Abs(v) < 0.01f ? F(v, "0.####") : F(v, "0.##");
+
+        private static string FormatPct(float pct) => F(pct, "0.##");
+
         public static string FormatFormula(
             StatFormula f,
             string statName,
@@ -114,7 +119,7 @@ namespace Moba.LaneSlice
                 float ratePct = f.coeffOrMaxBonus * 100f;
                 float s25 = f.Evaluate(1, 25f);
                 float s50 = f.Evaluate(1, 50f);
-                sb.Append($" (+{F(ratePct, "0.#")}% / {statName}, Linear • {F(s25, "0.00")}x @ 25, {F(s50, "0.00")}x @ 50)");
+                sb.Append($" (+{FormatPct(ratePct)}% / {statName}, Linear • {F(s25, "0.00")}x @ 25, {F(s50, "0.00")}x @ 50)");
                 return sb.ToString();
             }
 
@@ -128,11 +133,11 @@ namespace Moba.LaneSlice
                     }
                     else if (asPercent)
                     {
-                        sb.Append($" + {F(f.coeffOrMaxBonus * 100f, "0.#")}% / {statName} (Linear)");
+                        sb.Append($" + {FormatPct(f.coeffOrMaxBonus * 100f)}% / {statName} (Linear)");
                     }
                     else
                     {
-                        sb.Append($" + {F(f.coeffOrMaxBonus, "0.##")}{unit} / {statName} (Linear)");
+                        sb.Append($" + {FormatCoeff(f.coeffOrMaxBonus)}{unit} / {statName} (Linear)");
                     }
                 }
             }
@@ -184,7 +189,7 @@ namespace Moba.LaneSlice
                 float ratePct = f.coeffOrMaxBonus * 100f;
                 float s25 = f.Evaluate(1, 25f);
                 float s50 = f.Evaluate(1, 50f);
-                scaling = $"(Linear +{F(ratePct, "0.#")}% / {statName} • {F(s25, "0.00")}x @ 25, {F(s50, "0.00")}x @ 50)";
+                scaling = $"(Linear +{FormatPct(ratePct)}% / {statName} • {F(s25, "0.00")}x @ 25, {F(s50, "0.00")}x @ 50)";
                 return $"<color={baseColorHex}><b>{F(f.baseValue, "0.00")}x</b></color> <color={statColorHex}>{scaling}</color>";
             }
             else if (f.curve == ScalingCurve.Linear)
@@ -199,13 +204,13 @@ namespace Moba.LaneSlice
                 }
                 else if (asPercent)
                 {
-                    scaling = $"(+{F(f.coeffOrMaxBonus * 100f, "0.#")}% / {statName}, Linear)";
+                    scaling = $"(+{FormatPct(f.coeffOrMaxBonus * 100f)}% / {statName}, Linear)";
                 }
                 else
                 {
                     string b25 = FormatBonusValue(f.EvaluateBonusAt(25f), unit, false);
                     string b50 = FormatBonusValue(f.EvaluateBonusAt(50f), unit, false);
-                    scaling = $"(+{F(f.coeffOrMaxBonus, "0.##")}{unit} / {statName}, Linear • +{b25} @ 25, +{b50} @ 50)";
+                    scaling = $"(+{FormatCoeff(f.coeffOrMaxBonus)}{unit} / {statName}, Linear • +{b25} @ 25, +{b50} @ 50)";
                 }
             }
             else if (f.coeffOrMaxBonus < 0f)
@@ -241,7 +246,7 @@ namespace Moba.LaneSlice
                 {
                     return $"[Unbounded diminishing → Inverse duration] Speed = sqrt(1 + {F(f.halfPoint, "0.####")} × {sLabel}); Duration = Base / Speed";
                 }
-                string coeffStr = asPercent ? $"{F(f.coeffOrMaxBonus * 100f, "0.#")}%" : $"{F(f.coeffOrMaxBonus, "0.##")}{unit}";
+                string coeffStr = asPercent ? $"{FormatPct(f.coeffOrMaxBonus * 100f)}%" : $"{FormatCoeff(f.coeffOrMaxBonus)}{unit}";
                 var bSb = new StringBuilder();
                 AppendRankProgression(bSb, f, unit, asPercent, maxRanks);
                 return $"[Unbounded diminishing] [{bSb}] + {coeffStr} × (sqrt(1 + {F(f.halfPoint, "0.####")} × {sLabel}) - 1)";
@@ -255,18 +260,18 @@ namespace Moba.LaneSlice
                 {
                     return $"[Rank-only] {baseSb}";
                 }
-                string mult = asPercent ? $"{F(f.coeffOrMaxBonus * 100f, "0.#")}%" : $"{F(f.coeffOrMaxBonus, "0.##")}{unit}";
+                string mult = asPercent ? $"{FormatPct(f.coeffOrMaxBonus * 100f)}%" : $"{FormatCoeff(f.coeffOrMaxBonus)}{unit}";
                 return $"[Linear] [{baseSb}] + {mult} × {sLabel}";
             }
 
             if (f.coeffOrMaxBonus < 0f)
             {
-                string redStr = $"{F(-f.coeffOrMaxBonus, "0.##")}{unit}";
+                string redStr = $"{FormatCoeff(-f.coeffOrMaxBonus)}{unit}";
                 float floor = f.baseValue + f.coeffOrMaxBonus;
                 return $"[Bounded diminishing reduction] [{baseSb}] - {redStr} × {sLabel} / ({sLabel} + {F(f.halfPoint, "0.##")}) → {F(floor, "0.00")}{unit} floor";
             }
 
-            string bonusStr = asPercent ? $"{F(f.coeffOrMaxBonus * 100f, "0.#")}%" : $"{F(f.coeffOrMaxBonus, "0.##")}{unit}";
+            string bonusStr = asPercent ? $"{FormatPct(f.coeffOrMaxBonus * 100f)}%" : $"{FormatCoeff(f.coeffOrMaxBonus)}{unit}";
             return $"[Bounded diminishing] [{baseSb}] + {bonusStr} × {sLabel} / ({sLabel} + {F(f.halfPoint, "0.##")}) → +{bonusStr} asymptote";
         }
 
@@ -275,9 +280,9 @@ namespace Moba.LaneSlice
             float per10 = f.halfPoint > 0f ? (f.coeffOrMaxBonus / f.halfPoint) * 10f : 0f;
             if (asPercent)
             {
-                return $"{F(per10 * 100f, "0.#")}% / 10 {statName}";
+                return $"{FormatPct(per10 * 100f)}% / 10 {statName}";
             }
-            return $"{F(per10, "0.##")}{unit} / 10 {statName}";
+            return $"{FormatCoeff(per10)}{unit} / 10 {statName}";
         }
 
         private static string FormatBonusValue(float val, string unit, bool asPercent)
@@ -1401,22 +1406,22 @@ namespace Moba.LaneSlice
                 Slot = LaneAbilitySlot.W,
                 KeyBadge = "W",
                 Name = "Temporary Wall Traversal",
-                MetaRight = $"0 Mana (FREE) • CD {F(t.bombWCooldown, "0.0")}s After Return",
-                PlainDescription = $"Approach an eligible wall polygon and press W to hop across (0 Mana). While on the opposite side, you are confined to a fixed {F(t.bombWCorridorWidth, "0.00")}u corridor along that wall's edge (cannot escape via Move, Q, R, or displacement) and can attack, cast, or press W again to return (auto-returns at timer end). Cooldown starts after returning.",
-                PracticalTip = "Hop a jungle wall for a free bomb-plant ambush or Provocation channel, then press W before the timer expires to snap back to safety.",
+                MetaRight = $"0 Mana (FREE) • {F(t.bombWFixedDuration, "0.0")}s Fixed / {F(t.bombWPerWallCooldown, "0.0")}s Per-Wall CD",
+                PlainDescription = $"Approach an eligible wall polygon and press W to hop across (0 Mana). While on the opposite side for a fixed {F(t.bombWFixedDuration, "0.0")}s window, you are confined to a {F(t.bombWCorridorWidth, "0.00")}u corridor along that wall's edge (cannot leave via Move, Q, R, or displacement) and can attack, cast, or press W again to return across dynamically (or snap back if inside the entry corridor). If the {F(t.bombWFixedDuration, "0.0")}s timer expires naturally while you are across, you remain in place without forced snap-back. Per-wall traversal lockout applies on return/expiry.",
+                PracticalTip = "Hop a jungle wall for a free bomb-plant ambush or Provocation channel, recast W early to retreat back over the wall, or stay across after the 4s window expires.",
             };
             AddFact(w, "Resource Cost", "FREE (0 Mana entry & return, always)", ColMana);
-            AddFact(w, "Max Wall Thickness", $"{F(t.bombWMaxThicknessFormula.baseValue, "0.00")}u+ (Bounded AGI; ~6.2u ref)", ColAgi);
-            AddFact(w, "Corridor Duration", $"{F(t.bombWDurationFormula.baseValue, "0.0")}s+ (Linear INT)", ColInt);
+            AddFact(w, "Max Wall Thickness", $"{F(t.bombWMaxThicknessFormula.baseValue, "0.00")}u+ (Bounded AGI)", ColAgi);
+            AddFact(w, "Cross Window", $"{F(t.bombWFixedDuration, "0.0")}s (Fixed — stays in place on expiry)", ColMuted);
+            AddFact(w, "Per-Wall Cooldown", $"{F(t.bombWPerWallCooldown, "0.0")}s per obstacle (CD {F(t.bombWCooldown, "0.0")}s)", ColMuted);
             AddFact(w, "Corridor Width", $"{F(t.bombWCorridorWidth, "0.00")}u (Fixed)", ColMuted);
             AddScalingRow(w, "AGI", ColAgi, "Max traversable thickness & jump speed", "Bounded diminishing", FormatFormula(t.bombWMaxThicknessFormula, "AGI", "u"));
-            AddScalingRow(w, "INT", ColInt, "Opposite-side duration", "Linear", FormatFormula(t.bombWDurationFormula, "INT", "s"));
             AddScalingRow(w, "Ability Haste", ColInt, "Cooldown after returning", "Inverse", "CD = Base × 100 / (100 + AH)");
-            w.MathLines.Add($"MaxThick = {FormatExactMath(t.bombWMaxThicknessFormula, "AGI", "u")} | JumpSpd = {FormatExactMath(t.bombWJumpSpeedFormula, "AGI", "u/s")} | Time = {FormatExactMath(t.bombWDurationFormula, "INT", "s")}");
+            w.MathLines.Add($"MaxThick = {FormatExactMath(t.bombWMaxThicknessFormula, "AGI", "u")} | JumpSpd = {FormatExactMath(t.bombWJumpSpeedFormula, "AGI", "u/s")} | CrossWindow = {F(t.bombWFixedDuration, "0.0")}s fixed | PerWallCD = {F(t.bombWPerWallCooldown, "0.0")}s");
             if (live != null)
             {
                 int r = Mathf.Max(1, live.rankW);
-                w.LiveLine = $"<color={ColLive}>Now ({RankTag(live.rankW)}): Thick {F(t.bombWMaxThicknessFormula.Evaluate(r, live.agility), "0.00")}u • Spd {F(t.bombWJumpSpeedFormula.Evaluate(r, live.agility), "0.0")}u/s • {F(t.bombWDurationFormula.Evaluate(r, live.intelligence), "0.0")}s across</color>";
+                w.LiveLine = $"<color={ColLive}>Now ({RankTag(live.rankW)}): Thick {F(t.bombWMaxThicknessFormula.Evaluate(r, live.agility), "0.00")}u • Spd {F(t.bombWJumpSpeedFormula.Evaluate(r, live.agility), "0.0")}u/s • {F(t.bombWFixedDuration, "0.0")}s fixed</color>";
             }
             g.Cards.Add(w);
 

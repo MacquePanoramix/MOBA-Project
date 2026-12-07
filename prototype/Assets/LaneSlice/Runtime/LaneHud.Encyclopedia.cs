@@ -76,8 +76,9 @@ namespace Moba.LaneSlice
                 blurTextInputRequested = false;
             }
 
-            float margin = 12f;
-            var r = new Rect(margin, margin, Screen.width - margin * 2f, Screen.height - margin * 2f);
+            Rect r = (inMatch && hudLayout.drawer.width > 100f)
+                ? hudLayout.drawer
+                : new Rect(12f, 12f, Mathf.Max(960f, hudLayout.uiW - 24f), Mathf.Max(520f, hudLayout.uiH - 24f));
             TrackPointer(r);
             LaneUiCommon.DrawBorderedPanel(r, LaneUiCommon.ColBgDark, new Color(0.30f, 0.42f, 0.56f, 0.96f), 1.5f);
 
@@ -500,7 +501,8 @@ namespace Moba.LaneSlice
 
             GUILayout.Space(4f);
             float boxW = Mathf.Max(220f, rightW - 8f);
-            float boxH = Mathf.Clamp(boxW * 0.58f, 155f, 224f);
+            float drawerH = hudLayout.drawer.height > 100f ? hudLayout.drawer.height : hudLayout.uiH;
+            float boxH = Mathf.Clamp(boxW * 0.52f, 138f, Mathf.Min(224f, drawerH * 0.34f));
             Rect texRect = GUILayoutUtility.GetRect(boxW, boxH);
             DrawBox(texRect, new Color(0.05f, 0.07f, 0.10f, 1f));
 

@@ -33,10 +33,9 @@ namespace Moba.LaneSlice
             if (!scene.IsRtsActiveForCurrentHero || snap == null) return;
             EnsureStyles();
 
-            float barW = Mathf.Min(680f, Screen.width - 240f);
-            float barH = 30f;
-            float dockH = 128f;
-            var r = new Rect(10f, Screen.height - dockH - barH - 16f, barW, barH);
+            Rect r = hudLayout.rtsBar.width > 100f
+                ? hudLayout.rtsBar
+                : new Rect(10f, hudLayout.uiH - 214f, Mathf.Min(680f, hudLayout.uiW - 270f), 30f);
             TrackPointer(r);
             DrawBox(r, new Color(0.08f, 0.14f, 0.11f, 0.92f));
 
@@ -164,9 +163,11 @@ namespace Moba.LaneSlice
             if (store == null) return;
             EnsureStyles();
 
-            float w = Mathf.Min(780f, Screen.width - 28f);
-            float h = Mathf.Min(580f, Screen.height - 36f);
-            var r = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
+            float uiW = hudLayout.uiW > 100f ? hudLayout.uiW : Screen.width;
+            float uiH = hudLayout.uiH > 100f ? hudLayout.uiH : Screen.height;
+            float w = Mathf.Min(820f, uiW - 28f);
+            float h = Mathf.Min(600f, uiH - 28f);
+            var r = new Rect((uiW - w) * 0.5f, (uiH - h) * 0.5f, w, h);
             TrackPointer(r);
             DrawBox(r, new Color(0.09f, 0.11f, 0.14f, 0.99f));
 

@@ -97,5 +97,7 @@ if ($Detach) {
 }
 
 Write-Host "Running Grand-Scale Campaign in foreground: $CliExe $argLine"
-& $CliExe ($argList | ForEach-Object { $_.Trim('"') })
-exit $LASTEXITCODE
+$fgProc = Start-Process -FilePath $CliExe -ArgumentList $argLine -WorkingDirectory $RepoRoot -NoNewWindow -PassThru
+Set-Content -Path $PidFile -Value $fgProc.Id -Encoding UTF8
+$fgProc.WaitForExit()
+exit $fgProc.ExitCode

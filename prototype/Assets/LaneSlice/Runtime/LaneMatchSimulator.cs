@@ -365,6 +365,21 @@ namespace Moba.LaneSlice
                 heroResults = heroResults,
             };
 
+            if (cfg.bluePolicy?.GetTrajectorySink() != null)
+            {
+                BotTrajectorySink bs = cfg.bluePolicy.GetTrajectorySink();
+                bs.MatchSeed = cfg.seed;
+                bs.WinnerTeam = match.WinnerTeam;
+                bs.CompletedVictory = match.IsGameOver;
+            }
+            if (cfg.redPolicy?.GetTrajectorySink() != null && !ReferenceEquals(cfg.redPolicy?.GetTrajectorySink(), cfg.bluePolicy?.GetTrajectorySink()))
+            {
+                BotTrajectorySink rs = cfg.redPolicy.GetTrajectorySink();
+                rs.MatchSeed = cfg.seed;
+                rs.WinnerTeam = match.WinnerTeam;
+                rs.CompletedVictory = match.IsGameOver;
+            }
+
             if (tracker != null)
             {
                 LaneSnapshot finalSnap = match.Snapshot();

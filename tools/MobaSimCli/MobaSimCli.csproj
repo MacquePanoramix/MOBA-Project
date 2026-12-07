@@ -18,6 +18,9 @@
   <ItemGroup>
     <Compile Include="UnityShim.cs" />
     <Compile Include="BotOptimizer.cs" />
+    <Compile Include="CurriculumAcademy.cs" />
+    <Compile Include="LeagueManager.cs" />
+    <Compile Include="RlPolicyTrainer.cs" />
     <Compile Include="SpecialistTeachers.cs" />
     <Compile Include="Program.cs" />
 

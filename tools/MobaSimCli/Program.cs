@@ -65,6 +65,18 @@ namespace MobaSimCli
                     return CmdOptimizeAi(args);
                 case "train-learned-policy":
                     return CmdTrainLearnedPolicy(args);
+                case "verify-fow":
+                    return CmdVerifyFoW();
+                case "curriculum-run":
+                    return CmdCurriculumRun(args);
+                case "league-eval":
+                    return CmdLeagueEval(args);
+                case "league-cmaes":
+                    return CmdLeagueCmaEs(args);
+                case "distill-policy":
+                    return CmdDistillPolicy(args);
+                case "train-ppo":
+                    return CmdTrainPpo(args);
                 default:
                     Console.Error.WriteLine($"Unknown subcommand: {args[0]}");
                     PrintHelp();
@@ -95,6 +107,12 @@ namespace MobaSimCli
             Console.WriteLine("  eval-teachers --matches N --threads T --seed-start S --out <dir>");
             Console.WriteLine("  optimize-ai --generations G --pop P --mech-enc M --arena-matches A --threads T --seed-start S --out <dir>");
             Console.WriteLine("  train-learned-policy --base-policy p.json --iterations I --pairs K --mech-enc M --arena-matches A --threads T --seed-start S --out <dir>");
+            Console.WriteLine("  verify-fow");
+            Console.WriteLine("  curriculum-run [--policy p.json] [--learned m.json] --encounters E --matches M --threads T --seed-start S --out <dir>");
+            Console.WriteLine("  league-eval [--extra-id ID] [--extra-policy p.json] [--extra-learned m.json] --rounds R --threads T --seed-start S --out <dir>");
+            Console.WriteLine("  league-cmaes --generations G --pop P --mech-enc M --arena-matches A --threads T --seed-start S --out <dir>");
+            Console.WriteLine("  distill-policy --matches N --epochs E --threads T --seed-start S --out <dir>");
+            Console.WriteLine("  train-ppo [--init-learned m.json] --iterations I --rollouts R --eval-matches M --epochs E --threads T --seed-start S --out <dir>");
         }
 
         private static int CmdParityProbe()
@@ -516,6 +534,75 @@ namespace MobaSimCli
             int seedStart = ParseIntArg(args, "--seed-start", 30001);
             string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage2_learned"));
             return BotOptimizer.CmdRunTrainLearnedPolicy(basePolicy, iters, pairs, mechEnc, arenaMatches, threads, seedStart, outDir);
+        }
+
+        private static int CmdVerifyFoW()
+        {
+            bool ok = RlPolicyTrainer.RunStrictFoWPurityAudit(out string rep);
+            Console.WriteLine($"Strict FoW Zero-Cheat Audit: {(ok ? "PASS" : "FAIL")} | {rep}");
+            return ok ? 0 : 1;
+        }
+
+        private static int CmdCurriculumRun(string[] args)
+        {
+            string policyPath = ParseStrArg(args, "--policy", string.Empty);
+            string learnedPath = ParseStrArg(args, "--learned", string.Empty);
+            BotPolicyConfig cfg = (!string.IsNullOrEmpty(policyPath) || !string.IsNullOrEmpty(learnedPath))
+                ? BotOptimizer.BuildPolicyConfig(policyPath, learnedPath)
+                : BotPolicyConfig.DefaultV060();
+            int enc = ParseIntArg(args, "--encounters", 8);
+            int matches = ParseIntArg(args, "--matches", 6);
+            int threads = ParseIntArg(args, "--threads", 8);
+            int seedStart = ParseIntArg(args, "--seed-start", 40001);
+            string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage2d_curriculum"));
+            return CurriculumAcademy.RunCurriculum(cfg, enc, matches, threads, seedStart, outDir);
+        }
+
+        private static int CmdLeagueEval(string[] args)
+        {
+            int rounds = ParseIntArg(args, "--rounds", 2);
+            int threads = ParseIntArg(args, "--threads", 8);
+            int seedStart = ParseIntArg(args, "--seed-start", 41001);
+            string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage2d_league"));
+            string extraId = ParseStrArg(args, "--extra-id", string.Empty);
+            string extraPol = ParseStrArg(args, "--extra-policy", string.Empty);
+            string extraLearned = ParseStrArg(args, "--extra-learned", string.Empty);
+            return LeagueManager.RunLeagueEval(rounds, threads, seedStart, outDir, extraPol, extraLearned, extraId);
+        }
+
+        private static int CmdLeagueCmaEs(string[] args)
+        {
+            int gens = ParseIntArg(args, "--generations", 4);
+            int pop = ParseIntArg(args, "--pop", 6);
+            int mechEnc = ParseIntArg(args, "--mech-enc", 6);
+            int arenaMatches = ParseIntArg(args, "--arena-matches", 6);
+            int threads = ParseIntArg(args, "--threads", 8);
+            int seedStart = ParseIntArg(args, "--seed-start", 42001);
+            string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage2d_league_cmaes"));
+            return LeagueManager.RunLeagueCmaEs(gens, pop, mechEnc, arenaMatches, threads, seedStart, outDir);
+        }
+
+        private static int CmdDistillPolicy(string[] args)
+        {
+            int matches = ParseIntArg(args, "--matches", 6);
+            int epochs = ParseIntArg(args, "--epochs", 16);
+            int threads = ParseIntArg(args, "--threads", 8);
+            int seedStart = ParseIntArg(args, "--seed-start", 43001);
+            string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage2d_distill"));
+            return RlPolicyTrainer.RunDistillPolicy(matches, epochs, threads, seedStart, outDir);
+        }
+
+        private static int CmdTrainPpo(string[] args)
+        {
+            string initLearned = ParseStrArg(args, "--init-learned", string.Empty);
+            int iters = ParseIntArg(args, "--iterations", 4);
+            int rollouts = ParseIntArg(args, "--rollouts", 8);
+            int evalMatches = ParseIntArg(args, "--eval-matches", 4);
+            int epochs = ParseIntArg(args, "--epochs", 4);
+            int threads = ParseIntArg(args, "--threads", 8);
+            int seedStart = ParseIntArg(args, "--seed-start", 44001);
+            string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage2d_ppo"));
+            return RlPolicyTrainer.RunTrainPpo(initLearned, iters, rollouts, evalMatches, epochs, threads, seedStart, outDir);
         }
 
         private static BotBrainKind ParseBrain(string s)

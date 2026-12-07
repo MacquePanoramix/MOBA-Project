@@ -341,6 +341,8 @@ namespace Moba.LaneSlice
             return FastTanh(outSum) * Mathf.Clamp(tacBlendScale, 0f, 0.60f);
         }
 
+        public static float FastTanhPublic(float x) => FastTanh(x);
+
         private static float FastTanh(float x)
         {
             if (x > 4f) return 1f;
@@ -386,6 +388,13 @@ namespace Moba.LaneSlice
         public bool enableHierarchicalMacro = true;
         public bool enableExpandedLookahead = true;
         public BotSpecialistKind specialistProfile = BotSpecialistKind.None;
+        public float ppoExplorationTemp;
+
+        [NonSerialized]
+        private BotTrajectorySink trajectorySink;
+
+        public BotTrajectorySink GetTrajectorySink() => trajectorySink;
+        public void SetTrajectorySink(BotTrajectorySink sink) => trajectorySink = sink;
 
         public static BotPolicyConfig DefaultV060()
         {
@@ -401,6 +410,7 @@ namespace Moba.LaneSlice
                 enableHierarchicalMacro = true,
                 enableExpandedLookahead = true,
                 specialistProfile = BotSpecialistKind.None,
+                ppoExplorationTemp = 0f,
             };
         }
 
@@ -490,7 +500,53 @@ namespace Moba.LaneSlice
                 enableHierarchicalMacro = enableHierarchicalMacro,
                 enableExpandedLookahead = enableExpandedLookahead,
                 specialistProfile = specialistProfile,
+                ppoExplorationTemp = ppoExplorationTemp,
+                trajectorySink = trajectorySink,
             };
         }
+    }
+
+    public sealed class BotMacroDecisionSample
+    {
+        public float matchTime;
+        public int actorHeroId;
+        public LaneTeam team;
+        public BotRole role;
+        public float[] features14;
+        public float[] teamCtx6;
+        public byte validBucketMask;
+        public int chosenBucket;
+        public float chosenLogProb;
+        public int teamGold;
+        public int teamKills;
+        public int ownDeaths;
+        public int enemyTowersAlive;
+        public int allyTowersAlive;
+        public int teamObjectives;
+        public float selfXp;
+    }
+
+    public sealed class BotTacticalDecisionSample
+    {
+        public float matchTime;
+        public int actorHeroId;
+        public LaneTeam team;
+        public float[] features12;
+        public float selfHpPct;
+        public float enemyHpPct;
+        public int enemyActorId;
+        public float predScore;
+        public float expectedDmg;
+    }
+
+    public sealed class BotTrajectorySink
+    {
+        public int MatchSeed;
+        public LaneTeam TrackedTeam = LaneTeam.Blue;
+        public bool TrackBothTeams;
+        public int WinnerTeam = -1;
+        public bool CompletedVictory;
+        public readonly System.Collections.Generic.List<BotMacroDecisionSample> MacroSamples = new System.Collections.Generic.List<BotMacroDecisionSample>();
+        public readonly System.Collections.Generic.List<BotTacticalDecisionSample> TacticalSamples = new System.Collections.Generic.List<BotTacticalDecisionSample>();
     }
 }

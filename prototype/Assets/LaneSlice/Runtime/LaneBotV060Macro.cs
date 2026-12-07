@@ -15,6 +15,8 @@ namespace Moba.LaneSlice
         private readonly float[] stratFeatures14 = new float[BotLearnedValueModel.StratIn];
         private readonly float[] stratHid12 = new float[BotLearnedValueModel.StratHid];
         private readonly float[] stratDelta6 = new float[BotLearnedValueModel.StratOut];
+        private readonly BotGoalDecision[] bucketBestGoal6 = new BotGoalDecision[BotLearnedValueModel.StratOut];
+        private readonly bool[] bucketHasGoal6 = new bool[BotLearnedValueModel.StratOut];
 
         public BotMacroGoalKind CurrentGoal { get; private set; } = BotMacroGoalKind.Farm;
         public float CurrentScore { get; private set; }
@@ -174,10 +176,16 @@ namespace Moba.LaneSlice
 
             // 3. Evaluate optional bounded learned strategic delta (zero-cheat FoW features)
             Array.Clear(stratDelta6, 0, stratDelta6.Length);
-            if (policyConfig != null && policyConfig.enableLearnedModel && policyConfig.learnedModel != null)
+            Array.Clear(bucketHasGoal6, 0, bucketHasGoal6.Length);
+            BotTrajectorySink trajSink = policyConfig != null ? policyConfig.GetTrajectorySink() : null;
+            bool needFeatures = policyConfig != null && ((policyConfig.enableLearnedModel && policyConfig.learnedModel != null) || trajSink != null);
+            if (needFeatures)
             {
                 BuildStrategicFeatures(view, self, selfPos, homeLanePoint, nearbyAllies, nearbyEnemies, nearestEnemy, threatenedStruct, p, stratFeatures14);
-                policyConfig.learnedModel.EvaluateStrategicDelta(stratFeatures14, stratDelta6, stratHid12);
+                if (policyConfig.enableLearnedModel && policyConfig.learnedModel != null)
+                {
+                    policyConfig.learnedModel.EvaluateStrategicDelta(stratFeatures14, stratDelta6, stratHid12);
+                }
             }
 
             // 4. Candidate Scoring (Opportunity Cost + Stage 2C Hierarchical Sequence Bonuses)
@@ -235,30 +243,31 @@ namespace Moba.LaneSlice
                     top3Kind = kind; top3Score = score;
                 }
 
+                var candDec = new BotGoalDecision
+                {
+                    goal = kind,
+                    score = score,
+                    targetPos = dest,
+                    laneId = string.IsNullOrEmpty(laneId) ? homeLane : laneId,
+                    targetId = targetId,
+                    isEmergency = isEmergency,
+                };
+
+                int bucket = MapGoalToBucket(kind);
+                if (!bucketHasGoal6[bucket] || score > bucketBestGoal6[bucket].score)
+                {
+                    bucketBestGoal6[bucket] = candDec;
+                    bucketHasGoal6[bucket] = true;
+                }
+
                 if (hasInitialGoal && kind == CurrentGoal && (!hasCurrentGoalLive || score > currentGoalLive.score))
                 {
-                    currentGoalLive = new BotGoalDecision
-                    {
-                        goal = kind,
-                        score = score,
-                        targetPos = dest,
-                        laneId = string.IsNullOrEmpty(laneId) ? homeLane : laneId,
-                        targetId = targetId,
-                        isEmergency = isEmergency,
-                    };
+                    currentGoalLive = candDec;
                     hasCurrentGoalLive = true;
                 }
                 if (score > best.score)
                 {
-                    best = new BotGoalDecision
-                    {
-                        goal = kind,
-                        score = score,
-                        targetPos = dest,
-                        laneId = string.IsNullOrEmpty(laneId) ? homeLane : laneId,
-                        targetId = targetId,
-                        isEmergency = isEmergency,
-                    };
+                    best = candDec;
                 }
             }
 
@@ -571,8 +580,65 @@ namespace Moba.LaneSlice
                     : $"{top1Kind}:{top1Score:0.00} | {top2Kind}:{top2Score:0.00}")
                 : $"{top1Kind}:{top1Score:0.00}";
 
+            byte validBucketMask = 0;
+            int validBucketCount = 0;
+            for (int b = 0; b < BotLearnedValueModel.StratOut; b++)
+            {
+                if (bucketHasGoal6[b])
+                {
+                    validBucketMask |= (byte)(1 << b);
+                    validBucketCount++;
+                }
+            }
+
+            float chosenLogProb = 0f;
+            if (policyConfig != null && policyConfig.ppoExplorationTemp > 0f &&
+                policyConfig.enableLearnedModel && policyConfig.learnedModel != null &&
+                !best.isEmergency && validBucketCount > 1)
+            {
+                float temp = Mathf.Max(0.05f, policyConfig.ppoExplorationTemp);
+                float maxLogit = float.MinValue;
+                for (int b = 0; b < BotLearnedValueModel.StratOut; b++)
+                {
+                    if (!bucketHasGoal6[b]) continue;
+                    float logit = stratDelta6[b] / temp;
+                    if (logit > maxLogit) maxLogit = logit;
+                }
+                float sumExp = 0f;
+                for (int b = 0; b < BotLearnedValueModel.StratOut; b++)
+                {
+                    if (!bucketHasGoal6[b]) continue;
+                    sumExp += Mathf.Exp(stratDelta6[b] / temp - maxLogit);
+                }
+                uint h = unchecked((uint)((match != null ? match.MatchSeed : 1) * 747796405 + self.id * 2654435761u + view.Tick * 2246822519u));
+                h ^= h >> 13;
+                h *= 1274126177u;
+                h ^= h >> 16;
+                float u = (h & 0xFFFFu) / 65536f;
+                float cdf = 0f;
+                int picked = MapGoalToBucket(best.goal);
+                float pickedProb = 1f;
+                for (int b = 0; b < BotLearnedValueModel.StratOut; b++)
+                {
+                    if (!bucketHasGoal6[b]) continue;
+                    float pB = Mathf.Exp(stratDelta6[b] / temp - maxLogit) / Mathf.Max(1e-6f, sumExp);
+                    cdf += pB;
+                    if (u <= cdf)
+                    {
+                        picked = b;
+                        pickedProb = pB;
+                        break;
+                    }
+                    picked = b;
+                    pickedProb = pB;
+                }
+                best = bucketBestGoal6[picked];
+                chosenLogProb = Mathf.Log(Mathf.Max(1e-6f, pickedProb));
+            }
+
             // Persist commitment unless outscored by margin or goal target disappeared
-            if (hasInitialGoal && !best.isEmergency && best.goal != CurrentGoal && hasCurrentGoalLive)
+            if (hasInitialGoal && !best.isEmergency && best.goal != CurrentGoal && hasCurrentGoalLive &&
+                (policyConfig == null || policyConfig.ppoExplorationTemp <= 0f))
             {
                 float reqMargin = CommitAge < p.minCommitSeconds ? p.goalSwitchMargin * 1.45f : p.goalSwitchMargin;
                 if (best.score < currentGoalLive.score + reqMargin)
@@ -582,6 +648,10 @@ namespace Moba.LaneSlice
                     CurrentLaneId = currentGoalLive.laneId;
                     CurrentTargetId = currentGoalLive.targetId;
                     SetSoftTeamClaim(comms, currentGoalLive, self.id, view.MatchTime);
+                    if (trajSink != null)
+                    {
+                        RecordMacroTrajectorySample(trajSink, match, view, self, role, stratFeatures14, validBucketMask, MapGoalToBucket(currentGoalLive.goal), 0f);
+                    }
                     return currentGoalLive;
                 }
             }
@@ -593,6 +663,10 @@ namespace Moba.LaneSlice
                     : $"Outscored(+{(best.score - currentGoalLive.score):0.00} {best.goal}>{CurrentGoal})");
             BotGoalDecision finalDec = CommitResult(best.goal, best.score, best.targetPos, best.laneId, best.targetId, best.isEmergency, switchReason);
             SetSoftTeamClaim(comms, finalDec, self.id, view.MatchTime);
+            if (trajSink != null)
+            {
+                RecordMacroTrajectorySample(trajSink, match, view, self, role, stratFeatures14, validBucketMask, MapGoalToBucket(finalDec.goal), chosenLogProb);
+            }
             return finalDec;
         }
 
@@ -1377,7 +1451,7 @@ namespace Moba.LaneSlice
             }
         }
 
-        private static void BuildStrategicFeatures(
+        public static void BuildStrategicFeatures(
             TeamPerceptionView view, HeroSnap self, Vector2 selfPos, Vector2 homeLanePoint,
             int nearbyAllies, int nearbyEnemies, HeroSnap nearestEnemy, BotTowerView threatenedStruct,
             BotPolicyParams p, float[] out14)
@@ -1411,6 +1485,94 @@ namespace Moba.LaneSlice
             out14[11] = objUrg;
             out14[12] = threatenedStruct != null ? (threatenedStruct.structureKind == LaneStructureKind.Core ? 1f : 0.6f) : 0f;
             out14[13] = view.JungleUnlocked ? 1f : -1f;
+        }
+
+        public static int MapGoalToBucket(BotMacroGoalKind kind)
+        {
+            switch (kind)
+            {
+                case BotMacroGoalKind.Farm:
+                case BotMacroGoalKind.Freeze:
+                case BotMacroGoalKind.SlowPush:
+                    return 0;
+                case BotMacroGoalKind.Trade:
+                case BotMacroGoalKind.Gank:
+                case BotMacroGoalKind.Countergank:
+                case BotMacroGoalKind.Roam:
+                case BotMacroGoalKind.Invade:
+                    return 1;
+                case BotMacroGoalKind.Push:
+                case BotMacroGoalKind.Siege:
+                    return 2;
+                case BotMacroGoalKind.Defend:
+                case BotMacroGoalKind.ProtectAlly:
+                case BotMacroGoalKind.Regroup:
+                    return 3;
+                case BotMacroGoalKind.ContestObjective:
+                    return 4;
+                default:
+                    return 5;
+            }
+        }
+
+        private static void RecordMacroTrajectorySample(
+            BotTrajectorySink sink, LaneMatch match, TeamPerceptionView view, HeroSnap self, BotRole role,
+            float[] stratFeatures14, byte validMask, int chosenBucket, float chosenLogProb)
+        {
+            if (sink == null || (!sink.TrackBothTeams && sink.TrackedTeam != view.Team)) return;
+
+            int allyKills = 0, allyGold = 0, allyAlive = 0;
+            for (int i = 0; i < view.Allies.Count; i++)
+            {
+                HeroSnap a = view.Allies[i];
+                allyKills += a.kills;
+                allyGold += a.gold;
+                if (a.phase != LanePhase.Dead) allyAlive++;
+            }
+
+            int allyTowers = 0, enemyTowers = 0;
+            for (int i = 0; i < view.Towers.Count; i++)
+            {
+                BotTowerView tw = view.Towers[i];
+                if (!tw.alive) continue;
+                if (tw.team == view.Team) allyTowers++;
+                else enemyTowers++;
+            }
+
+            int teamObjs = view.Team == LaneTeam.Blue
+                ? (match != null ? match.BlueProsperityCaptures + match.BlueSiegeCaptures : 0)
+                : (match != null ? match.RedProsperityCaptures + match.RedSiegeCaptures : 0);
+
+            var f14Copy = new float[BotLearnedValueModel.StratIn];
+            Array.Copy(stratFeatures14, f14Copy, BotLearnedValueModel.StratIn);
+
+            var ctx6 = new float[6];
+            ctx6[0] = Mathf.Clamp((allyGold - 3000f) / 6000f, -1f, 2f);
+            ctx6[1] = Mathf.Clamp((allyKills - view.Allies.Count * 2f) / 20f, -1f, 2f);
+            ctx6[2] = (allyTowers - enemyTowers) / 11f;
+            ctx6[3] = Mathf.Clamp01(teamObjs / 4f);
+            ctx6[4] = Mathf.Clamp01(allyAlive / 6f);
+            ctx6[5] = Mathf.Clamp01(view.MatchTime / 2700f);
+
+            sink.MacroSamples.Add(new BotMacroDecisionSample
+            {
+                matchTime = view.MatchTime,
+                actorHeroId = self.id,
+                team = view.Team,
+                role = role,
+                features14 = f14Copy,
+                teamCtx6 = ctx6,
+                validBucketMask = validMask,
+                chosenBucket = chosenBucket,
+                chosenLogProb = chosenLogProb,
+                teamGold = allyGold,
+                teamKills = allyKills,
+                ownDeaths = self.deaths,
+                enemyTowersAlive = enemyTowers,
+                allyTowersAlive = allyTowers,
+                teamObjectives = teamObjs,
+                selfXp = self.xp,
+            });
         }
 
         private static float GetLearnedDeltaForGoal(BotMacroGoalKind kind, float[] d6)

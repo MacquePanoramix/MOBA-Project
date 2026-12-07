@@ -739,7 +739,7 @@ namespace MobaSimCli
             return finalStats;
         }
 
-        private static ArenaEvalStats AggregateArenaStats(
+        internal static ArenaEvalStats AggregateArenaStats(
             string label,
             string blueName,
             string redName,

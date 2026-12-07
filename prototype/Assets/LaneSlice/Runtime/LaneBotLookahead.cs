@@ -291,6 +291,27 @@ namespace Moba.LaneSlice
                 scratch.lastExpectedDamageDealt = bestExpectedDmg;
             }
 
+            BotTrajectorySink trajSink = policyConfig != null ? policyConfig.GetTrajectorySink() : null;
+            if (trajSink != null && scratch != null && (view.Tick % 15) == 0 &&
+                (trajSink.TrackBothTeams || trajSink.TrackedTeam == view.Team))
+            {
+                BuildTacticalFeatures(self, enemy, enemyDist, hereDanger, incomingAllyPower, nearbyEnemyThreat, view.MatchTime, scratch.tacFeat12);
+                var f12Copy = new float[BotLearnedValueModel.TacIn];
+                Array.Copy(scratch.tacFeat12, f12Copy, BotLearnedValueModel.TacIn);
+                trajSink.TacticalSamples.Add(new BotTacticalDecisionSample
+                {
+                    matchTime = view.MatchTime,
+                    actorHeroId = self.id,
+                    team = view.Team,
+                    features12 = f12Copy,
+                    selfHpPct = hpPct,
+                    enemyHpPct = eHpPct,
+                    enemyActorId = enemy.id,
+                    predScore = bestVal > float.MinValue * 0.5f ? bestVal : 0f,
+                    expectedDmg = bestExpectedDmg,
+                });
+            }
+
             long t1 = Stopwatch.GetTimestamp();
             elapsedMs = (float)((t1 - t0) * 1000.0 / Stopwatch.Frequency);
 
@@ -1444,7 +1465,7 @@ namespace Moba.LaneSlice
             }
         }
 
-        private static void BuildTacticalFeatures(
+        public static void BuildTacticalFeatures(
             HeroSnap self, HeroSnap enemy, float dist, float danger,
             float allyPow, float enemyThreat, float matchTime, float[] out12)
         {

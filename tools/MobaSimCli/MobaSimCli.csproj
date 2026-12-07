@@ -18,6 +18,7 @@
   <ItemGroup>
     <Compile Include="UnityShim.cs" />
     <Compile Include="BotOptimizer.cs" />
+    <Compile Include="SpecialistTeachers.cs" />
     <Compile Include="Program.cs" />
 
     <!-- Exact MovementLab pure simulation types -->
@@ -29,6 +30,7 @@
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBalanceProfile.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBattlefieldGeometryValidator.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBot.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotAdaptiveShop.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotBuilds.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotComms.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotDifficulty.cs" />
@@ -37,6 +39,7 @@
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotMechanics.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotPerception.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotPolicy.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotStrategicPlanner.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotTactics.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotTypes.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBotV060.cs" />

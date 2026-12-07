@@ -14,17 +14,22 @@ namespace Moba.LaneSlice
 
     public sealed class BotLookaheadScratch
     {
+        public const int BeamCapacity = 16;
         public readonly float[] tacFeat12 = new float[BotLearnedValueModel.TacIn];
         public readonly float[] tacHid10 = new float[BotLearnedValueModel.TacHid];
         public readonly Vector2[] candMoves = new Vector2[10];
+        public readonly int[] beamPlanIdx = new int[BeamCapacity];
+        public readonly float[] beamScores = new float[BeamCapacity];
+        public float lastExpectedDamageDealt;
     }
 
     /// <summary>
-    /// Bounded short-horizon (1.2s–2.4s) forward tactical lookahead planner for BotBrainKind.V060.
+    /// Bounded multi-stage (1.2s–3.0s) forward beam lookahead planner for BotBrainKind.V060.
     /// Simulates legal action sequences across combat rules (damage mitigation, AS, cooldowns,
     /// windups, mana, CC, Ogre W displacement direction, Swordsman Hit-2 + R execute,
-    /// Laser chains/stacks, All-Passive Awakening, and Bomb Planter delayed bombs) against
-    /// three plausible FoW-legal enemy responses (Commit, Retreat, Sidestep).
+    /// Laser chains/stacks, All-Passive Awakening commit, and Bomb Planter delayed bombs
+    /// over an extended 6.5s valuation horizon) against up to five FoW-legal enemy responses
+    /// (Commit, Retreat, Sidestep, DefensiveHold, AllyReinforce).
     /// Zero heap allocations per call and 100% thread-safe.
     /// </summary>
     public static class LaneBotLookahead
@@ -41,6 +46,9 @@ namespace Moba.LaneSlice
             MultiTargetOrBridgeAoe = 7,
             CastSkillshotLead = 8,
             LastHitCSOpportunity = 9,
+            BombPrepAndTrap = 10,
+            BombWallJumpEscapeOrFlank = 11,
+            AllPassiveAwakenCommit = 12,
         }
 
         private struct SimState
@@ -124,12 +132,17 @@ namespace Moba.LaneSlice
                 return false;
             }
 
+            bool expanded = policyConfig == null || policyConfig.enableExpandedLookahead;
+
             // Horizon & plan count scaled legally by Difficulty (zero cheating)
-            int horizonSteps = skill.tier == BotDifficulty.Expert ? 8
-                : (skill.tier == BotDifficulty.Advanced ? 6 : 4);
+            int horizonSteps = expanded
+                ? (skill.tier == BotDifficulty.Expert ? 8 : (skill.tier == BotDifficulty.Advanced ? 6 : 4))
+                : (skill.tier == BotDifficulty.Expert ? 8 : (skill.tier == BotDifficulty.Advanced ? 6 : 4));
             const float StepDt = 0.30f;
-            int maxPlans = skill.tier == BotDifficulty.Expert ? 10
-                : (skill.tier == BotDifficulty.Advanced ? 7 : 5);
+            int totalPlans = expanded ? 13 : 10;
+            int maxPlans = expanded
+                ? (skill.tier == BotDifficulty.Expert ? 13 : (skill.tier == BotDifficulty.Advanced ? 10 : 6))
+                : (skill.tier == BotDifficulty.Expert ? 10 : (skill.tier == BotDifficulty.Advanced ? 7 : 5));
 
             float hpPct = self.maxHp > 0f ? self.hp / self.maxHp : 1f;
             float eHpPct = enemy.maxHp > 0f ? enemy.hp / enemy.maxHp : 1f;
@@ -143,6 +156,15 @@ namespace Moba.LaneSlice
             HeroSnap safeAlly = FindNearestHealthyAlly(view, self, selfPos, 18f);
             float incomingAllyPower = CountNearbyAlliesPower(view, self, selfPos, 11.5f);
             float nearbyEnemyThreat = CountNearbyEnemyThreat(view, selfPos, 11.5f);
+            bool hasKnownReinforcement = expanded && HasKnownEnemyReinforcementNear(memory, enemy.id, enemyPos, view.MatchTime, 16f);
+
+            float bomb35Dmg = 0f, bomb65Dmg = 0f;
+            Vector2 nearestOwnedBombPos = enemyPos;
+            bool hasOwnedBombNear = false;
+            if (expanded && self.heroId == LaneHeroId.BombPlanter)
+            {
+                EvaluateExtendedBombOutlook(view, self, enemy, enemyPos, out bomb35Dmg, out bomb65Dmg, out nearestOwnedBombPos, out hasOwnedBombNear);
+            }
 
             // Learned value baseline correction if enabled (computed once for current FoW state)
             float learnedStateBias = 0f;
@@ -156,45 +178,128 @@ namespace Moba.LaneSlice
 
             PlanKind chosenPlan = PlanKind.AttackAndOrbWalk;
             float bestVal = float.MinValue;
+            float bestExpectedDmg = 0f;
             BotTacticalOutput chosenCmd = default;
 
-            int evaluated = 0;
-            for (int planIdx = 0; planIdx < 10 && evaluated < maxPlans; planIdx++)
+            if (!expanded || scratch == null || horizonSteps < 6)
             {
-                PlanKind kind = (PlanKind)planIdx;
-                if (!IsPlanApplicable(match, view, self, enemy, enemyTower, selfPos, enemyPos, enemyDist, hereDanger, hasDodge, safeAlly, lastHit, suppressLastHits, kind))
+                int evaluated = 0;
+                for (int planIdx = 0; planIdx < totalPlans && evaluated < maxPlans; planIdx++)
                 {
-                    continue;
+                    PlanKind kind = (PlanKind)planIdx;
+                    if (!IsPlanApplicable(match, view, self, enemy, enemyTower, selfPos, enemyPos, enemyDist, hereDanger, hasDodge, safeAlly, lastHit, suppressLastHits, bomb65Dmg, kind))
+                    {
+                        continue;
+                    }
+                    evaluated++;
+
+                    float r0 = SimulatePlan(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
+                        kind, 0, horizonSteps, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias, bomb35Dmg, bomb65Dmg, nearestOwnedBombPos, hasOwnedBombNear, out float dmg0);
+                    float r1 = SimulatePlan(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
+                        kind, 1, horizonSteps, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias, bomb35Dmg, bomb65Dmg, nearestOwnedBombPos, hasOwnedBombNear, out float dmg1);
+                    float r2 = SimulatePlan(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
+                        kind, 2, horizonSteps, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias, bomb35Dmg, bomb65Dmg, nearestOwnedBombPos, hasOwnedBombNear, out float dmg2);
+
+                    float minResp = Mathf.Min(r0, Mathf.Min(r1, r2));
+                    float meanResp = (r0 + r1 + r2) / 3f;
+                    float score = 0.45f * minResp + 0.55f * meanResp;
+
+                    if (score > bestVal &&
+                        TryMaterializeFirstAction(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
+                            kind, refStance, skill, allowDive, advanceFallback, nearestOwnedBombPos, hasOwnedBombNear, out BotTacticalOutput cmd))
+                    {
+                        bestVal = score;
+                        bestExpectedDmg = (dmg0 + dmg1 + dmg2) / 3f;
+                        chosenPlan = kind;
+                        chosenCmd = cmd;
+                    }
                 }
-                evaluated++;
-
-                float r0 = SimulatePlan(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
-                    kind, 0, horizonSteps, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias);
-                float r1 = SimulatePlan(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
-                    kind, 1, horizonSteps, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias);
-                float r2 = SimulatePlan(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
-                    kind, 2, horizonSteps, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias);
-
-                float minResp = Mathf.Min(r0, Mathf.Min(r1, r2));
-                float meanResp = (r0 + r1 + r2) / 3f;
-                float score = 0.45f * minResp + 0.55f * meanResp;
-
-                if (score > bestVal &&
-                    TryMaterializeFirstAction(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
-                        kind, refStance, skill, allowDive, advanceFallback, out BotTacticalOutput cmd))
+            }
+            else
+            {
+                // Stage 2C Bounded 2-Stage Beam Search:
+                // Phase 1 evaluates opening 2 steps (0.6s) against 2 core responses (Commit/Retreat) and retains top 3 beam survivors;
+                // Phase 2 expands survivors over full 1.8s–2.4s horizon + 4 responses (including AllyReinforce / DefensiveHold).
+                int beamWidth = 3;
+                int beamCount = 0;
+                int evaluated = 0;
+                for (int planIdx = 0; planIdx < totalPlans && evaluated < maxPlans; planIdx++)
                 {
-                    bestVal = score;
-                    chosenPlan = kind;
-                    chosenCmd = cmd;
+                    PlanKind kind = (PlanKind)planIdx;
+                    if (!IsPlanApplicable(match, view, self, enemy, enemyTower, selfPos, enemyPos, enemyDist, hereDanger, hasDodge, safeAlly, lastHit, suppressLastHits, bomb65Dmg, kind))
+                    {
+                        continue;
+                    }
+                    evaluated++;
+
+                    float s0 = SimulatePlan(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
+                        kind, 0, 2, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias, bomb35Dmg, bomb65Dmg, nearestOwnedBombPos, hasOwnedBombNear, out _);
+                    float s1 = SimulatePlan(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
+                        kind, 1, 2, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias, bomb35Dmg, bomb65Dmg, nearestOwnedBombPos, hasOwnedBombNear, out _);
+                    float beamSc = 0.40f * Mathf.Min(s0, s1) + 0.60f * (0.5f * (s0 + s1));
+
+                    int insertAt = beamCount < beamWidth ? beamCount : beamWidth - 1;
+                    if (beamCount < beamWidth || beamSc > scratch.beamScores[insertAt])
+                    {
+                        if (beamCount < beamWidth) beamCount++;
+                        int k = beamCount - 1;
+                        while (k > 0 && scratch.beamScores[k - 1] < beamSc)
+                        {
+                            scratch.beamScores[k] = scratch.beamScores[k - 1];
+                            scratch.beamPlanIdx[k] = scratch.beamPlanIdx[k - 1];
+                            k--;
+                        }
+                        scratch.beamScores[k] = beamSc;
+                        scratch.beamPlanIdx[k] = planIdx;
+                    }
                 }
+
+                bool useReinforceMode = hasKnownReinforcement && nearbyEnemyThreat >= incomingAllyPower;
+                int respModes = skill.tier >= BotDifficulty.Advanced ? 4 : 3;
+                for (int bi = 0; bi < beamCount; bi++)
+                {
+                    PlanKind kind = (PlanKind)scratch.beamPlanIdx[bi];
+                    float sumScore = 0f;
+                    float minScore = float.MaxValue;
+                    float sumDmg = 0f;
+                    for (int rm = 0; rm < respModes; rm++)
+                    {
+                        int actualMode = (rm == 3 && useReinforceMode) ? 4 : rm;
+                        float rs = SimulatePlan(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
+                            kind, actualMode, horizonSteps, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias, bomb35Dmg, bomb65Dmg, nearestOwnedBombPos, hasOwnedBombNear, out float rDmg);
+                        sumScore += rs;
+                        sumDmg += rDmg;
+                        if (rs < minScore) minScore = rs;
+                    }
+                    float meanScore = sumScore / respModes;
+                    float finalScore = 0.42f * minScore + 0.58f * meanScore;
+
+                    if (finalScore > bestVal &&
+                        TryMaterializeFirstAction(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
+                            kind, refStance, skill, allowDive, advanceFallback, nearestOwnedBombPos, hasOwnedBombNear, out BotTacticalOutput cmd))
+                    {
+                        bestVal = finalScore;
+                        bestExpectedDmg = sumDmg / respModes;
+                        chosenPlan = kind;
+                        chosenCmd = cmd;
+                    }
+                }
+            }
+
+            if (scratch != null)
+            {
+                scratch.lastExpectedDamageDealt = bestExpectedDmg;
             }
 
             long t1 = Stopwatch.GetTimestamp();
             elapsedMs = (float)((t1 - t0) * 1000.0 / Stopwatch.Frequency);
 
             // Never allow Lookahead to force a non-emergency retreat while healthy or winning close duel
-            bool isRetreatChoice = chosenPlan == PlanKind.DisengageToFountain || chosenPlan == PlanKind.PeelOrDisengageToAlly;
-            float pendingB = self.heroId == LaneHeroId.BombPlanter ? LaneBotTactics.ComputePendingBombDamageOn(view, self.id, enemy) : 0f;
+            bool isRetreatChoice = chosenPlan == PlanKind.DisengageToFountain ||
+                chosenPlan == PlanKind.PeelOrDisengageToAlly ||
+                chosenPlan == PlanKind.BombWallJumpEscapeOrFlank;
+            float pendingB = self.heroId == LaneHeroId.BombPlanter
+                ? Mathf.Max(bomb65Dmg, LaneBotTactics.ComputePendingBombDamageOn(view, self.id, enemy)) : 0f;
             if (isRetreatChoice && !(hpPct < 0.32f && eHpPct > hpPct + 0.12f) && hereDanger < 1.55f && pendingB < enemy.hp * 0.90f)
             {
                 return false;
@@ -208,6 +313,7 @@ namespace Moba.LaneSlice
                 {
                     case PlanKind.HeroPrimaryCombo:
                     case PlanKind.HeroBurstOrExecute:
+                    case PlanKind.AllPassiveAwakenCommit:
                         directive = BotLookaheadDirective.CommitCombo;
                         plannedStance = BotFightStance.AllInCommit;
                         bestOutput = chosenCmd;
@@ -230,9 +336,11 @@ namespace Moba.LaneSlice
 
                     default:
                         // Specialized direct tactical orders: DodgeThenPunish, LastHitCSOpportunity,
-                        // MultiTargetOrBridgeAoe, PeelOrDisengageToAlly, DisengageToFountain
+                        // MultiTargetOrBridgeAoe, PeelOrDisengageToAlly, DisengageToFountain, BombPrepAndTrap, BombWallJumpEscapeOrFlank
                         directive = BotLookaheadDirective.DirectOrder;
-                        plannedStance = (chosenPlan == PlanKind.DisengageToFountain || chosenPlan == PlanKind.PeelOrDisengageToAlly)
+                        plannedStance = (chosenPlan == PlanKind.DisengageToFountain ||
+                                         chosenPlan == PlanKind.PeelOrDisengageToAlly ||
+                                         chosenPlan == PlanKind.BombWallJumpEscapeOrFlank)
                             ? BotFightStance.Disengage
                             : refStance;
                         bestOutput = chosenCmd;
@@ -245,12 +353,12 @@ namespace Moba.LaneSlice
         private static bool IsPlanApplicable(
             LaneMatch match, TeamPerceptionView view, HeroSnap self, HeroSnap enemy, BotTowerView enemyTower,
             Vector2 selfPos, Vector2 enemyPos, float enemyDist, float hereDanger, bool hasDodge, HeroSnap safeAlly,
-            BotLastHitResult lastHit, bool suppressLastHits, PlanKind kind)
+            BotLastHitResult lastHit, bool suppressLastHits, float bomb65Dmg, PlanKind kind)
         {
             float hpPctNow = self.maxHp > 0f ? self.hp / self.maxHp : 1f;
             float eHpPctNow = enemy.maxHp > 0f ? enemy.hp / enemy.maxHp : 1f;
             float pendingBombsNow = self.heroId == LaneHeroId.BombPlanter
-                ? LaneBotTactics.ComputePendingBombDamageOn(view, self.id, enemy) : 0f;
+                ? Mathf.Max(bomb65Dmg, LaneBotTactics.ComputePendingBombDamageOn(view, self.id, enemy)) : 0f;
             switch (kind)
             {
                 case PlanKind.AttackAndOrbWalk:
@@ -283,6 +391,15 @@ namespace Moba.LaneSlice
                            self.rankQ > 0 && self.cdQ <= 0f && self.mana >= self.costQ && enemyDist <= 7.8f;
                 case PlanKind.LastHitCSOpportunity:
                     return !suppressLastHits && lastHit.action == BotLastHitAction.AttackNow && lastHit.target != null;
+                case PlanKind.BombPrepAndTrap:
+                    return self.heroId == LaneHeroId.BombPlanter && enemyDist <= 8.5f &&
+                           (self.activeOwnedBombCount >= 1 || (self.rankQ > 0 && self.cdQ <= 0f) || (self.rankE > 0 && self.cdE <= 0f));
+                case PlanKind.BombWallJumpEscapeOrFlank:
+                    return self.heroId == LaneHeroId.BombPlanter && !self.bombWActive && self.rankW > 0 && self.cdW <= 0f &&
+                           match.Map.NavGrid != null && (hpPctNow < 0.68f || hereDanger >= 0.90f || pendingBombsNow >= enemy.hp * 0.85f);
+                case PlanKind.AllPassiveAwakenCommit:
+                    return self.heroId == LaneHeroId.AllPassive && hpPctNow > 0.36f && enemyDist <= 9.5f &&
+                           (self.passiveAwakened || self.passiveRBuffTimer > 0.4f || self.passiveQBuffTimer > 0f || self.passiveWBuffTimer > 0f || self.passiveEBuffTimer > 0f);
                 default:
                     return false;
             }
@@ -293,7 +410,8 @@ namespace Moba.LaneSlice
             BotTowerView enemyTower, Vector2 selfPos, Vector2 enemyPos, Vector2 dodgeDest, HeroSnap safeAlly,
             BotLastHitResult lastHit, PlanKind kind, int enemyRespMode, int steps, float dt,
             BotPolicyParams p, BotSkillProfile skill, BotPersonality personality, bool allowDive,
-            float allyPower, float enemyThreatMult, float learnedBias)
+            float allyPower, float enemyThreatMult, float learnedBias,
+            float bomb35Dmg, float bomb65Dmg, Vector2 nearestOwnedBombPos, bool hasOwnedBombNear, out float totalDmgDealt)
         {
             SimState s = new SimState
             {
@@ -586,12 +704,77 @@ namespace Moba.LaneSlice
                         }
                         break;
                     }
+
+                    case PlanKind.BombPrepAndTrap:
+                    {
+                        if (dist > selfRange + 0.6f)
+                        {
+                            s.selfPos = StepMoveToward(s.selfPos, s.enemyPos, selfMoveSpd * dt);
+                        }
+                        if (step == 0 && s.selfCdE <= 0f && self.rankE > 0 && s.selfMana >= self.costE &&
+                            (bomb35Dmg > 0f || bomb65Dmg > 0f))
+                        {
+                            float ampGain = (bomb35Dmg + bomb65Dmg * 0.55f) * 0.18f;
+                            s.pendingBombDmg += ampGain;
+                            s.dmgDealt += ampGain * 0.85f;
+                            s.selfMana -= self.costE;
+                            s.manaSpent += self.costE;
+                            s.selfCdE = 14f;
+                            peelMitigated = true;
+                        }
+                        else if (s.selfCdQ <= 0f && self.rankQ > 0 && s.selfMana >= self.costQ && dist <= match.Tuning.bombQCastRange + 0.4f)
+                        {
+                            float qDmg = EstimateSkillDmg(match, self, LaneAbilitySlot.Q, enemyMit);
+                            s.dmgDealt += qDmg;
+                            s.enemyHp -= qDmg;
+                            if (hasOwnedBombNear) s.dmgDealt += 28f; // Knock target into active bomb trap radius
+                            s.ccApplied += 0.55f;
+                            s.selfMana -= self.costQ;
+                            s.manaSpent += self.costQ;
+                            s.selfCdQ = 8.5f;
+                        }
+                        else if (dist <= selfRange + 0.25f && step % 2 == 0)
+                        {
+                            float bombDmg = match.Tuning.bombDamageFormula.Evaluate(1, self.attackDamage) * (100f / (100f + Mathf.Max(0f, enemy.armor)));
+                            s.pendingBombDmg += bombDmg;
+                            s.dmgDealt += bombDmg * 0.62f;
+                        }
+                        break;
+                    }
+
+                    case PlanKind.BombWallJumpEscapeOrFlank:
+                    {
+                        Vector2 escapeGoal = (view.OwnFountainPos - s.selfPos).sqrMagnitude > 0.01f
+                            ? s.selfPos + (view.OwnFountainPos - s.selfPos).normalized * 6.5f
+                            : view.OwnFountainPos;
+                        s.selfPos = StepMoveToward(s.selfPos, escapeGoal, selfMoveSpd * 1.45f * dt);
+                        s.dodgedDanger = true;
+                        peelMitigated = true;
+                        break;
+                    }
+
+                    case PlanKind.AllPassiveAwakenCommit:
+                    {
+                        if (dist > selfRange - 0.1f)
+                        {
+                            s.selfPos = StepMoveToward(s.selfPos, s.enemyPos, selfMoveSpd * 1.15f * dt);
+                        }
+                        else
+                        {
+                            float awakenMult = (self.passiveAwakened || self.passiveRBuffTimer > 0.4f) ? 1.32f : 1.12f;
+                            float d = selfDpsBasic * awakenMult * dt;
+                            s.dmgDealt += d;
+                            s.enemyHp -= d;
+                        }
+                        break;
+                    }
                 }
 
                 // Allied follow-up focus damage in skirmishes/teamfights when committing offensively
                 bool isOffensivePlan = kind == PlanKind.AttackAndOrbWalk || kind == PlanKind.HeroPrimaryCombo ||
                                        kind == PlanKind.HeroBurstOrExecute || kind == PlanKind.MultiTargetOrBridgeAoe ||
-                                       kind == PlanKind.CastSkillshotLead;
+                                       kind == PlanKind.CastSkillshotLead || kind == PlanKind.BombPrepAndTrap ||
+                                       kind == PlanKind.AllPassiveAwakenCommit;
                 if (isOffensivePlan && allyPower > 1.05f && s.enemyHp > 0f && dist <= Mathf.Max(selfRange + 2.5f, 6.5f))
                 {
                     float allyFollowUp = (allyPower - 1f) * (s.enemyStun > 0f ? 0.36f : 0.20f) * Mathf.Max(selfDpsBasic, 40f + self.level * 5f) * dt;
@@ -599,7 +782,7 @@ namespace Moba.LaneSlice
                     s.dmgDealt += allyFollowUp * 0.65f;
                 }
 
-                // B. Enemy response simulation (0=Commit, 1=Retreat, 2=Sidestep)
+                // B. Enemy response simulation (0=Commit, 1=Retreat, 2=Sidestep, 3=DefensiveHold, 4=AllyReinforce)
                 if (s.enemyStun <= 0f && s.enemyHp > 0f)
                 {
                     float peelScale = (peelMitigated && step < 2) ? 0.45f : 1.0f;
@@ -625,7 +808,7 @@ namespace Moba.LaneSlice
                             s.selfHp -= inc;
                         }
                     }
-                    else
+                    else if (enemyRespMode == 2)
                     {
                         Vector2 dir = (s.selfPos - s.enemyPos).sqrMagnitude > 0.01f ? (s.selfPos - s.enemyPos).normalized : Vector2.right;
                         Vector2 perp = new Vector2(-dir.y, dir.x);
@@ -633,6 +816,30 @@ namespace Moba.LaneSlice
                         if (Vector2.Distance(s.selfPos, s.enemyPos) <= enemyRange)
                         {
                             float inc = enemyEstDps * dt * 0.65f * peelScale;
+                            s.dmgTaken += inc;
+                            s.selfHp -= inc;
+                        }
+                    }
+                    else if (enemyRespMode == 3) // DefensiveHold: enemy spaces safely and trades conservatively
+                    {
+                        Vector2 away = (s.enemyPos - s.selfPos).sqrMagnitude > 0.01f ? (s.enemyPos - s.selfPos).normalized : Vector2.right;
+                        s.enemyPos = StepMoveToward(s.enemyPos, s.enemyPos + away * 2.0f, enemyMoveSpd * 0.7f * dt);
+                        if (Vector2.Distance(s.selfPos, s.enemyPos) <= enemyRange)
+                        {
+                            float inc = enemyEstDps * dt * 0.55f * peelScale;
+                            s.dmgTaken += inc;
+                            s.selfHp -= inc;
+                        }
+                    }
+                    else // AllyReinforce (mode 4): enemy stalls 0.6s then presses with allied reinforcement
+                    {
+                        float dNow = Vector2.Distance(s.selfPos, s.enemyPos);
+                        if (dNow > enemyRange) s.enemyPos = StepMoveToward(s.enemyPos, s.selfPos, enemyMoveSpd * dt);
+                        float reinfMult = step >= 2 ? 1.22f : 0.80f;
+                        if (Vector2.Distance(s.selfPos, s.enemyPos) <= enemyRange + 1.2f)
+                        {
+                            float inc = enemyEstDps * dt * reinfMult * peelScale;
+                            if (s.dodgedDanger && step < 2) inc *= 0.30f;
                             s.dmgTaken += inc;
                             s.selfHp -= inc;
                         }
@@ -649,16 +856,22 @@ namespace Moba.LaneSlice
                 }
             }
 
+            // Extended Bomb Planter delayed-fuse valuation (up to 6.5s horizon)
+            float extendedBombPayoff = (bomb35Dmg * 0.65f + Mathf.Max(0f, bomb65Dmg - bomb35Dmg) * 0.42f);
+            float effectiveBombKill = s.pendingBombDmg + bomb65Dmg * 0.75f;
+            totalDmgDealt = s.dmgDealt + (kind == PlanKind.BombPrepAndTrap ? extendedBombPayoff * 0.45f : 0f);
+
             // Terminal score combining damage, survival, position, resources, CC, CS, and learned adjustment
-            float dmgNorm = s.dmgDealt / s.enemyMaxHp;
+            float dmgNorm = (s.dmgDealt + extendedBombPayoff * 0.35f) / s.enemyMaxHp;
             float takenNorm = s.dmgTaken / s.selfMaxHp;
-            float killBonus = s.enemyHp <= 0f ? 2.15f : (s.pendingBombDmg >= s.enemyHp * 0.92f ? 1.50f : 0f);
+            float killBonus = s.enemyHp <= 0f ? 2.15f : (effectiveBombKill >= s.enemyHp * 0.92f ? 1.50f : 0f);
             float deathPenalty = s.selfHp <= 0f ? 3.10f : 0f;
 
             // Balanced fighting presence bonus when healthy so healthy heroes trade/combo/pursue instead of running to Fountain at 100% HP!
             float fightPresenceBonus = 0f;
-            bool isRetreatPlan = kind == PlanKind.DisengageToFountain || kind == PlanKind.PeelOrDisengageToAlly;
-            bool shouldRetreatSafety = selfHpPctNow < 0.36f || s.selfHp <= s.selfMaxHp * 0.18f || s.pendingBombDmg >= enemy.hp * 0.90f;
+            bool isRetreatPlan = kind == PlanKind.DisengageToFountain || kind == PlanKind.PeelOrDisengageToAlly ||
+                kind == PlanKind.BombWallJumpEscapeOrFlank;
+            bool shouldRetreatSafety = selfHpPctNow < 0.36f || s.selfHp <= s.selfMaxHp * 0.18f || effectiveBombKill >= enemy.hp * 0.90f;
             if (!isRetreatPlan && selfHpPctNow >= 0.42f && s.dmgDealt > 10f)
             {
                 fightPresenceBonus += 0.32f;
@@ -722,7 +935,7 @@ namespace Moba.LaneSlice
             LaneMatch match, TeamPerceptionView view, BotMemory memory, HeroSnap self, HeroSnap enemy,
             BotTowerView enemyTower, Vector2 selfPos, Vector2 enemyPos, Vector2 dodgeDest, HeroSnap safeAlly,
             BotLastHitResult lastHit, PlanKind kind, BotFightStance stance, BotSkillProfile skill,
-            bool allowDive, Vector2 advanceFallback, out BotTacticalOutput cmd)
+            bool allowDive, Vector2 advanceFallback, Vector2 nearestOwnedBombPos, bool hasOwnedBombNear, out BotTacticalOutput cmd)
         {
             cmd = default;
             float dist = Vector2.Distance(selfPos, enemyPos);
@@ -820,6 +1033,57 @@ namespace Moba.LaneSlice
 
                 case PlanKind.MultiTargetOrBridgeAoe:
                     return MaterializeMultiTarget(match, view, self, enemy, selfPos, enemyPos, dist, stance, skill, enemyUnderUnsafeTower, basicRange, out cmd);
+
+                case PlanKind.BombPrepAndTrap:
+                    if (!enemyUnderUnsafeTower && self.heroId == LaneHeroId.BombPlanter)
+                    {
+                        if (self.rankE > 0 && self.cdE <= 0f && self.mana >= self.costE &&
+                            hasOwnedBombNear && dist > 3.0f && dist <= self.bombERadius - 0.5f)
+                        {
+                            cmd = MakeCast(self.team, self.id, LaneOrderKind.CastE, enemyPos, stance, "LABombEAmp", false);
+                            return true;
+                        }
+                        if (self.rankQ > 0 && self.cdQ <= 0f && self.mana >= self.costQ && dist <= match.Tuning.bombQCastRange + 0.3f)
+                        {
+                            cmd = MakeCast(self.team, self.id, LaneOrderKind.CastQ, hasOwnedBombNear ? nearestOwnedBombPos : enemyPos, stance, "LABombQTrap", false);
+                            return true;
+                        }
+                        if (dist <= basicRange + 0.25f)
+                        {
+                            cmd = MakeAttack(self.team, self.id, LaneOrderKind.AttackHero, enemy.id, enemyPos, stance, "LABombPlant");
+                            return true;
+                        }
+                    }
+                    return false;
+
+                case PlanKind.BombWallJumpEscapeOrFlank:
+                    if (self.heroId == LaneHeroId.BombPlanter && !self.bombWActive && self.rankW > 0 && self.cdW <= 0f &&
+                        match.Map.NavGrid != null)
+                    {
+                        Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f
+                            ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
+                        float maxThick = match.Tuning.bombWMaxThicknessFormula.Evaluate(self.rankW, self.agility);
+                        if (match.Map.NavGrid.TryFindWallJump(selfPos, homeDir, match.Tuning.bombWApproachRange, maxThick,
+                            match.Tuning.bombWCorridorWidth, null, out LaneNavGrid.WallJumpPlan wpPlan))
+                        {
+                            cmd = MakeCast(self.team, self.id, LaneOrderKind.CastW, wpPlan.landingPos, BotFightStance.Disengage, "LABombWWall", false);
+                            return true;
+                        }
+                    }
+                    return false;
+
+                case PlanKind.AllPassiveAwakenCommit:
+                    if (!enemyUnderUnsafeTower && self.heroId == LaneHeroId.AllPassive)
+                    {
+                        if (dist <= basicRange + 0.25f)
+                        {
+                            cmd = MakeAttack(self.team, self.id, LaneOrderKind.AttackHero, enemy.id, enemyPos, BotFightStance.AllInCommit, "LAAwakenPunch");
+                            return true;
+                        }
+                        cmd = MakeMove(self.team, self.id, enemyPos, BotFightStance.AllInCommit, "LAAwakenChase");
+                        return true;
+                    }
+                    return false;
 
                 case PlanKind.AttackAndOrbWalk:
                 default:
@@ -1128,6 +1392,56 @@ namespace Moba.LaneSlice
                 if ((new Vector2(e.x, e.y) - selfPos).sqrMagnitude <= rSq) sum += 1f;
             }
             return Mathf.Max(1f, sum);
+        }
+
+        private static bool HasKnownEnemyReinforcementNear(
+            BotMemory memory, int primaryEnemyId, Vector2 enemyPos, float now, float radius)
+        {
+            if (memory == null) return false;
+            float rSq = radius * radius;
+            foreach (BotEnemyMemory em in memory.AllTrackedEnemies)
+            {
+                if (em.enemyHeroId == primaryEnemyId || !em.alive) continue;
+                if (em.ConfidenceAt(now) < 0.35f) continue;
+                if ((em.lastSeenPos - enemyPos).sqrMagnitude <= rSq) return true;
+            }
+            return false;
+        }
+
+        private static void EvaluateExtendedBombOutlook(
+            TeamPerceptionView view, HeroSnap self, HeroSnap enemy, Vector2 enemyPos,
+            out float bomb35Dmg, out float bomb65Dmg, out Vector2 nearestBombPos, out bool hasBombNear)
+        {
+            bomb35Dmg = 0f;
+            bomb65Dmg = 0f;
+            nearestBombPos = enemyPos;
+            hasBombNear = false;
+            if (view == null || view.AlliedBombs == null) return;
+
+            float bestDist = 4.6f;
+            float enemyMit = 100f / (100f + Mathf.Max(0f, enemy.armor));
+            for (int i = 0; i < view.AlliedBombs.Count; i++)
+            {
+                BombSnap b = view.AlliedBombs[i];
+                if (b.planterHeroId != self.id) continue;
+                Vector2 bp = new Vector2(b.x, b.y);
+                bool carriedOnEnemy = b.carrierHeroId == enemy.id;
+                float dToEnemy = Vector2.Distance(bp, enemyPos);
+                if (carriedOnEnemy || dToEnemy <= Mathf.Max(4.2f, b.radius + 1.4f))
+                {
+                    float raw = b.baseDamage * (1f + Mathf.Max(0f, b.ampBonus)) * enemyMit;
+                    float falloff = carriedOnEnemy ? 1.0f : Mathf.Clamp01(1f - Mathf.Max(0f, dToEnemy - b.radius) / 2.2f);
+                    float eff = raw * falloff;
+                    if (b.timeLeft <= 6.5f) bomb65Dmg += eff;
+                    if (b.timeLeft <= 3.5f) bomb35Dmg += eff;
+                    if (!carriedOnEnemy && dToEnemy < bestDist)
+                    {
+                        bestDist = dToEnemy;
+                        nearestBombPos = bp;
+                        hasBombNear = true;
+                    }
+                }
+            }
         }
 
         private static void BuildTacticalFeatures(

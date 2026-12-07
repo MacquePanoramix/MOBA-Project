@@ -381,6 +381,11 @@ namespace Moba.LaneSlice
         public BotLearnedValueModel learnedModel;
         public bool enableLearnedModel;
         public bool enableLookahead = true;
+        public bool enableAdaptiveShop = true;
+        public bool enableShopExploration = true;
+        public bool enableHierarchicalMacro = true;
+        public bool enableExpandedLookahead = true;
+        public BotSpecialistKind specialistProfile = BotSpecialistKind.None;
 
         public static BotPolicyConfig DefaultV060()
         {
@@ -391,7 +396,84 @@ namespace Moba.LaneSlice
                 learnedModel = null,
                 enableLearnedModel = false,
                 enableLookahead = true,
+                enableAdaptiveShop = true,
+                enableShopExploration = true,
+                enableHierarchicalMacro = true,
+                enableExpandedLookahead = true,
+                specialistProfile = BotSpecialistKind.None,
             };
+        }
+
+        public static BotPolicyConfig CreateStage2Baseline()
+        {
+            BotPolicyConfig cfg = DefaultV060();
+            cfg.label = "V060_Stage2Baseline";
+            cfg.enableAdaptiveShop = false;
+            cfg.enableShopExploration = false;
+            cfg.enableHierarchicalMacro = false;
+            cfg.enableExpandedLookahead = false;
+            cfg.specialistProfile = BotSpecialistKind.None;
+            return cfg;
+        }
+
+        public static BotPolicyConfig CreateSpecialistTeacher(BotSpecialistKind kind)
+        {
+            BotPolicyConfig cfg = DefaultV060();
+            cfg.specialistProfile = kind;
+            cfg.label = $"Teacher_{kind}";
+            BotPolicyParams p = cfg.parameters;
+            switch (kind)
+            {
+                case BotSpecialistKind.LaneFarmer:
+                    p.farmWaveWeight = 1.24f;
+                    p.freezeBonus = 0.08f;
+                    p.pushBonus = 0.14f;
+                    p.tradeWeight = 0.44f;
+                    p.gankWeight = 0.45f;
+                    p.recallGoldThresholdMult = 1.15f;
+                    p.lookaheadDamageWeight = 1.35f;
+                    p.lookaheadSurvivalWeight = 1.15f;
+                    break;
+                case BotSpecialistKind.MacroObjective:
+                    p.objectiveCaptureWeight = 1.55f;
+                    p.objectiveAliveWeight = 1.10f;
+                    p.pingCoopScale = 1.48f;
+                    p.countergankWeight = 1.30f;
+                    p.travelTimePenaltyPerSec = 0.012f;
+                    break;
+                case BotSpecialistKind.TeamfightBrawler:
+                    p.tradeWeight = 0.88f;
+                    p.countergankWeight = 1.30f;
+                    p.supportProtectWeight = 1.12f;
+                    p.allInAdvantageThreshold = 1.12f;
+                    p.shortTradeAdvantageThreshold = 0.84f;
+                    p.lookaheadDamageWeight = 1.85f;
+                    p.lookaheadCcValue = 0.58f;
+                    break;
+                case BotSpecialistKind.SplitPushSiege:
+                    p.pushBonus = 0.30f;
+                    p.siegeStructureWeight = 1.42f;
+                    p.coreFinishUrgency = 1.65f;
+                    p.farmWaveWeight = 1.05f;
+                    p.objectiveCaptureWeight = 0.92f;
+                    break;
+                case BotSpecialistKind.JungleTempo:
+                    p.jungleCampWeight = 1.25f;
+                    p.invadeWeight = 1.05f;
+                    p.gankWeight = 1.18f;
+                    p.objectiveAliveWeight = 0.96f;
+                    p.travelTimePenaltyPerSec = 0.010f;
+                    break;
+                case BotSpecialistKind.DefensiveCounter:
+                    p.defendStructureWeight = 1.35f;
+                    p.supportProtectWeight = 1.20f;
+                    p.lookaheadSurvivalWeight = 1.65f;
+                    p.recallLowHpThreshold = 0.30f;
+                    p.disengageAdvantageThreshold = 0.78f;
+                    break;
+            }
+            p.Clamp();
+            return cfg;
         }
 
         public BotPolicyConfig Clone()
@@ -403,6 +485,11 @@ namespace Moba.LaneSlice
                 learnedModel = learnedModel != null ? learnedModel.Clone() : null,
                 enableLearnedModel = enableLearnedModel,
                 enableLookahead = enableLookahead,
+                enableAdaptiveShop = enableAdaptiveShop,
+                enableShopExploration = enableShopExploration,
+                enableHierarchicalMacro = enableHierarchicalMacro,
+                enableExpandedLookahead = enableExpandedLookahead,
+                specialistProfile = specialistProfile,
             };
         }
     }

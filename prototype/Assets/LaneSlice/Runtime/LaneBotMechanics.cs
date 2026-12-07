@@ -335,13 +335,17 @@ namespace Moba.LaneSlice
                     }
                 }
 
-                // Enemy All-Passive Hero active W magic burning aura awareness
-                if (e.heroId == LaneHeroId.AllPassive && e.passiveWBuffTimer > 0.25f)
+                // Enemy All-Passive Hero active W magic burning aura & Awakening threat awareness
+                if (e.heroId == LaneHeroId.AllPassive && (e.passiveWBuffTimer > 0.25f || e.passiveAwakened))
                 {
-                    float burnRad = e.passiveWActiveRadius > 0.5f ? e.passiveWActiveRadius + 0.5f : 3.4f;
+                    float burnRad = e.passiveWActiveRadius > 0.5f ? e.passiveWActiveRadius + 0.6f : 3.5f;
                     if (dist <= burnRad)
                     {
-                        danger += e.passiveAwakened ? 1.55f : 1.05f;
+                        danger += e.passiveAwakened ? 1.85f : 1.05f;
+                    }
+                    else if (e.passiveAwakened && dist <= 4.6f)
+                    {
+                        danger += 0.90f;
                     }
                 }
             }
@@ -375,12 +379,12 @@ namespace Moba.LaneSlice
             {
                 BombSnap b = view.VisibleEnemyBombs[i];
                 if (b.carrierHeroId == self.id) continue; // carried bomb moves with self
-                if (b.timeLeft <= 2.9f)
+                if (b.timeLeft <= 3.2f)
                 {
                     float dBomb = Vector2.Distance(pt, new Vector2(b.x, b.y));
-                    if (dBomb <= b.radius + 0.55f)
+                    if (dBomb <= b.radius + 0.65f)
                     {
-                        danger += Mathf.Lerp(2.4f, 1.15f, Mathf.Clamp01(b.timeLeft / 2.9f));
+                        danger += Mathf.Lerp(2.7f, 1.15f, Mathf.Clamp01(b.timeLeft / 3.2f));
                     }
                 }
             }

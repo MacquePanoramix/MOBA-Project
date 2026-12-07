@@ -84,6 +84,17 @@ namespace Moba.LaneSlice
         AllInCommit = 3,
     }
 
+    public enum BotSpecialistKind : byte
+    {
+        None = 0,
+        LaneFarmer = 1,
+        MacroObjective = 2,
+        TeamfightBrawler = 3,
+        SplitPushSiege = 4,
+        JungleTempo = 5,
+        DefensiveCounter = 6,
+    }
+
     [Serializable]
     public struct BotPersonality
     {
@@ -270,5 +281,13 @@ namespace Moba.LaneSlice
         public string lookaheadBestPlan = string.Empty;
         public float lookaheadBestScore;
         public bool usedLearnedPolicy;
+        public int starterBoughtId;
+        public bool starterPurchaseSuccess;
+        public string starterSuitabilityReason = string.Empty;
+        public string lastShopChoiceReason = string.Empty;
+        public int shopReevaluations;
+        public string strategicSequencePlan = string.Empty;
+        public int lookaheadPredSamples;
+        public float lookaheadPredDamageMae;
     }
 }

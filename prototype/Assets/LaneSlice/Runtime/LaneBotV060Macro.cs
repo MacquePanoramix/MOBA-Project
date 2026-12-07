@@ -25,6 +25,7 @@ namespace Moba.LaneSlice
         public int SwitchCount { get; private set; }
         public string LastAbandonReason { get; private set; } = string.Empty;
         public string TopUtilitySummary { get; private set; } = string.Empty;
+        public string StrategicSequencePlan { get; private set; } = string.Empty;
 
         private bool hasInitialGoal;
 
@@ -37,6 +38,7 @@ namespace Moba.LaneSlice
             SwitchCount = 0;
             LastAbandonReason = string.Empty;
             TopUtilitySummary = string.Empty;
+            StrategicSequencePlan = string.Empty;
         }
 
         public BotGoalDecision Evaluate(
@@ -178,7 +180,17 @@ namespace Moba.LaneSlice
                 policyConfig.learnedModel.EvaluateStrategicDelta(stratFeatures14, stratDelta6, stratHid12);
             }
 
-            // 4. Candidate Scoring (Opportunity Cost: subtract travel time cost!)
+            // 4. Candidate Scoring (Opportunity Cost + Stage 2C Hierarchical Sequence Bonuses)
+            int nextBuy = LaneBotBuilds.SelectNextPurchaseItemIdV060(self, buildPlan, view.IsStandardMode, out bool completesItem);
+            bool meaningfulShop = nextBuy > 0 && LaneBotBuilds.HasMeaningfulShopTripV060(self, buildPlan, view.IsStandardMode);
+            int hugeThreshold = Mathf.RoundToInt((view.IsStandardMode ? 2250 : 1550) * p.recallGoldThresholdMult * goldMult);
+            int bigThreshold = Mathf.RoundToInt((view.IsStandardMode ? 1550 : 1050) * p.recallGoldThresholdMult * goldMult);
+            BotStrategicBonuses seqBonuses = LaneBotStrategicPlanner.EvaluateSequenceBonuses(
+                match, view, memory, comms, self, role, threatenedStruct, structThreatPos,
+                homeLane, homeLanePoint, nearbyAllies, nearbyEnemies,
+                meaningfulShop && self.gold >= bigThreshold, selfPos, policyConfig);
+            StrategicSequencePlan = seqBonuses.sequenceLabel;
+
             float moveSpd = Mathf.Max(1.8f, self.moveSpeed);
             BotGoalDecision best = new BotGoalDecision { goal = BotMacroGoalKind.Farm, score = float.MinValue, targetPos = homeLanePoint, laneId = homeLane };
             BotGoalDecision currentGoalLive = default;
@@ -188,10 +200,24 @@ namespace Moba.LaneSlice
 
             void Consider(BotMacroGoalKind kind, float rawScore, Vector2 dest, string laneId = "", int targetId = 0, bool isEmergency = false, float travelScale = 1f)
             {
+                float adjRaw = rawScore;
+                switch (kind)
+                {
+                    case BotMacroGoalKind.Farm: adjRaw += seqBonuses.farmBonus; break;
+                    case BotMacroGoalKind.Push: adjRaw += seqBonuses.pushBonus; break;
+                    case BotMacroGoalKind.Siege: adjRaw += seqBonuses.siegeBonus; break;
+                    case BotMacroGoalKind.Defend: adjRaw = Mathf.Max(adjRaw + seqBonuses.defendBonus, seqBonuses.defendFloor); break;
+                    case BotMacroGoalKind.Trade: adjRaw += seqBonuses.tradeBonus; break;
+                    case BotMacroGoalKind.Gank: adjRaw += seqBonuses.gankBonus; break;
+                    case BotMacroGoalKind.Roam: adjRaw += seqBonuses.roamBonus; break;
+                    case BotMacroGoalKind.Invade: adjRaw += seqBonuses.invadeBonus; break;
+                    case BotMacroGoalKind.ContestObjective: adjRaw += seqBonuses.objectiveContestBonus; break;
+                    case BotMacroGoalKind.Recall: adjRaw += seqBonuses.recallBonus; break;
+                }
                 float travelDist = Vector2.Distance(selfPos, dest);
                 float travelCost = (travelDist / moveSpd) * p.travelTimePenaltyPerSec * travelScale;
                 float learnedAdj = GetLearnedDeltaForGoal(kind, stratDelta6);
-                float score = rawScore - travelCost + learnedAdj;
+                float score = adjRaw - travelCost + learnedAdj;
 
                 if (score > top1Score)
                 {
@@ -253,10 +279,6 @@ namespace Moba.LaneSlice
                 }
             }
 
-            int nextBuy = LaneBotBuilds.SelectNextPurchaseItemIdV060(self, buildPlan, view.IsStandardMode, out bool completesItem);
-            bool meaningfulShop = nextBuy > 0 && LaneBotBuilds.HasMeaningfulShopTripV060(self, buildPlan, view.IsStandardMode);
-            int hugeThreshold = Mathf.RoundToInt((view.IsStandardMode ? 2250 : 1550) * p.recallGoldThresholdMult * goldMult);
-            int bigThreshold = Mathf.RoundToInt((view.IsStandardMode ? 1550 : 1050) * p.recallGoldThresholdMult * goldMult);
             bool hugeGoldBag = (!nearExposedCoreOrRax || self.gold >= 2800) && meaningfulShop && self.gold >= hugeThreshold && nearestEnemyDist > 11f;
             bool bigGoldBag = !nearExposedCoreOrRax && meaningfulShop && (self.gold >= bigThreshold || completesItem) && nearestEnemyDist > 11f;
             bool safeHpRecallCond = hpPct < 0.38f &&

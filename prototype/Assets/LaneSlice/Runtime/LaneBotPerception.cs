@@ -405,8 +405,17 @@ namespace Moba.LaneSlice
 
     public sealed class BotMemory
     {
+        private struct DeathRecord
+        {
+            public Vector2 pos;
+            public float time;
+        }
+
         private readonly Dictionary<int, BotEnemyMemory> enemies = new Dictionary<int, BotEnemyMemory>();
         private readonly List<BotCampMemory> camps = new List<BotCampMemory>();
+        private readonly DeathRecord[] recentOwnDeaths = new DeathRecord[8];
+        private int deathRingHead;
+        private int deathRingCount;
         private bool campsInitialized;
 
         public IReadOnlyList<BotCampMemory> Camps => camps;
@@ -646,6 +655,67 @@ namespace Moba.LaneSlice
                 if (kv.Value.alive && kv.Value.ConfidenceAt(now) >= minConfidence) c++;
             }
             return c;
+        }
+
+        public void RecordOwnDeath(Vector2 pos, float now)
+        {
+            recentOwnDeaths[deathRingHead] = new DeathRecord { pos = pos, time = now };
+            deathRingHead = (deathRingHead + 1) % recentOwnDeaths.Length;
+            if (deathRingCount < recentOwnDeaths.Length) deathRingCount++;
+        }
+
+        public int CountRecentDeathsNear(Vector2 pos, float now, float radius = 14f, float windowSec = 180f)
+        {
+            if (deathRingCount == 0) return 0;
+            float rSq = radius * radius;
+            int count = 0;
+            for (int i = 0; i < deathRingCount; i++)
+            {
+                DeathRecord rec = recentOwnDeaths[i];
+                if (now - rec.time > windowSec || rec.time > now) continue;
+                if ((rec.pos - pos).sqrMagnitude <= rSq) count++;
+            }
+            return count;
+        }
+
+        public int CountObservedEnemiesWithHealing()
+        {
+            int count = 0;
+            foreach (var kv in enemies)
+            {
+                BotEnemyMemory m = kv.Value;
+                if (m.lastSeenTime < -100f) continue;
+                if (m.observedHealScore >= 1.0f) count++;
+            }
+            return count;
+        }
+
+        public void AggregateObservedEnemyItems(out int enemyArmorItems, out int enemyMrItems, out int enemyHealItems, out int enemyBurstThreats)
+        {
+            enemyArmorItems = 0;
+            enemyMrItems = 0;
+            enemyHealItems = 0;
+            enemyBurstThreats = 0;
+            foreach (var kv in enemies)
+            {
+                BotEnemyMemory m = kv.Value;
+                if (m.lastSeenTime < -100f) continue;
+                if (m.heroType == LaneHeroId.Miravel || m.heroType == LaneHeroId.AllPassive) enemyHealItems++;
+                if (m.heroType == LaneHeroId.BombPlanter || m.heroType == LaneHeroId.LaserShooter || m.heroType == LaneHeroId.Swordsman) enemyBurstThreats++;
+                for (int i = 0; i < m.lastSeenItems.Length; i++)
+                {
+                    int id = LaneItems.MigrateItemId(m.lastSeenItems[i]);
+                    if (id <= 0 || !LaneItems.TryGet(id, out LaneItemDef def)) continue;
+                    if (def.AddArmor >= 12f) enemyArmorItems++;
+                    if (def.AddMagicResist >= 12f) enemyMrItems++;
+                    if (def.AddHealPower > 0.01f || def.AddRegen >= 2.5f ||
+                        (def.PassiveFlags & (ItemPassiveFlags.AncientVitality | ItemPassiveFlags.FountainOfLife | ItemPassiveFlags.LingeringRestoration)) != 0)
+                    {
+                        enemyHealItems++;
+                    }
+                    if (def.AddAttackDamage >= 25f || def.AddIntelligence >= 25f || def.AddStrength >= 25f) enemyBurstThreats++;
+                }
+            }
         }
 
         public void AggregateObservedEnemyThreats(out float physical, out float magic, out float healing, out float maxObservedHp)

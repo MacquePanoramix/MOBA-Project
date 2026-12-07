@@ -57,6 +57,10 @@ namespace MobaSimCli
                     return CmdTrainScenarios(args);
                 case "arena-eval":
                     return CmdArenaEval(args);
+                case "eval-shop-ab":
+                    return CmdEvalShopAb(args);
+                case "eval-teachers":
+                    return CmdEvalTeachers(args);
                 case "optimize-ai":
                     return CmdOptimizeAi(args);
                 case "train-learned-policy":
@@ -86,7 +90,9 @@ namespace MobaSimCli
             Console.WriteLine("  qa-batch --matches N --threads T --preset asym|mirrored|mixed --brain v060|v050|legacy --diff advanced|expert --seed-start S [--policy p.json] [--learned m.json] --out <dir>");
             Console.WriteLine("  replay-slice --seed S --preset asym|mirrored|asymswap --brain v060|v050|legacy --diff advanced|expert --from-sec A --to-sec B --hero-id H --out <file>");
             Console.WriteLine("  train-scenarios --encounters N --threads T --brain v060|v050|legacy --diff beginner|intermediate|advanced|expert --seed-start S [--policy p.json] [--learned m.json] --out <dir>");
-            Console.WriteLine("  arena-eval --blue v060|v050|legacy --red v050|legacy|v060 [--blue-diff D] [--red-diff D] [--blue-policy p.json] [--red-policy p.json] [--blue-learned m.json] [--red-learned m.json] --matches N --threads T --seed-start S --out <dir>");
+            Console.WriteLine("  arena-eval --blue v060|v050|legacy --red v050|legacy|v060 [--blue-diff D] [--red-diff D] [--blue-stage2-baseline] [--red-stage2-baseline] [--blue-adaptive-shop true|false] [--red-adaptive-shop true|false] [--blue-shop-explore true|false] [--red-shop-explore true|false] [--blue-teacher K] [--red-teacher K] --matches N --threads T --seed-start S --out <dir>");
+            Console.WriteLine("  eval-shop-ab --matches N --threads T --seed-start S --out <dir>");
+            Console.WriteLine("  eval-teachers --matches N --threads T --seed-start S --out <dir>");
             Console.WriteLine("  optimize-ai --generations G --pop P --mech-enc M --arena-matches A --threads T --seed-start S --out <dir>");
             Console.WriteLine("  train-learned-policy --base-policy p.json --iterations I --pairs K --mech-enc M --arena-matches A --threads T --seed-start S --out <dir>");
         }
@@ -428,17 +434,63 @@ namespace MobaSimCli
             float maxMins = ParseFloatArg(args, "--max-mins", 90f);
             string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "arena_eval"));
 
-            BotPolicyConfig bluePol = blueBrain == BotBrainKind.V060 || !string.IsNullOrEmpty(bluePolicyPath) || !string.IsNullOrEmpty(blueLearnedPath)
-                ? BotOptimizer.BuildPolicyConfig(bluePolicyPath, blueLearnedPath)
-                : null;
-            BotPolicyConfig redPol = redBrain == BotBrainKind.V060 || !string.IsNullOrEmpty(redPolicyPath) || !string.IsNullOrEmpty(redLearnedPath)
-                ? BotOptimizer.BuildPolicyConfig(redPolicyPath, redLearnedPath)
-                : null;
+            BotPolicyConfig bluePol = BuildArenaSidePolicy(args, blueBrain, "--blue", bluePolicyPath, blueLearnedPath);
+            BotPolicyConfig redPol = BuildArenaSidePolicy(args, redBrain, "--red", redPolicyPath, redLearnedPath);
 
             BotOptimizer.RunPairedArenaEval(
                 $"{blueBrain}_vs_{redBrain}", blueBrain, blueDiff, bluePol, redBrain, redDiff, redPol,
                 matches, threads, seedStart, outDir, maxMins);
             return 0;
+        }
+
+        private static BotPolicyConfig BuildArenaSidePolicy(
+            string[] args, BotBrainKind brain, string prefix, string policyPath, string learnedPath)
+        {
+            if (brain != BotBrainKind.V060 && string.IsNullOrEmpty(policyPath) && string.IsNullOrEmpty(learnedPath))
+            {
+                return null;
+            }
+            BotPolicyConfig cfg = (!string.IsNullOrEmpty(policyPath) || !string.IsNullOrEmpty(learnedPath))
+                ? BotOptimizer.BuildPolicyConfig(policyPath, learnedPath)
+                : (HasFlag(args, $"{prefix}-stage2-baseline") ? BotPolicyConfig.CreateStage2Baseline() : BotPolicyConfig.DefaultV060());
+
+            string teacherStr = ParseStrArg(args, $"{prefix}-teacher", string.Empty);
+            if (!string.IsNullOrEmpty(teacherStr) && Enum.TryParse(teacherStr, true, out BotSpecialistKind sk) && sk != BotSpecialistKind.None)
+            {
+                cfg = BotPolicyConfig.CreateSpecialistTeacher(sk);
+            }
+            string adShop = ParseStrArg(args, $"{prefix}-adaptive-shop", string.Empty);
+            if (!string.IsNullOrEmpty(adShop) && bool.TryParse(adShop, out bool adVal)) cfg.enableAdaptiveShop = adVal;
+            string expShop = ParseStrArg(args, $"{prefix}-shop-explore", string.Empty);
+            if (!string.IsNullOrEmpty(expShop) && bool.TryParse(expShop, out bool expVal)) cfg.enableShopExploration = expVal;
+            return cfg;
+        }
+
+        private static bool HasFlag(string[] args, string flag)
+        {
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        private static int CmdEvalShopAb(string[] args)
+        {
+            int matches = ParseIntArg(args, "--matches", 12);
+            int threads = ParseIntArg(args, "--threads", 8);
+            int seedStart = ParseIntArg(args, "--seed-start", 9901);
+            string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage2c_shop_ab"));
+            return SpecialistTeachers.RunShopAbComparison(matches, seedStart, threads, outDir);
+        }
+
+        private static int CmdEvalTeachers(string[] args)
+        {
+            int matches = ParseIntArg(args, "--matches", 6);
+            int threads = ParseIntArg(args, "--threads", 8);
+            int seedStart = ParseIntArg(args, "--seed-start", 9961);
+            string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage2c_teachers"));
+            return SpecialistTeachers.RunTeacherEvaluation(matches, seedStart, threads, outDir);
         }
 
         private static int CmdOptimizeAi(string[] args)

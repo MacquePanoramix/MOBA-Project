@@ -499,27 +499,36 @@ namespace Moba.LaneSlice
             HeroSnap returned = FindHero(m.Snapshot(), 1);
             Assert(!returned.bombWActive && !returned.bombWJumping && returned.cdW > 1.0f,
                 $"Voluntary 0-Mana return must return hero and start W cooldown (active={returned.bombWActive}, cdW={returned.cdW:0.00}).");
-            Assert(Vector2.Distance(new Vector2(returned.x, returned.y), jumpStart) < 3.0f,
-                "Hero must return to the original side of the wall.");
+            Assert(m.Map.IsWalkable(new Vector2(returned.x, returned.y)) &&
+                   m.Map.NavGrid.SegmentCrossesWallPolygon(jumpPlan.wallPolyIndex, new Vector2(afterQ.x, afterQ.y), new Vector2(returned.x, returned.y)),
+                $"Hero must return across wall to the original side (afterQ=({afterQ.x:0.0},{afterQ.y:0.0}), returned=({returned.x:0.0},{returned.y:0.0}), jumpStart=({jumpStart.x:0.0},{jumpStart.y:0.0})).");
 
-            // Linear INT duration scaling & auto-return on expiry & obstructed origin fallback
+            // Fixed 4.0s duration independent of INT & rank + in-place expiry without snap-back + dynamic recast return + per-wall 14.0s cooldown
             m.SetPreviewStatOverrides(1, new PreviewStatOverrides { enabled = true, level = 1, abilityRank = 1, bonusIntelligence = 150f });
             m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.DevResetCooldowns });
+            // Wait long enough for any per-wall cooldown to clear or use fresh test instance for clean wall CD test
+            m.TeleportHeroForTest(1, jumpStart);
+            StepSeconds(m, 14.5f);
             m.TeleportHeroForTest(1, jumpStart);
             m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.CastW, point = jumpPlan.oppositeEdgePos });
             StepSeconds(m, 0.85f);
-            float highIntMaxDur = FindHero(m.Snapshot(), 1).bombWMaxDuration;
-            Assert(highIntMaxDur > farSide.bombWMaxDuration + 3.0f,
-                $"W duration must scale linearly with INT (base={farSide.bombWMaxDuration:0.00}, highInt={highIntMaxDur:0.00}).");
+            HeroSnap highIntFar = FindHero(m.Snapshot(), 1);
+            Assert(Mathf.Approximately(highIntFar.bombWMaxDuration, 4.0f) && Mathf.Approximately(farSide.bombWMaxDuration, 4.0f),
+                $"W duration must be fixed at 4.0s independent of INT (base={farSide.bombWMaxDuration:0.00}, highInt={highIntFar.bombWMaxDuration:0.00}).");
 
-            // Drop Red enemy right on originPos to obstruct exact origin -> auto-return must choose a valid safe walkable spot near origin
+            // Drop Red enemy right on originPos; let W expire naturally -> stays in place on far side (no auto-return snap-back) and starts ability + per-wall CD
             m.TeleportHeroForTest(2, jumpPlan.originPos);
-            StepSeconds(m, highIntMaxDur + 0.9f);
-            HeroSnap autoRet = FindHero(m.Snapshot(), 1);
-            Assert(!autoRet.bombWActive && m.Map.IsWalkable(new Vector2(autoRet.x, autoRet.y)),
-                "Auto-return on timer expiry must clear bombWActive and land on a safe walkable return point.");
+            StepSeconds(m, highIntFar.bombWMaxDuration + 0.5f);
+            HeroSnap naturalEnd = FindHero(m.Snapshot(), 1);
+            Assert(!naturalEnd.bombWActive && m.Map.IsWalkable(new Vector2(naturalEnd.x, naturalEnd.y)),
+                "Natural expiry on W must clear bombWActive on safe walkable ground.");
+            Assert(Vector2.Distance(new Vector2(naturalEnd.x, naturalEnd.y), new Vector2(highIntFar.x, highIntFar.y)) < 1.0f,
+                "Natural expiry on W must end in place on the far side without snapping back across the wall.");
+            Assert(naturalEnd.bombWLastWallCd > 1.0f,
+                $"W per-wall cooldown must be active after expiry (wallCd={naturalEnd.bombWLastWallCd:0.00}).");
 
-            // Death during W cleanly clears state
+            // Death during W cleanly clears state (after waiting for per-wall 14s CD)
+            StepSeconds(m, 14.5f);
             m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.DevResetCooldowns });
             m.TeleportHeroForTest(1, jumpStart);
             m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Blue, actorHeroId = 1, kind = LaneOrderKind.CastW, point = jumpPlan.oppositeEdgePos });

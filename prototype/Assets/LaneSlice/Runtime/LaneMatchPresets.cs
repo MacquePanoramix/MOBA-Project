@@ -131,6 +131,80 @@ namespace Moba.LaneSlice
             return list;
         }
 
+        public static List<MatchRosterSlot> BuildEqualTeamRoster(
+            int teamSize,
+            MatchModeId mode = MatchModeId.SylvanMeridian_6v6,
+            BotDifficulty diff = BotDifficulty.Advanced,
+            BotBrainKind brain = BotBrainKind.V050,
+            bool allBots = false,
+            LaneHeroId hostHero = LaneHeroId.Ogre,
+            LaneHeroId rivalHero = LaneHeroId.Miravel,
+            bool mirrored = false)
+        {
+            int n = teamSize < 1 ? 1 : (teamSize > 6 ? 6 : teamSize);
+            LaneHeroId[] defaultBlue =
+            {
+                LaneHeroId.Ogre,
+                LaneHeroId.LaserShooter,
+                LaneHeroId.AllPassive,
+                LaneHeroId.Miravel,
+                LaneHeroId.Swordsman,
+                LaneHeroId.BombPlanter,
+            };
+            LaneHeroId[] asymRed =
+            {
+                LaneHeroId.Swordsman,
+                LaneHeroId.Miravel,
+                LaneHeroId.LaserShooter,
+                LaneHeroId.BombPlanter,
+                LaneHeroId.AllPassive,
+                LaneHeroId.Ogre,
+            };
+
+            var list = new List<MatchRosterSlot>(n * 2);
+            for (int i = 0; i < n; i++)
+            {
+                bool isHostHuman = !allBots && i == 0;
+                BotRole role = BotRoleUtil.DefaultRoleForIndex(mode, i, n);
+                LaneHeroId hero = isHostHuman ? hostHero : defaultBlue[i % defaultBlue.Length];
+                if (allBots && i == 0) hero = defaultBlue[0];
+                list.Add(new MatchRosterSlot
+                {
+                    slotIndex = i,
+                    heroActorId = i + 1,
+                    peerId = isHostHuman ? 0 : -1,
+                    team = LaneTeam.Blue,
+                    heroId = hero,
+                    control = isHostHuman ? RosterControlKind.Human : RosterControlKind.Bot,
+                    displayName = isHostHuman ? "Player 1" : $"Blue {BotRoleUtil.ShortLabel(role)}",
+                    assignedRole = role,
+                    botDifficulty = diff,
+                    brainKind = brain,
+                });
+            }
+            for (int i = 0; i < n; i++)
+            {
+                BotRole role = BotRoleUtil.DefaultRoleForIndex(mode, i, n);
+                LaneHeroId hero = n == 1
+                    ? rivalHero
+                    : (mirrored ? defaultBlue[i % defaultBlue.Length] : asymRed[i % asymRed.Length]);
+                list.Add(new MatchRosterSlot
+                {
+                    slotIndex = n + i,
+                    heroActorId = n + 1 + i,
+                    peerId = -1,
+                    team = LaneTeam.Red,
+                    heroId = hero,
+                    control = RosterControlKind.Bot,
+                    displayName = $"Red {BotRoleUtil.ShortLabel(role)}",
+                    assignedRole = role,
+                    botDifficulty = diff,
+                    brainKind = brain,
+                });
+            }
+            return list;
+        }
+
         public static void SwapTeamSides(List<MatchRosterSlot> roster)
         {
             if (roster == null || roster.Count == 0) return;

@@ -70,6 +70,7 @@ namespace Moba.LaneSlice
         public bool IsStandardMode { get; private set; }
         public bool BaseGatesOpen { get; private set; }
         public bool JungleUnlocked { get; private set; }
+        public float JungleFirstSpawnSeconds { get; private set; } = 60f;
         public float OwnSiegeBuffTimer { get; private set; }
         public float EnemySiegeBuffTimer { get; private set; }
         public string NextWandererHalf { get; private set; }
@@ -131,6 +132,7 @@ namespace Moba.LaneSlice
             view.IsStandardMode = snap.isStandardMode;
             view.BaseGatesOpen = snap.baseGatesOpen;
             view.JungleUnlocked = snap.jungleUnlocked;
+            view.JungleFirstSpawnSeconds = snap.jungleFirstSpawnSeconds > 0f ? snap.jungleFirstSpawnSeconds : 60f;
             view.OwnSiegeBuffTimer = team == LaneTeam.Blue ? snap.blueSiegeBuffTimer : snap.redSiegeBuffTimer;
             view.EnemySiegeBuffTimer = team == LaneTeam.Blue ? snap.redSiegeBuffTimer : snap.blueSiegeBuffTimer;
             view.NextWandererHalf = snap.nextWandererHalf ?? string.Empty;
@@ -420,8 +422,11 @@ namespace Moba.LaneSlice
 
         public IReadOnlyList<BotCampMemory> Camps => camps;
 
-        public void EnsureCampsInitialized(LaneMap map, LaneTeam ownTeam)
+        private float lastKnownJungleFirstSpawnSec = 60f;
+
+        public void EnsureCampsInitialized(LaneMap map, LaneTeam ownTeam, float firstSpawnSec = 60f)
         {
+            if (firstSpawnSec > 0f) lastKnownJungleFirstSpawnSec = firstSpawnSec;
             if (campsInitialized || map == null) return;
             campsInitialized = true;
             if (map.SylvanData == null || map.SylvanData.camps == null) return;
@@ -443,7 +448,7 @@ namespace Moba.LaneSlice
                     isBuff = isBuff,
                     anchor = new Vector2(c.x, c.y),
                     expectedAlive = true,
-                    estimatedRespawnTime = 60f,
+                    estimatedRespawnTime = lastKnownJungleFirstSpawnSec,
                 });
             }
         }
@@ -451,7 +456,8 @@ namespace Moba.LaneSlice
         public void Update(TeamPerceptionView view, HeroSnap self, LaneMap map)
         {
             if (view == null || self == null) return;
-            EnsureCampsInitialized(map, view.Team);
+            EnsureCampsInitialized(map, view.Team, view.JungleFirstSpawnSeconds);
+            float firstSpawn = view.JungleFirstSpawnSeconds > 0f ? view.JungleFirstSpawnSeconds : lastKnownJungleFirstSpawnSec;
             float now = view.MatchTime;
 
             // Update public scoreboard death/alive state (never exposes hidden coords/items/hp!)
@@ -525,7 +531,7 @@ namespace Moba.LaneSlice
                 if (!view.JungleUnlocked)
                 {
                     camp.expectedAlive = false;
-                    camp.estimatedRespawnTime = 60f;
+                    camp.estimatedRespawnTime = firstSpawn;
                     continue;
                 }
 
@@ -547,7 +553,7 @@ namespace Moba.LaneSlice
                 }
                 else if (Vector2.Distance(selfPos, camp.anchor) <= 6.2f)
                 {
-                    if (camp.expectedAlive || camp.lastObservedTime < 60f)
+                    if (camp.expectedAlive || camp.lastObservedTime < firstSpawn)
                     {
                         float respawn = camp.isBuff ? 300f : 150f;
                         camp.estimatedRespawnTime = now + respawn;

@@ -29,7 +29,7 @@ namespace Moba.LaneSlice
                 matchTime = -Mathf.Abs(tuning.openingPrepSeconds);
                 baseGatesOpen = matchTime >= -Mathf.Abs(tuning.gateOpenSeconds);
                 waveZeroSpawned = matchTime >= 0f;
-                jungleUnlocked = matchTime >= 60f;
+                jungleUnlocked = matchTime >= tuning.jungleFirstSpawnSeconds;
                 nextWaveTimer = tuning.waveInterval;
                 bannerText = "Opening Prep (-60s) — Pick Starting Loadout";
                 bannerTimer = 4.0f;
@@ -71,7 +71,7 @@ namespace Moba.LaneSlice
                 bannerTimer = 3.2f;
             }
 
-            if (!jungleUnlocked && matchTime >= 60f)
+            if (!jungleUnlocked && matchTime >= tuning.jungleFirstSpawnSeconds)
             {
                 jungleUnlocked = true;
                 bannerText = "Jungle Camps Have Spawned!";
@@ -111,6 +111,29 @@ namespace Moba.LaneSlice
             }
         }
 
+        private float ComputeComebackXpMultiplier(HeroState recipient)
+        {
+            if (recipient == null || !tuning.isStandardMode) return 1f;
+            LaneBalanceProfile bp = tuning.balanceProfile;
+            if (bp == null || !bp.enableComebackXp) return 1f;
+            int enemyCount = 0;
+            float enemyLevelSum = 0f;
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                if (heroes[i].team != recipient.team)
+                {
+                    enemyCount++;
+                    enemyLevelSum += heroes[i].level;
+                }
+            }
+            if (enemyCount == 0) return 1f;
+            float avgEnemyLvl = enemyLevelSum / enemyCount;
+            int gap = Mathf.FloorToInt(avgEnemyLvl) - recipient.level;
+            if (gap < bp.comebackXpLevelGapMin) return 1f;
+            float bonus = (gap - bp.comebackXpLevelGapMin + 1) * bp.comebackXpPerLevelBonus;
+            return 1f + Mathf.Min(bp.comebackXpMaxBonus, Mathf.Max(0f, bonus));
+        }
+
         private void AwardProximitySharedXp(LaneTeam deadTeam, Vector2 deathPos, float baseXp, int killerHeroId)
         {
             if (baseXp <= 0f) return;
@@ -133,7 +156,7 @@ namespace Moba.LaneSlice
             float eachXp = baseXp * mult;
             for (int i = 0; i < recipients.Count; i++)
             {
-                GrantHeroXp(recipients[i], eachXp);
+                GrantHeroXp(recipients[i], eachXp * ComputeComebackXpMultiplier(recipients[i]));
             }
         }
 
@@ -238,7 +261,7 @@ namespace Moba.LaneSlice
                 resolvedKiller.killStreak++;
                 resolvedKiller.deathStreak = 0;
                 AddGold(resolvedKiller, killBounty);
-                GrantHeroXp(resolvedKiller, killXp);
+                GrantHeroXp(resolvedKiller, killXp * ComputeComebackXpMultiplier(resolvedKiller));
                 OnHeroTakedownParticipant(resolvedKiller, victim, isKill: true);
             }
 
@@ -276,7 +299,7 @@ namespace Moba.LaneSlice
                 {
                     assisters[i].assists++;
                     AddGold(assisters[i], assistGoldEach);
-                    GrantHeroXp(assisters[i], assistXpEach);
+                    GrantHeroXp(assisters[i], assistXpEach * ComputeComebackXpMultiplier(assisters[i]));
                     OnHeroTakedownParticipant(assisters[i], victim, isKill: false);
                 }
             }
@@ -293,7 +316,7 @@ namespace Moba.LaneSlice
 
         private bool TryStartRecall(HeroState h)
         {
-            if (h == null || h.phase != LanePhase.Idle || h.stunTimer > 0f || h.silenceTimer > 0f || h.bombWActive || h.bombWJumping)
+            if (h == null || h.phase != LanePhase.Idle || h.stunTimer > 0f || h.rootTimer > 0f || h.silenceTimer > 0f || h.bombWActive || h.bombWJumping)
             {
                 return false;
             }
@@ -313,6 +336,7 @@ namespace Moba.LaneSlice
                 h.activeSlot = LaneAbilitySlot.None;
                 h.phaseTimer = 0f;
                 h.phaseDuration = 0f;
+                PushEvent(LaneEventKind.RecallInterrupted, h.team, h.motor.Position, Vector2.up, 1.0f, 0f, "INTERRUPTED");
             }
         }
 

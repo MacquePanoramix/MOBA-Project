@@ -541,6 +541,55 @@ namespace Moba.LaneSlice
         // W — Free Temporary Wall Traversal & Restricted Corridor
         // ------------------------------------------------------------------
 
+        private static float GetBombWallCooldown(HeroState h, int wallIndex)
+        {
+            if (h == null || wallIndex < 0) return 0f;
+            for (int i = 0; i < h.bombWWallCdIds.Length; i++)
+            {
+                if (h.bombWWallCdIds[i] == wallIndex) return Mathf.Max(0f, h.bombWWallCdTimers[i]);
+            }
+            return 0f;
+        }
+
+        private static int GetHeroSnapWallIndex(HeroState h, out float wallCd)
+        {
+            wallCd = 0f;
+            if (h == null || h.heroId != LaneHeroId.BombPlanter) return -1;
+            if (h.bombWActive && h.bombWWallIndex >= 0) return h.bombWWallIndex;
+            int bestIdx = -1;
+            float bestCd = 0f;
+            for (int i = 0; i < h.bombWWallCdIds.Length; i++)
+            {
+                if (h.bombWWallCdIds[i] >= 0 && h.bombWWallCdTimers[i] > bestCd)
+                {
+                    bestCd = h.bombWWallCdTimers[i];
+                    bestIdx = h.bombWWallCdIds[i];
+                }
+            }
+            wallCd = bestCd;
+            return bestIdx;
+        }
+
+        private static void SetBombWallCooldown(HeroState h, int wallIndex, float seconds)
+        {
+            if (h == null || wallIndex < 0 || seconds <= 0f) return;
+            int freeSlot = -1;
+            int minSlot = 0;
+            for (int i = 0; i < h.bombWWallCdIds.Length; i++)
+            {
+                if (h.bombWWallCdIds[i] == wallIndex)
+                {
+                    h.bombWWallCdTimers[i] = Mathf.Max(h.bombWWallCdTimers[i], seconds);
+                    return;
+                }
+                if (h.bombWWallCdIds[i] < 0 && freeSlot < 0) freeSlot = i;
+                if (h.bombWWallCdTimers[i] < h.bombWWallCdTimers[minSlot]) minSlot = i;
+            }
+            int idx = freeSlot >= 0 ? freeSlot : minSlot;
+            h.bombWWallCdIds[idx] = wallIndex;
+            h.bombWWallCdTimers[idx] = seconds;
+        }
+
         private void UpdateBombPlanterWHazardPreview(HeroState h)
         {
             if (h == null || h.heroId != LaneHeroId.BombPlanter) return;
@@ -552,7 +601,8 @@ namespace Moba.LaneSlice
             }
             float maxThick = tuning.bombWMaxThicknessFormula.Evaluate(h.rankW, h.agility);
             if (map.NavGrid.TryFindWallJump(h.motor.Position, h.aimDir, tuning.bombWApproachRange, maxThick,
-                    tuning.bombWCorridorWidth, GetBarricadeOnlyBlocker(h), out LaneNavGrid.WallJumpPlan plan))
+                    tuning.bombWCorridorWidth, GetBarricadeOnlyBlocker(h), out LaneNavGrid.WallJumpPlan plan) &&
+                GetBombWallCooldown(h, plan.wallPolyIndex) <= 0f)
             {
                 h.bombWCanJump = true;
                 h.bombWPreviewLandPos = plan.landingPos;
@@ -587,6 +637,11 @@ namespace Moba.LaneSlice
                 PushEvent(LaneEventKind.BombWJump, h.team, h.motor.Position, dir, 0.9f, 0f, "NO WALL");
                 return;
             }
+            if (GetBombWallCooldown(h, plan.wallPolyIndex) > 0f)
+            {
+                PushEvent(LaneEventKind.BombWJump, h.team, h.motor.Position, dir, 0.9f, 0f, "WALL CD");
+                return;
+            }
 
             float jumpSpeed = Mathf.Max(2f, tuning.bombWJumpSpeedFormula.Evaluate(h.rankW, h.agility));
             float dist = Vector2.Distance(h.motor.Position, plan.landingPos);
@@ -600,9 +655,10 @@ namespace Moba.LaneSlice
             h.bombWWallIndex = plan.wallPolyIndex;
             h.bombWOriginPos = plan.originPos;
             h.bombWLandingPos = plan.landingPos;
+            h.bombWInitialJumpDir = plan.jumpDir;
             h.bombWJumpStartPos = h.motor.Position;
             h.bombWJumpEndPos = plan.landingPos;
-            h.bombWMaxDuration = tuning.bombWDurationFormula.Evaluate(h.rankW, h.intelligence);
+            h.bombWMaxDuration = Mathf.Max(0.5f, tuning.bombWFixedDuration);
             h.bombWTimeLeft = h.bombWMaxDuration;
             h.bombWCanJump = false;
 
@@ -628,8 +684,10 @@ namespace Moba.LaneSlice
                 InterruptChannel(h);
             }
 
+            Vector2 initDir = h.bombWInitialJumpDir.sqrMagnitude > 0.001f ? h.bombWInitialJumpDir : (h.bombWLandingPos - h.bombWOriginPos).normalized;
+            float maxThick = tuning.bombWMaxThicknessFormula.Evaluate(Mathf.Max(1, h.rankW), h.agility);
             Vector2 safeReturn = map.NavGrid != null
-                ? map.NavGrid.FindSafeReturnSpot(h.bombWWallIndex, h.bombWOriginPos, h.motor.Position, GetBarricadeOnlyBlocker(h))
+                ? map.NavGrid.FindDynamicReturnSpot(h.bombWWallIndex, h.motor.Position, h.bombWOriginPos, initDir, maxThick, GetBarricadeOnlyBlocker(h))
                 : map.NearestWalkable(h.bombWOriginPos, BlueMainAlive(), RedMainAlive());
 
             float jumpSpeed = Mathf.Max(2f, tuning.bombWJumpSpeedFormula.Evaluate(Mathf.Max(1, h.rankW), h.agility));
@@ -673,20 +731,34 @@ namespace Moba.LaneSlice
             }
             else
             {
+                int wIdx = h.bombWWallIndex;
                 h.bombWActive = false;
                 h.bombWReturning = false;
                 h.bombWWallIndex = -1;
                 h.bombWTimeLeft = 0f;
                 h.bombWMaxDuration = 0f;
-                // Cooldown begins strictly AFTER returning to original side
                 h.cdW = ApplyRankedCdr(h, tuning.bombWCooldown, 0.90f, Mathf.Max(1, h.rankW));
                 h.maxCdW = h.cdW;
+                SetBombWallCooldown(h, wIdx, tuning.bombWPerWallCooldown);
             }
         }
 
         private void TickBombPlanterW(HeroState h, float dt)
         {
-            if (h == null || h.heroId != LaneHeroId.BombPlanter || h.phase == LanePhase.Dead) return;
+            if (h == null || h.heroId != LaneHeroId.BombPlanter) return;
+            for (int i = 0; i < h.bombWWallCdIds.Length; i++)
+            {
+                if (h.bombWWallCdIds[i] >= 0)
+                {
+                    h.bombWWallCdTimers[i] -= dt;
+                    if (h.bombWWallCdTimers[i] <= 0f)
+                    {
+                        h.bombWWallCdIds[i] = -1;
+                        h.bombWWallCdTimers[i] = 0f;
+                    }
+                }
+            }
+            if (h.phase == LanePhase.Dead) return;
 
             if (h.bombWActive && !h.bombWJumping)
             {
@@ -694,8 +766,16 @@ namespace Moba.LaneSlice
                 h.bombWTimeLeft = Mathf.Max(0f, h.bombWTimeLeft - dt);
                 if (h.bombWTimeLeft <= 0f)
                 {
-                    StartBombWReturnJump(h);
-                    return;
+                    // Approved Stage 3 rule: natural [W] expiry ends cleanly in-place without snapping back
+                    int wIdx = h.bombWWallIndex;
+                    h.bombWActive = false;
+                    h.bombWReturning = false;
+                    h.bombWWallIndex = -1;
+                    h.bombWTimeLeft = 0f;
+                    h.bombWMaxDuration = 0f;
+                    h.cdW = ApplyRankedCdr(h, tuning.bombWCooldown, 0.90f, Mathf.Max(1, h.rankW));
+                    h.maxCdW = h.cdW;
+                    SetBombWallCooldown(h, wIdx, tuning.bombWPerWallCooldown);
                 }
             }
 

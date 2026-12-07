@@ -159,6 +159,10 @@ namespace Moba.LaneSlice
         BarricadePlaced = 51,
         TimingCheckResult = 52,
         MinionMeleeStrike = 53,
+        RecallInterrupted = 54,
+        ObjectiveBlessingAnnounced = 55,
+        ObjectiveBlessingClaimed = 56,
+        TowerPlateBroken = 57,
     }
 
     public enum TimingCheckKind : byte
@@ -803,7 +807,11 @@ namespace Moba.LaneSlice
         public float lanternSoftCsGrace = 3.5f;
 
         public float woodlandMasteryFlatDmg = 18.0f;
+        public float woodlandMasteryPctMaxHp = 0.035f;
+        public float woodlandMasteryMinDmg = 12.0f;
+        public float woodlandMasteryMaxDmg = 85.0f;
         public float woodlandMasteryIcd = 0.65f;
+        public float trailblazerAdvBonus = 0.10f;
         public float naturesRemedyOmnivamp = 0.12f;
         public float naturesRemedyAoeScale = 0.65f;
         public float hatchetMomentumStep = 0.05f;
@@ -816,6 +824,7 @@ namespace Moba.LaneSlice
 
         public float campOrdinaryRespawn = 150.0f;
         public float campBuffRespawn = 300.0f;
+        public float jungleFirstSpawnSeconds = 60.0f;
         public float campLeashRadius = 8.5f;
         public float buffDurationSeconds = 120.0f;
         public float vitalityBuffFlatRegen = 8.0f;
@@ -842,6 +851,7 @@ namespace Moba.LaneSlice
 
         // v0.5.0 Configurable Standard Ecosystem Balance Profile (QuickTesting defaults to legacy)
         public LaneBalanceProfile balanceProfile = LaneBalanceProfile.QuickTestingLegacy();
+        public int matchSeed = 1001;
         public int wardHitsToKill = 3;
 
         // Stage G: Major Neutral Objectives (Prosperity & Siege) Provisional Tuning
@@ -855,6 +865,8 @@ namespace Moba.LaneSlice
         public float objectiveAbandonTimeout = 180.0f;
         public float prosperityTeamGold = 400.0f;
         public float prosperityTeamXp = 480.0f;
+        public float siegeKillGold = 300.0f;
+        public float siegeKillXp = 360.0f;
         public float siegeBuffDuration = 180.0f;
         public float siegeMinionHpMult = 1.45f;
         public float siegeMinionDmgMult = 1.35f;
@@ -929,9 +941,11 @@ namespace Moba.LaneSlice
         public float bombWCorridorWidth = 2.85f;
         public float bombWMaxCorridorReach = 14.0f;
         public float bombWCooldown = 12.0f;
+        public float bombWFixedDuration = 4.0f;
+        public float bombWPerWallCooldown = 14.0f;
         public StatFormula bombWMaxThicknessFormula = new StatFormula(5.20f, 0.20f, ScalingCurve.Diminishing, 3.00f, 65f);
         public StatFormula bombWJumpSpeedFormula = new StatFormula(11.5f, 0.50f, ScalingCurve.Diminishing, 14.5f, 60f);
-        public StatFormula bombWDurationFormula = new StatFormula(4.5f, 0.45f, ScalingCurve.Linear, 0.055f);
+        public StatFormula bombWDurationFormula = new StatFormula(4.0f, 0f, ScalingCurve.Linear, 0f);
 
         public float bombECooldown = 14.0f;
         public StatFormula bombEAmpPerSecFormula = new StatFormula(0.14f, 0.03f, ScalingCurve.Linear, 0.0035f);
@@ -1203,6 +1217,8 @@ namespace Moba.LaneSlice
         public float bombWEdgeY;
         public float bombERadius;
         public int bombRStreak;
+        public int bombWLastWallIndex = -1;
+        public float bombWLastWallCd;
     }
 
     [Serializable]
@@ -1215,6 +1231,9 @@ namespace Moba.LaneSlice
         public int tier = 1;
         public bool invulnerable;
         public int rampStacks;
+        public int platesRemaining;
+        public int maxPlates;
+        public bool platesActive;
         public float x;
         public float y;
         public float hp;
@@ -1297,6 +1316,9 @@ namespace Moba.LaneSlice
         public int monsterId;
         public float monsterHp;
         public float monsterMaxHp;
+        public int upcomingBlessingId;
+        public string upcomingBlessingName = string.Empty;
+        public string upcomingBlessingShortDesc = string.Empty;
         public bool pitVisibleToBlue = true;
         public bool pitVisibleToRed = true;
     }
@@ -1535,12 +1557,17 @@ namespace Moba.LaneSlice
         public List<TimingCheckSnap> timingChecks = new List<TimingCheckSnap>();
         public float blueSiegeBuffTimer;
         public float redSiegeBuffTimer;
+        public int[] blueProsperityBlessings = Array.Empty<int>();
+        public int[] redProsperityBlessings = Array.Empty<int>();
+        public int blueSiegeBlessingId;
+        public int redSiegeBlessingId;
         public string nextWandererHalf = string.Empty;
         public float nextWandererTime;
         public float referenceMoveSpeed = 3.8875f;
         public bool isStandardMode;
         public bool baseGatesOpen = true;
         public bool jungleUnlocked = true;
+        public float jungleFirstSpawnSeconds = 60.0f;
     }
 
     public enum RosterControlKind : byte
@@ -1566,6 +1593,9 @@ namespace Moba.LaneSlice
         SixVsSixAsymmetricMirrored = 5,
         SixVsSixCustom = 6,
         SixVsSixSpectate = 7,
+        ThreeVsThree = 8,
+        FourVsFour = 9,
+        FiveVsFive = 10,
     }
 
     [Serializable]

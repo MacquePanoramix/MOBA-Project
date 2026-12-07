@@ -178,7 +178,7 @@ namespace Moba.LaneSlice
             return BotRole.Auto;
         }
 
-        public static BotRole DefaultRoleForIndex(MatchModeId mode, int teamSlotIndex)
+        public static BotRole DefaultRoleForIndex(MatchModeId mode, int teamSlotIndex, int teamSize = 6)
         {
             if (mode == MatchModeId.QuickTesting_WoodlandLane || mode == MatchModeId.Standard_OneLane)
             {
@@ -186,6 +186,7 @@ namespace Moba.LaneSlice
             }
             if (mode == MatchModeId.Standard_TwoLane)
             {
+                if (teamSize <= 1) return BotRole.TopSolo;
                 switch (teamSlotIndex % 3)
                 {
                     case 0: return BotRole.TopSolo;
@@ -193,14 +194,47 @@ namespace Moba.LaneSlice
                     default: return BotRole.SafeJungle;
                 }
             }
-            switch (teamSlotIndex % 6)
+            // Equal 1v1..6v6 role progression on 3-lane Sylvan Meridian
+            switch (Mathf.Clamp(teamSize, 1, 6))
             {
-                case 0: return BotRole.TopSolo;
-                case 1: return BotRole.MidSolo;
-                case 2: return BotRole.BotCarry;
-                case 3: return BotRole.Support;
-                case 4: return BotRole.SafeJungle;
-                default: return BotRole.AdvancedJungle;
+                case 1:
+                    return BotRole.MidSolo;
+                case 2:
+                    return (teamSlotIndex % 2 == 0) ? BotRole.TopSolo : BotRole.BotCarry;
+                case 3:
+                    switch (teamSlotIndex % 3)
+                    {
+                        case 0: return BotRole.TopSolo;
+                        case 1: return BotRole.MidSolo;
+                        default: return BotRole.BotCarry;
+                    }
+                case 4:
+                    switch (teamSlotIndex % 4)
+                    {
+                        case 0: return BotRole.TopSolo;
+                        case 1: return BotRole.MidSolo;
+                        case 2: return BotRole.BotCarry;
+                        default: return BotRole.SafeJungle;
+                    }
+                case 5:
+                    switch (teamSlotIndex % 5)
+                    {
+                        case 0: return BotRole.TopSolo;
+                        case 1: return BotRole.MidSolo;
+                        case 2: return BotRole.BotCarry;
+                        case 3: return BotRole.Support;
+                        default: return BotRole.SafeJungle;
+                    }
+                default:
+                    switch (teamSlotIndex % 6)
+                    {
+                        case 0: return BotRole.TopSolo;
+                        case 1: return BotRole.MidSolo;
+                        case 2: return BotRole.BotCarry;
+                        case 3: return BotRole.Support;
+                        case 4: return BotRole.SafeJungle;
+                        default: return BotRole.AdvancedJungle;
+                    }
             }
         }
 

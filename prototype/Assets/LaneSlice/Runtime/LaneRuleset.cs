@@ -199,6 +199,7 @@ namespace Moba.LaneSlice
             ApplyReferenceMoveSpeed(t, referenceMoveSpeed);
             ApplyStandardProgressionCurves(t);
             t.balanceProfile = LaneBalanceProfile.StandardV050Default();
+            t.jungleFirstSpawnSeconds = t.balanceProfile.jungleFirstSpawnSeconds;
             return t;
         }
 

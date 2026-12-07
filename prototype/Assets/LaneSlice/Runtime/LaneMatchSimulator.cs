@@ -143,21 +143,23 @@ namespace Moba.LaneSlice
             }
             else if (cfg.presetKind == RosterPresetKind.OneVsOne)
             {
-                roster = new List<MatchRosterSlot>
-                {
-                    new MatchRosterSlot { slotIndex = 0, heroActorId = 1, team = LaneTeam.Blue, heroId = LaneHeroId.Ogre, control = RosterControlKind.Bot, assignedRole = BotRole.MidSolo, botDifficulty = cfg.difficulty, brainKind = cfg.brainKind },
-                    new MatchRosterSlot { slotIndex = 1, heroActorId = 2, team = LaneTeam.Red, heroId = LaneHeroId.Miravel, control = RosterControlKind.Bot, assignedRole = BotRole.MidSolo, botDifficulty = cfg.difficulty, brainKind = cfg.brainKind },
-                };
+                roster = LaneMatchPresets.BuildEqualTeamRoster(1, cfg.matchMode, cfg.difficulty, cfg.brainKind, allBots: true);
             }
             else if (cfg.presetKind == RosterPresetKind.TwoVsTwo)
             {
-                roster = new List<MatchRosterSlot>
-                {
-                    new MatchRosterSlot { slotIndex = 0, heroActorId = 1, team = LaneTeam.Blue, heroId = LaneHeroId.Ogre, control = RosterControlKind.Bot, assignedRole = BotRole.TopSolo, botDifficulty = cfg.difficulty, brainKind = cfg.brainKind },
-                    new MatchRosterSlot { slotIndex = 1, heroActorId = 2, team = LaneTeam.Blue, heroId = LaneHeroId.Miravel, control = RosterControlKind.Bot, assignedRole = BotRole.BotCarry, botDifficulty = cfg.difficulty, brainKind = cfg.brainKind },
-                    new MatchRosterSlot { slotIndex = 2, heroActorId = 3, team = LaneTeam.Red, heroId = LaneHeroId.Swordsman, control = RosterControlKind.Bot, assignedRole = BotRole.TopSolo, botDifficulty = cfg.difficulty, brainKind = cfg.brainKind },
-                    new MatchRosterSlot { slotIndex = 3, heroActorId = 4, team = LaneTeam.Red, heroId = LaneHeroId.LaserShooter, control = RosterControlKind.Bot, assignedRole = BotRole.BotCarry, botDifficulty = cfg.difficulty, brainKind = cfg.brainKind },
-                };
+                roster = LaneMatchPresets.BuildEqualTeamRoster(2, cfg.matchMode, cfg.difficulty, cfg.brainKind, allBots: true);
+            }
+            else if (cfg.presetKind == RosterPresetKind.ThreeVsThree)
+            {
+                roster = LaneMatchPresets.BuildEqualTeamRoster(3, cfg.matchMode, cfg.difficulty, cfg.brainKind, allBots: true);
+            }
+            else if (cfg.presetKind == RosterPresetKind.FourVsFour)
+            {
+                roster = LaneMatchPresets.BuildEqualTeamRoster(4, cfg.matchMode, cfg.difficulty, cfg.brainKind, allBots: true);
+            }
+            else if (cfg.presetKind == RosterPresetKind.FiveVsFive)
+            {
+                roster = LaneMatchPresets.BuildEqualTeamRoster(5, cfg.matchMode, cfg.difficulty, cfg.brainKind, allBots: true);
             }
             else
             {

@@ -485,9 +485,9 @@ namespace Moba.LaneSlice
                 passives: new[]
                 {
                     new ItemPassiveDoc("Woodland Mastery",
-                        "Deals +18 flat bonus damage on hits and abilities vs neutral jungle monsters and River Wanderers (0.65s per-monster ICD).",
-                        new[] { "Designed to work across melee, ranged, heavy hitter, and spellcaster kits" },
-                        "Monster bonus dmg: +18 flat / 0.65s per monster."),
+                        "Deals 3.5% of the monster's Max HP (12–85 dmg) bonus damage on hits and abilities vs neutral jungle monsters and River Wanderers (0.65s per-monster ICD).",
+                        new[] { "Designed to scale cleanly across small, large, and epic monsters for all hero kits" },
+                        "Monster bonus dmg: 3.5% Max HP (12–85) / 0.65s per monster."),
                     new ItemPassiveDoc("Nature's Remedy",
                         "Restores 12% omnivamp from non-overkill damage dealt to neutral monsters (65% AoE) plus +22/+45/+80 HP on small/medium/large monster kills.",
                         new[] { "Zero healing against enemy heroes or lane minions" },
@@ -506,17 +506,17 @@ namespace Moba.LaneSlice
                 passives: new[]
                 {
                     new ItemPassiveDoc("Woodland Mastery",
-                        "Deals +18 flat bonus damage on hits and abilities vs neutral jungle monsters and River Wanderers (0.65s per-monster ICD).",
+                        "Deals 3.5% of the monster's Max HP (12–85 dmg) bonus damage on hits and abilities vs neutral jungle monsters and River Wanderers (0.65s per-monster ICD).",
                         new[] { "Shared jungle baseline across all hero archetypes" },
-                        "Monster bonus dmg: +18 flat / 0.65s per monster."),
+                        "Monster bonus dmg: 3.5% Max HP (12–85) / 0.65s per monster."),
                     new ItemPassiveDoc("Nature's Remedy",
                         "Restores 12% omnivamp from non-overkill damage dealt to neutral monsters (65% AoE) plus +22/+45/+80 HP on small/medium/large monster kills.",
                         new[] { "Zero healing against enemy heroes or lane minions" },
                         "Sustain: 12% monster omnivamp + kill heal (+22/+45/+80 HP)."),
                     new ItemPassiveDoc("Trailblazer",
-                        "Clearing an eligible jungle camp or defeating a River Wanderer grants +15% Movement Speed for 18s in the river and lane approaches until entering enemy hero combat.",
-                        new[] { "Non-stacking duration refresh; ends immediately on enemy hero combat" },
-                        "River/Approach MS: +15% for 18s (active outside own deep Safe Jungle)."),
+                        "Grants +10% Gold & XP on Advanced Jungle camps and River Wanderers. Clearing a camp or River Wanderer grants +15% Movement Speed for 18s in the river and lane approaches until entering enemy hero combat.",
+                        new[] { "+10% Adv/River camp reward; MS ends immediately on enemy hero combat" },
+                        "+10% Adv/River gold & XP; +15% River/Approach MS for 18s."),
                 },
                 summary: "+55 HP, +0.08 MS • Advanced Jungle Starter (Woodland Mastery, Nature's Remedy, Trailblazer)"),
 

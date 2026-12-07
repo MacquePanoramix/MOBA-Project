@@ -910,7 +910,7 @@ namespace Moba.LaneSlice
             return false;
         }
 
-        private bool SegmentCrossesWallPolygon(int wallPolyIndex, Vector2 a, Vector2 b)
+        public bool SegmentCrossesWallPolygon(int wallPolyIndex, Vector2 a, Vector2 b)
         {
             Vector2 d = b - a;
             int samples = Mathf.Clamp(Mathf.CeilToInt(d.magnitude / 0.25f), 4, 48);

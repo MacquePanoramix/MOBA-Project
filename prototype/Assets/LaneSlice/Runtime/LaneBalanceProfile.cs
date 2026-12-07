@@ -62,6 +62,19 @@ namespace Moba.LaneSlice
         public float wandererHpGrowthPerMin = 0.015f;
         public float majorObjDmgGrowthPerMin = 0.010f;
 
+        // 5. v0.6.0 Stage 3 Provisional Experimental Trials (explicitly OFF in QuickTestingLegacy)
+        public bool enableTowerPlating;
+        public int towerPlateCount = 5;
+        public float towerPlateGold = 125f;
+        public float towerPlateFallTimeSec = 840f;
+        public float towerPlateBulwarkArmorPerMissing = 22f;
+        public float towerPlateNearbyArmorPerExtraHero = 20f;
+        public bool enableComebackXp;
+        public int comebackXpLevelGapMin = 2;
+        public float comebackXpPerLevelBonus = 0.10f;
+        public float comebackXpMaxBonus = 0.35f;
+        public float jungleFirstSpawnSeconds = 60.0f;
+
         /// <summary>
         /// Approved item-only diminishing return curve:
         /// Effective = 2k * (sqrt(1 + rawItemBonus / k) - 1).
@@ -85,6 +98,9 @@ namespace Moba.LaneSlice
                 useTieredStructures = false,
                 catapultStructureDamageMult = 1.0f,
                 useMonsterTimeScaling = false,
+                enableTowerPlating = false,
+                enableComebackXp = false,
+                jungleFirstSpawnSeconds = 60.0f,
             };
         }
 
@@ -99,6 +115,9 @@ namespace Moba.LaneSlice
                 useTieredStructures = false,
                 catapultStructureDamageMult = 1.0f,
                 useMonsterTimeScaling = false,
+                enableTowerPlating = false,
+                enableComebackXp = false,
+                jungleFirstSpawnSeconds = 60.0f,
             };
         }
 
@@ -144,6 +163,17 @@ namespace Moba.LaneSlice
                 monsterRewardGrowthPerMin = 0f,
                 wandererHpGrowthPerMin = 0.015f,
                 majorObjDmgGrowthPerMin = 0.010f,
+                enableTowerPlating = true,
+                towerPlateCount = 5,
+                towerPlateGold = 125f,
+                towerPlateFallTimeSec = 840f,
+                towerPlateBulwarkArmorPerMissing = 22f,
+                towerPlateNearbyArmorPerExtraHero = 20f,
+                enableComebackXp = true,
+                comebackXpLevelGapMin = 2,
+                comebackXpPerLevelBonus = 0.10f,
+                comebackXpMaxBonus = 0.35f,
+                jungleFirstSpawnSeconds = 60.0f,
             };
         }
 

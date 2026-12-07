@@ -105,6 +105,10 @@ namespace Moba.LaneSlice
             public int controllingTeam = -1;
             public int lastClaimTeam = -1;
             public bool rewardGranted;
+            public int upcomingBlessingId;
+            public int lastBlessingId;
+            public int spawnOrdinal;
+            public bool blessingAnnounced;
         }
 
         private readonly List<CampState> jungleCamps = new List<CampState>();
@@ -114,6 +118,12 @@ namespace Moba.LaneSlice
 
         private float blueSiegeBuffTimer;
         private float redSiegeBuffTimer;
+        private readonly List<int> blueProsperityBlessings = new List<int>();
+        private readonly List<int> redProsperityBlessings = new List<int>();
+        private int blueSiegeBlessingId;
+        private int redSiegeBlessingId;
+        private TeamBlessingBonus blueBlessingBonus;
+        private TeamBlessingBonus redBlessingBonus;
 
         private bool initialWanderersSpawned;
         private bool subsequentWandererScheduled;
@@ -125,6 +135,48 @@ namespace Moba.LaneSlice
         private Vector2 southWandererAnchor = new Vector2(1.8f, -11.5f);
         private int wandererRngState = 104729;
 
+        private void RefreshTeamBlessingCache()
+        {
+            LaneObjectiveBlessings.AggregateTeamBlessings(blueProsperityBlessings, blueSiegeBlessingId, false, out blueBlessingBonus);
+            LaneObjectiveBlessings.AggregateTeamBlessings(redProsperityBlessings, redSiegeBlessingId, false, out redBlessingBonus);
+        }
+
+        private TeamBlessingBonus GetTeamBlessingBonus(LaneTeam team)
+        {
+            return team == LaneTeam.Blue ? blueBlessingBonus : redBlessingBonus;
+        }
+
+        private void GetHeroBlessingBonus(HeroState h, out TeamBlessingBonus bonus)
+        {
+            if (h == null)
+            {
+                bonus = default;
+                return;
+            }
+            bool resourceless = GetHeroResourceKind(h.heroId) == HeroResourceKind.None;
+            List<int> pros = h.team == LaneTeam.Blue ? blueProsperityBlessings : redProsperityBlessings;
+            int siegeId = h.team == LaneTeam.Blue ? blueSiegeBlessingId : redSiegeBlessingId;
+            LaneObjectiveBlessings.AggregateTeamBlessings(pros, siegeId, resourceless, out bonus);
+        }
+
+        private void EnsureUpcomingBlessingRolled(MajorObjectiveState obj)
+        {
+            if (obj == null || obj.upcomingBlessingId != 0) return;
+            if (obj.spawnOrdinal <= 0) obj.spawnOrdinal = 1;
+            obj.upcomingBlessingId = LaneObjectiveBlessings.RollNextBlessingId(obj.kind, MatchSeed, obj.spawnOrdinal, obj.lastBlessingId);
+        }
+
+        private void TryAnnounceUpcomingBlessing(MajorObjectiveState obj)
+        {
+            if (obj == null || obj.blessingAnnounced) return;
+            EnsureUpcomingBlessingRolled(obj);
+            obj.blessingAnnounced = true;
+            if (LaneObjectiveBlessings.TryGet(obj.upcomingBlessingId, out ObjectiveBlessingDef bDef))
+            {
+                PushEvent(LaneEventKind.ObjectiveBlessingAnnounced, LaneTeam.Blue, obj.pos, Vector2.up, obj.radius, obj.upcomingBlessingId, bDef.name);
+            }
+        }
+
         private void InitializeJungleAndRiver()
         {
             jungleCamps.Clear();
@@ -133,6 +185,12 @@ namespace Moba.LaneSlice
             majorObjectives.Clear();
             blueSiegeBuffTimer = 0f;
             redSiegeBuffTimer = 0f;
+            blueProsperityBlessings.Clear();
+            redProsperityBlessings.Clear();
+            blueSiegeBlessingId = 0;
+            redSiegeBlessingId = 0;
+            blueBlessingBonus = default;
+            redBlessingBonus = default;
             initialWanderersSpawned = false;
             subsequentWandererScheduled = false;
             nextWandererTimer = 0f;
@@ -217,7 +275,7 @@ namespace Moba.LaneSlice
 
         private void TickJungleAndRiver(float dt)
         {
-            if (tuning.isStandardMode && matchTime >= 60f)
+            if (tuning.isStandardMode && matchTime >= tuning.jungleFirstSpawnSeconds)
             {
                 for (int i = 0; i < jungleCamps.Count; i++)
                 {
@@ -750,14 +808,16 @@ namespace Moba.LaneSlice
                 if (!m.woodlandMasteryIcdByHero.TryGetValue(attacker.id, out float lastTs) ||
                     matchTime - lastTs >= tuning.woodlandMasteryIcd)
                 {
-                    bonusFlat = tuning.woodlandMasteryFlatDmg;
+                    bonusFlat = Mathf.Clamp(m.maxHp * tuning.woodlandMasteryPctMaxHp,
+                        tuning.woodlandMasteryMinDmg, tuning.woodlandMasteryMaxDmg);
                     m.woodlandMasteryIcdByHero[attacker.id] = matchTime;
                 }
             }
 
+            float pveMult = attacker != null ? (1f + GetTeamBlessingBonus(attacker.team).pveDmgBonus) : 1f;
             float moltenShred = ComputeTotalHeatShred(m.heatEntries);
             float baseRes = (m.isRiverWanderer ? 5f : 12f) - moltenShred;
-            float mitigated = (rawDamage + bonusFlat) * ResistanceFactor(baseRes);
+            float mitigated = (rawDamage * pveMult + bonusFlat) * ResistanceFactor(baseRes);
             float actualDmg = Mathf.Min(m.hp, Mathf.Max(0f, mitigated));
             m.hp = Mathf.Max(0f, m.hp - actualDmg);
             if (attacker != null && actualDmg > 0f) attacker.damageDealtTotal += actualDmg;
@@ -829,17 +889,21 @@ namespace Moba.LaneSlice
 
                 float gold = m.goldReward;
                 float xp = m.xpReward;
+                float farmGoldMult = 1f + GetTeamBlessingBonus(killer.team).farmGoldBonus;
                 killer.monsterKills++;
 
                 if (m.isRiverWanderer)
                 {
-                    AddGold(killer, gold);
-                    GrantHeroXp(killer, xp);
                     if (killer.HasPassive(ItemPassiveFlags.Trailblazer))
                     {
+                        gold *= 1f + tuning.trailblazerAdvBonus;
+                        xp *= 1f + tuning.trailblazerAdvBonus;
                         killer.trailblazerTimer = tuning.trailblazerDuration;
                         RecalcHeroStats(killer, preserveHpRatio: true);
                     }
+                    gold *= farmGoldMult;
+                    AddGold(killer, gold);
+                    GrantHeroXp(killer, xp);
                     riverShrines.Add(new RiverShrineState
                     {
                         id = AllocId(),
@@ -854,14 +918,23 @@ namespace Moba.LaneSlice
                     return;
                 }
 
-                // Ordinary / Buff Camp reward: Forester's Hatchet Bountiful Harvest (scaled by lane-farming safeguard)
+                // Ordinary / Buff Camp reward: Forester's Hatchet Bountiful Harvest vs Pathfinder +10% Adv Camp Bonus
                 if (killer.HasPassive(ItemPassiveFlags.BountifulHarvest))
                 {
                     float bonusMult = 1f + killer.hatchetMomentumStacks * tuning.hatchetMomentumStep * ComputeHatchetLaneSafeguard(killer);
                     gold *= bonusMult;
                     xp *= bonusMult;
                 }
+                else if (killer.HasPassive(ItemPassiveFlags.Trailblazer) &&
+                    !string.IsNullOrEmpty(m.zone) &&
+                    m.zone.StartsWith("Adv", StringComparison.OrdinalIgnoreCase))
+                {
+                    float advMult = 1f + tuning.trailblazerAdvBonus;
+                    gold *= advMult;
+                    xp *= advMult;
+                }
 
+                gold *= farmGoldMult;
                 AddGold(killer, gold);
                 GrantHeroXp(killer, xp);
 
@@ -1055,7 +1128,19 @@ namespace Moba.LaneSlice
                 MajorObjectiveState obj = majorObjectives[i];
                 if (obj.phase != MajorObjectivePhase.Alive || obj.monsterId != m.id) continue;
 
-                // Zero individual last-hit gold/XP bounty; respawn waits until 99% binary capture resolves
+                EnsureUpcomingBlessingRolled(obj);
+                // Stage 3 Kill-vs-Capture separation:
+                // 1) Monster Kill immediately awards teamwide Gold + XP to claimTeam.
+                // 2) Pit transitions to 99% Capture state so either team can win the announced Blessing.
+                float killGold = obj.kind == MajorObjectiveKind.Siege ? tuning.siegeKillGold : tuning.prosperityTeamGold;
+                float killXp = obj.kind == MajorObjectiveKind.Siege ? tuning.siegeKillXp : tuning.prosperityTeamXp;
+                for (int hi = 0; hi < heroes.Count; hi++)
+                {
+                    if (heroes[hi].team != claimTeam) continue;
+                    AddGold(heroes[hi], killGold);
+                    GrantHeroXp(heroes[hi], killXp);
+                }
+
                 obj.phase = MajorObjectivePhase.Capturing;
                 obj.monsterId = 0;
                 obj.lastClaimTeam = (int)claimTeam;
@@ -1067,15 +1152,20 @@ namespace Moba.LaneSlice
                 obj.controllingTeam = -1;
 
                 string label = obj.kind == MajorObjectiveKind.Siege ? "Siege" : "Prosperity";
-                PushEvent(LaneEventKind.MajorObjectiveKilled, claimTeam, obj.pos, Vector2.up, obj.radius, obj.captureProgress, $"{label} Claimed (99%)");
-                bannerText = $"{claimTeam} Claimed {label} (99%) — Contest the Pit!";
-                bannerTimer = 3.2f;
+                string bName = LaneObjectiveBlessings.TryGet(obj.upcomingBlessingId, out ObjectiveBlessingDef bDef)
+                    ? bDef.name
+                    : "Blessing";
+                PushEvent(LaneEventKind.MajorObjectiveKilled, claimTeam, obj.pos, Vector2.up, obj.radius, obj.captureProgress, $"{label} Slain (+{Mathf.RoundToInt(killGold)}g)");
+                bannerText = $"{claimTeam} Slew {label} (+{Mathf.RoundToInt(killGold)}g/{Mathf.RoundToInt(killXp)} XP) — Capture Pit for {bName}!";
+                bannerTimer = 3.5f;
                 break;
             }
         }
 
         private void SpawnMajorObjectiveMonster(MajorObjectiveState obj)
         {
+            EnsureUpcomingBlessingRolled(obj);
+            TryAnnounceUpcomingBlessing(obj);
             float mins = Mathf.Max(0f, matchTime / 60f);
             bool isSiege = obj.kind == MajorObjectiveKind.Siege;
             float hp = isSiege ? (4200f + 120f * mins) : (2600f + 80f * mins);
@@ -1126,7 +1216,7 @@ namespace Moba.LaneSlice
             obj.rewardGranted = false;
 
             string label = isSiege ? "Siege" : "Prosperity";
-            PushEvent(LaneEventKind.MajorObjectiveSpawned, LaneTeam.Blue, obj.pos, Vector2.up, obj.radius, 0f, label);
+            PushEvent(LaneEventKind.MajorObjectiveSpawned, LaneTeam.Blue, obj.pos, Vector2.up, obj.radius, obj.upcomingBlessingId, label);
         }
 
         private void TickMajorObjectives(float dt)
@@ -1147,8 +1237,13 @@ namespace Moba.LaneSlice
             for (int i = 0; i < majorObjectives.Count; i++)
             {
                 MajorObjectiveState obj = majorObjectives[i];
+                EnsureUpcomingBlessingRolled(obj);
                 if (obj.phase == MajorObjectivePhase.WaitingInitialSpawn)
                 {
+                    if (!obj.blessingAnnounced && matchTime >= obj.initialSpawnTime - 45f)
+                    {
+                        TryAnnounceUpcomingBlessing(obj);
+                    }
                     if (matchTime >= obj.initialSpawnTime)
                     {
                         SpawnMajorObjectiveMonster(obj);
@@ -1159,6 +1254,10 @@ namespace Moba.LaneSlice
                 if (obj.phase == MajorObjectivePhase.Respawning)
                 {
                     obj.respawnTimer -= dt;
+                    if (!obj.blessingAnnounced && obj.respawnTimer <= 45f)
+                    {
+                        TryAnnounceUpcomingBlessing(obj);
+                    }
                     if (obj.respawnTimer <= 0f)
                     {
                         obj.respawnTimer = 0f;
@@ -1202,6 +1301,10 @@ namespace Moba.LaneSlice
                         obj.phase = MajorObjectivePhase.Respawning;
                         obj.respawnTimer = obj.respawnSeconds;
                         obj.captureProgress = 0f;
+                        obj.spawnOrdinal++;
+                        obj.lastBlessingId = obj.upcomingBlessingId;
+                        obj.upcomingBlessingId = LaneObjectiveBlessings.RollNextBlessingId(obj.kind, MatchSeed, obj.spawnOrdinal, obj.lastBlessingId);
+                        obj.blessingAnnounced = false;
                     }
                 }
                 else
@@ -1256,6 +1359,12 @@ namespace Moba.LaneSlice
         {
             if (obj.phase != MajorObjectivePhase.Capturing || obj.rewardGranted) return;
 
+            EnsureUpcomingBlessingRolled(obj);
+            int blessingId = obj.upcomingBlessingId;
+            bool hasDef = LaneObjectiveBlessings.TryGet(blessingId, out ObjectiveBlessingDef bDef);
+            string bName = hasDef ? bDef.name : "Blessing";
+            string bDesc = hasDef ? bDef.shortDesc : string.Empty;
+
             obj.rewardGranted = true;
             obj.phase = MajorObjectivePhase.Respawning;
             obj.respawnTimer = obj.respawnSeconds;
@@ -1266,16 +1375,24 @@ namespace Moba.LaneSlice
 
             if (obj.kind == MajorObjectiveKind.Prosperity)
             {
-                if (winner == LaneTeam.Blue) BlueProsperityCaptures++;
-                else RedProsperityCaptures++;
+                if (winner == LaneTeam.Blue)
+                {
+                    BlueProsperityCaptures++;
+                    if (blessingId > 0) blueProsperityBlessings.Add(blessingId);
+                }
+                else
+                {
+                    RedProsperityCaptures++;
+                    if (blessingId > 0) redProsperityBlessings.Add(blessingId);
+                }
+                RefreshTeamBlessingCache();
                 for (int i = 0; i < heroes.Count; i++)
                 {
                     if (heroes[i].team != winner) continue;
                     heroes[i].objectivesCaptured++;
-                    AddGold(heroes[i], tuning.prosperityTeamGold);
-                    GrantHeroXp(heroes[i], tuning.prosperityTeamXp);
+                    RecalcHeroStats(heroes[i], preserveHpRatio: true);
                 }
-                bannerText = $"{winner} Captured PROSPERITY (+{Mathf.RoundToInt(tuning.prosperityTeamGold)}g / +{Mathf.RoundToInt(tuning.prosperityTeamXp)} XP Teamwide)!";
+                bannerText = $"{winner} Captured PROSPERITY BLESSING: {bName} ({bDesc})!";
             }
             else
             {
@@ -1283,15 +1400,22 @@ namespace Moba.LaneSlice
                 {
                     BlueSiegeCaptures++;
                     blueSiegeBuffTimer = tuning.siegeBuffDuration;
+                    blueSiegeBlessingId = blessingId;
                 }
                 else
                 {
                     RedSiegeCaptures++;
                     redSiegeBuffTimer = tuning.siegeBuffDuration;
+                    redSiegeBlessingId = blessingId;
                 }
+                RefreshTeamBlessingCache();
+                TeamBlessingBonus siegeBless = GetTeamBlessingBonus(winner);
+                float siegeHpScale = tuning.siegeMinionHpMult * (1f + siegeBless.minionHpBonus);
                 for (int i = 0; i < heroes.Count; i++)
                 {
-                    if (heroes[i].team == winner) heroes[i].objectivesCaptured++;
+                    if (heroes[i].team != winner) continue;
+                    heroes[i].objectivesCaptured++;
+                    RecalcHeroStats(heroes[i], preserveHpRatio: true);
                 }
 
                 for (int i = 0; i < minions.Count; i++)
@@ -1300,20 +1424,37 @@ namespace Moba.LaneSlice
                     if (ms.team == winner && ms.hp > 0f && !ms.siegeEmpowered)
                     {
                         ms.siegeEmpowered = true;
-                        ms.maxHp *= tuning.siegeMinionHpMult;
-                        ms.hp *= tuning.siegeMinionHpMult;
+                        ms.maxHp *= siegeHpScale;
+                        ms.hp *= siegeHpScale;
                     }
                 }
-                bannerText = $"{winner} Captured SIEGE (Allied Waves Empowered for {Mathf.RoundToInt(tuning.siegeBuffDuration)}s)!";
+                bannerText = $"{winner} Captured SIEGE BLESSING: {bName} ({bDesc}, {Mathf.RoundToInt(tuning.siegeBuffDuration)}s)!";
             }
 
+            // Prepare next respawn's pre-announced blessing
+            obj.spawnOrdinal++;
+            obj.lastBlessingId = blessingId;
+            obj.upcomingBlessingId = LaneObjectiveBlessings.RollNextBlessingId(obj.kind, MatchSeed, obj.spawnOrdinal, obj.lastBlessingId);
+            obj.blessingAnnounced = false;
+
             bannerTimer = 4.2f;
+            PushEvent(LaneEventKind.ObjectiveBlessingClaimed, winner, obj.pos, Vector2.up, obj.radius, blessingId, bName);
             PushEvent(LaneEventKind.MajorObjectiveCaptured, winner, obj.pos, Vector2.up, obj.radius,
-                obj.kind == MajorObjectiveKind.Siege ? 1f : 0f, obj.kind.ToString());
+                obj.kind == MajorObjectiveKind.Siege ? 1f : 0f, bName);
         }
 
         private void ClearSiegeMinionBuff(LaneTeam team)
         {
+            if (team == LaneTeam.Blue) blueSiegeBlessingId = 0;
+            else redSiegeBlessingId = 0;
+            RefreshTeamBlessingCache();
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                if (heroes[i].team == team)
+                {
+                    RecalcHeroStats(heroes[i], preserveHpRatio: true);
+                }
+            }
             for (int i = 0; i < minions.Count; i++)
             {
                 MinionState ms = minions[i];
@@ -1330,6 +1471,8 @@ namespace Moba.LaneSlice
             for (int i = 0; i < majorObjectives.Count; i++)
             {
                 MajorObjectiveState obj = majorObjectives[i];
+                EnsureUpcomingBlessingRolled(obj);
+                LaneObjectiveBlessings.TryGet(obj.upcomingBlessingId, out ObjectiveBlessingDef bDef);
                 MonsterState boss = obj.monsterId > 0 ? FindMonsterById(obj.monsterId) : null;
                 dst.Add(new MajorObjectiveSnap
                 {
@@ -1350,6 +1493,9 @@ namespace Moba.LaneSlice
                     monsterId = obj.monsterId,
                     monsterHp = boss != null ? boss.hp : 0f,
                     monsterMaxHp = boss != null ? boss.maxHp : 0f,
+                    upcomingBlessingId = obj.upcomingBlessingId,
+                    upcomingBlessingName = bDef.name ?? string.Empty,
+                    upcomingBlessingShortDesc = bDef.shortDesc ?? string.Empty,
                     pitVisibleToBlue = !tuning.isStandardMode || IsPointVisibleToTeam(LaneTeam.Blue, obj.pos, false, -1, false),
                     pitVisibleToRed = !tuning.isStandardMode || IsPointVisibleToTeam(LaneTeam.Red, obj.pos, false, -1, false),
                 });

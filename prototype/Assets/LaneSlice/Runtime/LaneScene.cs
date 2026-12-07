@@ -261,10 +261,31 @@ namespace Moba.LaneSlice
         public void SetLocalPick(LaneHeroId hero)
         {
             localPick = hero;
+            if (lobbyRoster.Count > 0 && lobbyRoster[0].control == RosterControlKind.Human)
+            {
+                lobbyRoster[0].heroId = hero;
+            }
             if (link != null && link.IsConnected)
             {
                 link.SendPick(hero);
+                if (mode == SessionMode.Lobby && link.IsHost)
+                {
+                    BroadcastLobbyRoster();
+                }
             }
+        }
+
+        private void BroadcastLobbyRoster()
+        {
+            if (link == null || !link.IsConnected) return;
+            link.SendRosterSync(new MatchStartConfig
+            {
+                mode = selectedMatchMode,
+                tuning = ActiveTuning,
+                slots = LaneMatchPresets.CloneRoster(lobbyRoster),
+                matchSeed = MatchSeed,
+                botPersonalityVariation = BotPersonalityVariation,
+            });
         }
 
         public void SetBotHero(LaneHeroId hero)
@@ -272,10 +293,24 @@ namespace Moba.LaneSlice
             botOrRemotePick = hero;
         }
 
+        public void SetTeamSize(int teamSize)
+        {
+            int n = Mathf.Clamp(teamSize, 1, 6);
+            switch (n)
+            {
+                case 1: ApplyRosterPreset(RosterPresetKind.OneVsOne); break;
+                case 2: ApplyRosterPreset(RosterPresetKind.TwoVsTwo); break;
+                case 3: ApplyRosterPreset(RosterPresetKind.ThreeVsThree); break;
+                case 4: ApplyRosterPreset(RosterPresetKind.FourVsFour); break;
+                case 5: ApplyRosterPreset(RosterPresetKind.FiveVsFive); break;
+                default: ApplyRosterPreset(RosterPresetKind.SixVsSixAsymmetricMirrored); break;
+            }
+        }
+
         public void SetMatchMode(MatchModeId modeId)
         {
             selectedMatchMode = modeId;
-            if (modeId == MatchModeId.SylvanMeridian_6v6 && lobbyRoster.Count < 12)
+            if (modeId == MatchModeId.SylvanMeridian_6v6 && lobbyRoster.Count < 2)
             {
                 ApplyRosterPreset(RosterPresetKind.SixVsSixAsymmetricMirrored);
             }
@@ -287,37 +322,42 @@ namespace Moba.LaneSlice
             lobbyRoster.Clear();
             if (preset == RosterPresetKind.OneVsOne)
             {
-                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 0, heroActorId = 1, peerId = 0, team = LaneTeam.Blue, heroId = localPick, control = RosterControlKind.Human, displayName = "Player 1", assignedRole = BotRole.MidSolo });
-                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 1, heroActorId = 2, peerId = -1, team = LaneTeam.Red, heroId = botOrRemotePick, control = RosterControlKind.Bot, displayName = "Rival", assignedRole = BotRole.MidSolo });
+                lobbyRoster.AddRange(LaneMatchPresets.BuildEqualTeamRoster(1, selectedMatchMode, BotDifficulty.Advanced, BotBrainKind.V060, allBots: false, hostHero: localPick, rivalHero: botOrRemotePick));
             }
             else if (preset == RosterPresetKind.TwoVsTwo)
             {
-                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 0, heroActorId = 1, peerId = 0, team = LaneTeam.Blue, heroId = localPick, control = RosterControlKind.Human, displayName = "Blue 1", assignedRole = BotRole.TopSolo });
-                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 1, heroActorId = 2, peerId = -1, team = LaneTeam.Blue, heroId = LaneHeroId.Miravel, control = RosterControlKind.Bot, displayName = "Blue 2", assignedRole = BotRole.BotCarry });
-                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 2, heroActorId = 3, peerId = -1, team = LaneTeam.Red, heroId = botOrRemotePick, control = RosterControlKind.Bot, displayName = "Red 1", assignedRole = BotRole.TopSolo });
-                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 3, heroActorId = 4, peerId = -1, team = LaneTeam.Red, heroId = LaneHeroId.LaserShooter, control = RosterControlKind.Bot, displayName = "Red 2", assignedRole = BotRole.BotCarry });
+                lobbyRoster.AddRange(LaneMatchPresets.BuildEqualTeamRoster(2, selectedMatchMode, BotDifficulty.Advanced, BotBrainKind.V060, allBots: false, hostHero: localPick, rivalHero: botOrRemotePick));
+            }
+            else if (preset == RosterPresetKind.ThreeVsThree)
+            {
+                lobbyRoster.AddRange(LaneMatchPresets.BuildEqualTeamRoster(3, selectedMatchMode, BotDifficulty.Advanced, BotBrainKind.V060, allBots: false, hostHero: localPick, rivalHero: botOrRemotePick));
+            }
+            else if (preset == RosterPresetKind.FourVsFour)
+            {
+                lobbyRoster.AddRange(LaneMatchPresets.BuildEqualTeamRoster(4, selectedMatchMode, BotDifficulty.Advanced, BotBrainKind.V060, allBots: false, hostHero: localPick, rivalHero: botOrRemotePick));
+            }
+            else if (preset == RosterPresetKind.FiveVsFive)
+            {
+                lobbyRoster.AddRange(LaneMatchPresets.BuildEqualTeamRoster(5, selectedMatchMode, BotDifficulty.Advanced, BotBrainKind.V060, allBots: false, hostHero: localPick, rivalHero: botOrRemotePick));
             }
             else if (preset == RosterPresetKind.BotVsBotSpectate)
             {
-                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 0, heroActorId = 1, peerId = -1, team = LaneTeam.Blue, heroId = localPick, control = RosterControlKind.Bot, displayName = "Blue Bot 1", assignedRole = BotRole.TopSolo });
-                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 1, heroActorId = 2, peerId = -1, team = LaneTeam.Blue, heroId = LaneHeroId.Miravel, control = RosterControlKind.Bot, displayName = "Blue Bot 2", assignedRole = BotRole.BotCarry });
-                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 2, heroActorId = 3, peerId = -1, team = LaneTeam.Red, heroId = botOrRemotePick, control = RosterControlKind.Bot, displayName = "Red Bot 1", assignedRole = BotRole.TopSolo });
-                lobbyRoster.Add(new MatchRosterSlot { slotIndex = 3, heroActorId = 4, peerId = -1, team = LaneTeam.Red, heroId = LaneHeroId.Swordsman, control = RosterControlKind.Bot, displayName = "Red Bot 2", assignedRole = BotRole.BotCarry });
+                lobbyRoster.AddRange(LaneMatchPresets.BuildEqualTeamRoster(2, selectedMatchMode, BotDifficulty.Advanced, BotBrainKind.V060, allBots: true, hostHero: localPick, rivalHero: botOrRemotePick));
             }
             else if (preset == RosterPresetKind.SixVsSixMirrored)
             {
                 selectedMatchMode = MatchModeId.SylvanMeridian_6v6;
-                lobbyRoster.AddRange(LaneMatchPresets.BuildSixVsSixMirrored());
+                lobbyRoster.AddRange(LaneMatchPresets.BuildSixVsSixMirrored(BotDifficulty.Advanced, BotBrainKind.V060));
             }
             else if (preset == RosterPresetKind.SixVsSixAsymmetricMirrored || preset == RosterPresetKind.SixVsSixCustom)
             {
                 selectedMatchMode = MatchModeId.SylvanMeridian_6v6;
-                lobbyRoster.AddRange(LaneMatchPresets.BuildSixVsSixAsymmetricMirrored());
+                lobbyRoster.AddRange(LaneMatchPresets.BuildSixVsSixAsymmetricMirrored(BotDifficulty.Advanced, BotBrainKind.V060));
             }
             else if (preset == RosterPresetKind.SixVsSixSpectate)
             {
                 selectedMatchMode = MatchModeId.SylvanMeridian_6v6;
-                lobbyRoster.AddRange(LaneMatchPresets.BuildSixVsSixAsymmetricMirrored(allBots: true));
+                lobbyRoster.AddRange(LaneMatchPresets.BuildSixVsSixAsymmetricMirrored(BotDifficulty.Advanced, BotBrainKind.V060, allBots: true));
             }
         }
 
@@ -458,11 +498,12 @@ namespace Moba.LaneSlice
             bot = null;
             blueBotComms = new BotTeamCommBus(LaneTeam.Blue);
             redBotComms = new BotTeamCommBus(LaneTeam.Red);
-            int blueBotCount = 0;
-            int redBotCount = 0;
+            int blueTeamIdx = 0;
+            int redTeamIdx = 0;
             for (int i = 0; i < lobbyRoster.Count; i++)
             {
                 MatchRosterSlot sl = lobbyRoster[i];
+                int teamIdx = sl.team == LaneTeam.Blue ? blueTeamIdx++ : redTeamIdx++;
                 if (sl.control == RosterControlKind.Human && localActorHeroId == 0)
                 {
                     localActorHeroId = sl.heroActorId;
@@ -470,7 +511,6 @@ namespace Moba.LaneSlice
                 }
                 else if (sl.control == RosterControlKind.Bot)
                 {
-                    int teamIdx = sl.team == LaneTeam.Blue ? blueBotCount++ : redBotCount++;
                     var b = CreateBotForSlot(sl, teamIdx);
                     activeBots.Add(b);
                     if (bot == null) bot = b;
@@ -499,9 +539,9 @@ namespace Moba.LaneSlice
         public void StartHostRelay()
         {
             CleanupLink();
-            int remoteSlots = selectedMatchMode == MatchModeId.SylvanMeridian_6v6
-                ? 11
-                : Mathf.Clamp(Mathf.Max(3, lobbyRoster.Count > 0 ? lobbyRoster.Count - 1 : 3), 1, 11);
+            int remoteSlots = lobbyRoster.Count > 1
+                ? Mathf.Clamp(lobbyRoster.Count - 1, 1, 11)
+                : (selectedMatchMode == MatchModeId.SylvanMeridian_6v6 ? 11 : 1);
             link = RelayLaneLink.HostRelay(remoteSlots);
             HookLink(isHost: true);
         }
@@ -658,25 +698,39 @@ namespace Moba.LaneSlice
             link.RemotePickChanged += hero =>
             {
                 botOrRemotePick = hero;
-                if (lobbyRoster.Count > 1 && peerToActorHeroId.Count <= 1) lobbyRoster[1].heroId = hero;
+                if (lobbyRoster.Count > 1 && peerToActorHeroId.Count <= 1)
+                {
+                    int targetIdx = 1;
+                    for (int i = 0; i < lobbyRoster.Count; i++)
+                    {
+                        if (lobbyRoster[i].peerId > 0) { targetIdx = i; break; }
+                    }
+                    lobbyRoster[targetIdx].heroId = hero;
+                }
             };
 
             link.PeerConnected += peerId =>
             {
                 if (!isHost) return;
-                // Map incoming peer to first unassigned non-host Human or non-host slot
+                // Map incoming peer to first unassigned non-host slot (preferring opposite team human slot first)
                 int assignedActor = 0;
-                for (int i = 1; i < lobbyRoster.Count; i++)
+                for (int pass = 0; pass < 2 && assignedActor == 0; pass++)
                 {
-                    int aid = lobbyRoster[i].heroActorId;
-                    bool taken = false;
-                    foreach (var kv in peerToActorHeroId) if (kv.Value == aid) { taken = true; break; }
-                    if (!taken)
+                    for (int i = 0; i < lobbyRoster.Count; i++)
                     {
-                        lobbyRoster[i].peerId = peerId;
-                        lobbyRoster[i].control = RosterControlKind.Human;
-                        assignedActor = aid;
-                        break;
+                        if (i == 0 && lobbyRoster[0].control == RosterControlKind.Human) continue;
+                        if (lobbyRoster[i].peerId == 0) continue;
+                        if (pass == 0 && lobbyRoster[i].team == LaneTeam.Blue) continue;
+                        int aid = lobbyRoster[i].heroActorId;
+                        bool taken = false;
+                        foreach (var kv in peerToActorHeroId) if (kv.Value == aid) { taken = true; break; }
+                        if (!taken)
+                        {
+                            lobbyRoster[i].peerId = peerId;
+                            lobbyRoster[i].control = RosterControlKind.Human;
+                            assignedActor = aid;
+                            break;
+                        }
                     }
                 }
                 if (assignedActor == 0)
@@ -687,14 +741,7 @@ namespace Moba.LaneSlice
                     assignedActor = nextId;
                 }
                 peerToActorHeroId[peerId] = assignedActor;
-                link.SendRosterSync(new MatchStartConfig
-                {
-                    mode = selectedMatchMode,
-                    tuning = ActiveTuning,
-                    slots = LaneMatchPresets.CloneRoster(lobbyRoster),
-                    matchSeed = MatchSeed,
-                    botPersonalityVariation = BotPersonalityVariation,
-                });
+                BroadcastLobbyRoster();
             };
 
             link.PeerDisconnected += (peerId, _) =>
@@ -710,6 +757,7 @@ namespace Moba.LaneSlice
                             lobbyRoster[i].control = RosterControlKind.Bot;
                         }
                     }
+                    BroadcastLobbyRoster();
                 }
             };
 
@@ -722,6 +770,7 @@ namespace Moba.LaneSlice
                     {
                         if (lobbyRoster[i].heroActorId == aid) lobbyRoster[i].heroId = hero;
                     }
+                    BroadcastLobbyRoster();
                 }
             };
 
@@ -789,7 +838,6 @@ namespace Moba.LaneSlice
         private void EnterGuestMatch(LaneTuning syncedTuning, LaneHeroId hostHero, LaneHeroId guestHero, List<MatchRosterSlot> slots)
         {
             activeTuning = syncedTuning ?? tuning;
-            tuning = activeTuning;
             selectedMatchMode = activeTuning.matchMode;
             mode = SessionMode.Guest;
             localTeam = LaneTeam.Red;
@@ -855,14 +903,14 @@ namespace Moba.LaneSlice
             bot = null;
             blueBotComms = new BotTeamCommBus(LaneTeam.Blue);
             redBotComms = new BotTeamCommBus(LaneTeam.Red);
-            int blueBotIdx = 0;
-            int redBotIdx = 0;
+            int blueTeamIdx = 0;
+            int redTeamIdx = 0;
             for (int i = 0; i < lobbyRoster.Count; i++)
             {
                 MatchRosterSlot s = lobbyRoster[i];
+                int teamIdx = s.team == LaneTeam.Blue ? blueTeamIdx++ : redTeamIdx++;
                 if (s.control == RosterControlKind.Bot && s.peerId < 0)
                 {
-                    int teamIdx = s.team == LaneTeam.Blue ? blueBotIdx++ : redBotIdx++;
                     activeBots.Add(CreateBotForSlot(s, teamIdx));
                 }
             }

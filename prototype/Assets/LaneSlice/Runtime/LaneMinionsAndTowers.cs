@@ -149,6 +149,7 @@ namespace Moba.LaneSlice
                 float heading = AngleDegrees(fwdDir);
                 bool empowered = IsEnemyBarracksDownForLane(team, laneName);
                 bool siegeEmpowered = GetSiegeBuffTimer(team) > 0f;
+                TeamBlessingBonus teamBless = GetTeamBlessingBonus(team);
                 float elapsedMins = Mathf.Max(0f, matchTime / 60f);
                 float baseMeleeHp = tuning.minionMaxHpMelee + tuning.minionMeleeHpPerMin * elapsedMins;
                 float baseRangedHp = tuning.minionMaxHpRanged + tuning.minionRangedHpPerMin * elapsedMins;
@@ -156,7 +157,8 @@ namespace Moba.LaneSlice
                 float baseMeleeDmg = tuning.minionMeleeDamage + tuning.minionMeleeDmgPerMin * elapsedMins;
                 float baseRangedDmg = tuning.minionRangedDamage + tuning.minionRangedDmgPerMin * elapsedMins;
                 float baseCatapultDmg = tuning.minionCatapultDamage + tuning.minionCatapultDmgPerMin * elapsedMins;
-                float hpMult = (empowered ? tuning.barrackEmpoweredHpMult : 1f) * (siegeEmpowered ? tuning.siegeMinionHpMult : 1f);
+                float hpMult = (empowered ? tuning.barrackEmpoweredHpMult : 1f) *
+                    (siegeEmpowered ? tuning.siegeMinionHpMult * (1f + teamBless.minionHpBonus) : 1f);
 
                 for (int i = 0; i < tuning.meleeCreepsPerWave; i++)
                 {
@@ -763,8 +765,10 @@ namespace Moba.LaneSlice
                     m.stallAnchor = m.motor.Position;
                 }
 
+                TeamBlessingBonus msBless = GetTeamBlessingBonus(m.team);
                 float speed = tuning.minionSpeed * (m.kind == MinionKind.Catapult ? 0.94f : 1f) *
-                    (m.siegeEmpowered ? tuning.siegeMinionSpeedMult : 1f) * (1f - Mathf.Clamp(m.slowAmount, 0f, 0.7f));
+                    (m.siegeEmpowered ? tuning.siegeMinionSpeedMult * (1f + msBless.minionMsBonus) : 1f) *
+                    (1f - Mathf.Clamp(m.slowAmount, 0f, 0.7f));
                 Vector2 beforeTickPos = m.motor.Position;
                 m.motor.Tick(dt, ResetMoveTuning(
                     speed,
@@ -1155,12 +1159,15 @@ namespace Moba.LaneSlice
                 ? tuning.minionCatapultDamage
                 : (m.ranged ? tuning.minionRangedDamage : tuning.minionMeleeDamage);
             float baseDmg = m.attackDamage > 0f ? m.attackDamage : fallbackDmg;
+            TeamBlessingBonus minionBless = GetTeamBlessingBonus(m.team);
             float catapultMult = (m.kind == MinionKind.Catapult && m.targetKind == LaneTargetKind.Tower && tuning.balanceProfile != null)
                 ? tuning.balanceProfile.catapultStructureDamageMult
                 : 1f;
-            float structMult = ((m.siegeEmpowered && m.targetKind == LaneTargetKind.Tower) ? tuning.siegeMinionStructMult : 1f) * catapultMult;
+            float structMult = ((m.siegeEmpowered && m.targetKind == LaneTargetKind.Tower)
+                ? tuning.siegeMinionStructMult * (1f + minionBless.minionStructBonus)
+                : 1f) * catapultMult;
             float dmg = baseDmg * (m.empowered ? tuning.barrackEmpoweredDmgMult : 1f) *
-                (m.siegeEmpowered ? tuning.siegeMinionDmgMult : 1f) * structMult;
+                (m.siegeEmpowered ? tuning.siegeMinionDmgMult * (1f + minionBless.minionDmgBonus) : 1f) * structMult;
             if (m.ranged || m.kind == MinionKind.Catapult)
             {
                 LaneProjKind projKind = m.kind == MinionKind.Catapult ? LaneProjKind.CatapultBoulder : LaneProjKind.MinionBolt;
@@ -1221,10 +1228,17 @@ namespace Moba.LaneSlice
 
         private void TickTowers(float dt)
         {
+            LaneBalanceProfile bp = tuning.balanceProfile;
+            bool platesShouldFall = bp != null && bp.enableTowerPlating && matchTime >= bp.towerPlateFallTimeSec;
             for (int i = 0; i < towers.Count; i++)
             {
                 TowerState t = towers[i];
                 if (!t.alive || t.structureKind == LaneStructureKind.Barracks || t.structureKind == LaneStructureKind.Core) continue;
+                if (platesShouldFall && t.platesActive)
+                {
+                    t.platesActive = false;
+                    t.platesRemaining = 0;
+                }
 
                 t.fireCooldown = Mathf.Max(0f, t.fireCooldown - dt);
                 if (t.rampResetTimer > 0f)

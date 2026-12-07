@@ -238,6 +238,7 @@ namespace Moba.LaneSlice
             public float hatchetLastCampClearTime = -999f;
             public float hatchetDecayAccum;
             public float trailblazerTimer;
+            public bool wasTrailblazerActive;
             public float vitalityBuffTimer;
             public float wandererBuffTimer;
             public int wardCharges = 1;
@@ -253,12 +254,15 @@ namespace Moba.LaneSlice
             public int bombWWallIndex = -1;
             public Vector2 bombWOriginPos;
             public Vector2 bombWLandingPos;
+            public Vector2 bombWInitialJumpDir;
             public Vector2 bombWJumpStartPos;
             public Vector2 bombWJumpEndPos;
             public float bombWTimeLeft;
             public float bombWMaxDuration;
             public bool bombWCanJump;
             public Vector2 bombWPreviewLandPos;
+            public readonly int[] bombWWallCdIds = new int[] { -1, -1, -1, -1, -1, -1, -1, -1 };
+            public readonly float[] bombWWallCdTimers = new float[8];
             public Vector2 bombRDir;
             public int bombRStreak;
             public int bombRChecksSpawned;
@@ -299,6 +303,9 @@ namespace Moba.LaneSlice
             public int tier = 1;
             public bool invulnerable;
             public int rampStacks;
+            public int platesRemaining;
+            public int maxPlates;
+            public bool platesActive;
             public int navStructureId = -1;
             public Vector2 pos;
             public float hp;
@@ -585,9 +592,8 @@ namespace Moba.LaneSlice
                     int actorId = s.heroActorId > 0 ? s.heroActorId : nextAutoId;
                     nextAutoId = Mathf.Max(nextAutoId + 1, actorId + 1);
                     int laneOffsetIdx = s.team == LaneTeam.Blue ? blueIdx++ : redIdx++;
-                    float yOff = (laneOffsetIdx == 0 ? 0f : (laneOffsetIdx % 2 == 1 ? 1f : -1f) * ((laneOffsetIdx + 1) / 2) * 1.45f);
                     Vector2 baseSpawn = map.SpawnPos(s.team);
-                    Vector2 safe = map.NearestWalkable(baseSpawn + new Vector2(0f, yOff), true, true);
+                    Vector2 safe = ComputeCompactFountainSpawnPos(baseSpawn, laneOffsetIdx, s.team);
                     heroes.Add(CreateHero(actorId, s.team, s.heroId, safe, s.team == LaneTeam.Blue ? 90f : 270f));
                 }
             }
@@ -710,6 +716,8 @@ namespace Moba.LaneSlice
                 var pos = new Vector2(td.x, td.y);
                 int navId = map.NavGrid != null ? map.NavGrid.RegisterDynamicStructure(pos, tuning.towerRadius) : -1;
                 GetStructureTierStats(kind, out float hp, out float arm, out float dmg);
+                LaneBalanceProfile bp = tuning.balanceProfile;
+                bool plated = tierNum == 1 && bp != null && bp.enableTowerPlating && tuning.isStandardMode && bp.towerPlateCount > 0;
                 towers.Add(new TowerState
                 {
                     id = nextSid++,
@@ -717,6 +725,9 @@ namespace Moba.LaneSlice
                     structureKind = kind,
                     laneId = td.lane ?? "Mid",
                     tier = tierNum,
+                    platesRemaining = plated ? bp.towerPlateCount : 0,
+                    maxPlates = plated ? bp.towerPlateCount : 0,
+                    platesActive = plated,
                     navStructureId = navId,
                     pos = pos,
                     hp = hp,
@@ -1244,6 +1255,7 @@ namespace Moba.LaneSlice
 
             if (order.kind == LaneOrderKind.DestroyTree)
             {
+                CancelRecall(resolvedActor);
                 if (order.targetId > 0) map.DestroyTree(order.targetId);
                 else
                 {
@@ -1344,12 +1356,12 @@ namespace Moba.LaneSlice
 
             if (order.kind == LaneOrderKind.Stop)
             {
+                CancelRecall(h);
                 if (!profile.SupportsStop)
                 {
                     return;
                 }
                 CancelChannelIfInterrupted(h, byMoveOrOrder: true);
-                CancelRecall(h);
                 if (h.phase == LanePhase.Windup)
                 {
                     h.phase = LanePhase.Idle;
@@ -2233,6 +2245,7 @@ namespace Moba.LaneSlice
                 PushEvent(LaneEventKind.CcBlocked, target.team, target.motor.Position, Vector2.up, 0.9f, 0f, "IMMUNE");
                 return;
             }
+            CancelRecall(target);
             float effDur = duration * (1f - Mathf.Clamp(target.tenacity, 0f, 0.75f));
             target.rootTimer = Mathf.Max(target.rootTimer, effDur);
             target.motor.Stop();
@@ -2604,10 +2617,11 @@ namespace Moba.LaneSlice
             bool isBasicOrMinion = (flags & DamageFlags.BasicOrMinion) != 0;
             bool isOnHit = (flags & DamageFlags.OnHit) != 0;
 
-            // 1. Wounded Strike / Final Judgment outgoing hero damage amp (superseded cleanly)
+            // 1. Wounded Strike / Final Judgment outgoing hero damage amp + Prosperity/Siege low-HP amp
             if (attacker != null && !isDeferredPayout)
             {
-                float missingFrac = 1f - Mathf.Clamp01(target.hp / Mathf.Max(1f, target.maxHp));
+                float hpFrac = Mathf.Clamp01(target.hp / Mathf.Max(1f, target.maxHp));
+                float missingFrac = 1f - hpFrac;
                 if (attacker.HasPassive(ItemPassiveFlags.FinalJudgment))
                 {
                     float maxAmp = tuning.finalJudgmentFormula.Evaluate(1, attacker.strength);
@@ -2616,6 +2630,11 @@ namespace Moba.LaneSlice
                 else if (attacker.HasPassive(ItemPassiveFlags.WoundedStrike))
                 {
                     rawDamage *= (1f + tuning.bloodstoneMaxAmp * missingFrac);
+                }
+                TeamBlessingBonus atkBless = GetTeamBlessingBonus(attacker.team);
+                if (atkBless.lowHpDmgAmp > 0f && hpFrac < 0.40f)
+                {
+                    rawDamage *= (1f + atkBless.lowHpDmgAmp);
                 }
             }
 
@@ -2690,6 +2709,7 @@ namespace Moba.LaneSlice
 
             if (attacker != null)
             {
+                bool recalcTarget = false;
                 attacker.lastCombatDealtHeroAge = 0f;
                 attacker.bushRevealTimer = Mathf.Max(attacker.bushRevealTimer, 2.0f);
                 if (attacker.trailblazerTimer > 0f)
@@ -2700,11 +2720,11 @@ namespace Moba.LaneSlice
                 if (target.trailblazerTimer > 0f)
                 {
                     target.trailblazerTimer = 0f;
+                    recalcTarget = true;
                 }
                 target.bushRevealTimer = Mathf.Max(target.bushRevealTimer, 2.0f);
                 target.lastHeroAttackerId = attackerHeroId;
                 target.lastHeroDamageAge = 0f;
-                bool recalcTarget = false;
 
                 if (target.momentumFactor > 0f || target.momentumBonus > 0f)
                 {
@@ -2850,6 +2870,7 @@ namespace Moba.LaneSlice
                 bool heroLastHit = killerHero != null && killerHero.team != m.team;
                 if (heroLastHit)
                 {
+                    gold *= 1f + GetTeamBlessingBonus(killerHero.team).farmGoldBonus;
                     AddGold(killerHero, gold);
                     killerHero.creepScore++;
                     killerHero.recentPersonalLaneCsTimes.Add(matchTime);
@@ -2872,11 +2893,79 @@ namespace Moba.LaneSlice
         private void DealDamageToTower(TowerState tower, float rawDamage, int attackerHeroId, LaneTeam attackerTeam)
         {
             if (!tower.alive || tower.invulnerable || rawDamage <= 0f) return;
+            HeroState attacker = FindHeroById(attackerHeroId);
+            if (attacker != null && attackerHeroId > 0)
+            {
+                rawDamage *= 1f + GetTeamBlessingBonus(attacker.team).structDmgBonus;
+            }
+
             float armor = tower.armor > 0f ? tower.armor : tuning.towerArmor;
+            LaneBalanceProfile bp = tuning.balanceProfile;
+            if (tower.platesActive && tower.maxPlates > 0 && bp != null && bp.enableTowerPlating)
+            {
+                int missingPlates = Mathf.Max(0, tower.maxPlates - tower.platesRemaining);
+                armor += missingPlates * bp.towerPlateBulwarkArmorPerMissing;
+                int nearbyEnemyHeroes = 0;
+                for (int hi = 0; hi < heroes.Count; hi++)
+                {
+                    HeroState eh = heroes[hi];
+                    if (eh.team != tower.team && eh.phase != LanePhase.Dead &&
+                        Vector2.Distance(eh.motor.Position, tower.pos) <= 13.5f)
+                    {
+                        nearbyEnemyHeroes++;
+                    }
+                }
+                if (nearbyEnemyHeroes > 1)
+                {
+                    armor += (nearbyEnemyHeroes - 1) * bp.towerPlateNearbyArmorPerExtraHero;
+                }
+            }
+
             float dmg = rawDamage * ResistanceFactor(armor);
             tower.hp = Mathf.Max(0f, tower.hp - dmg);
-            HeroState attacker = FindHeroById(attackerHeroId);
             if (attacker != null && dmg > 0f) attacker.damageDealtTotal += dmg;
+
+            if (tower.platesActive && tower.maxPlates > 0 && bp != null && bp.enableTowerPlating && tower.maxHp > 0f)
+            {
+                float plateStep = tower.maxHp / tower.maxPlates;
+                int newRemaining = tower.hp <= 0f
+                    ? 0
+                    : Mathf.Clamp(Mathf.CeilToInt((tower.hp - 0.01f) / plateStep), 0, tower.maxPlates);
+                int broken = tower.platesRemaining - newRemaining;
+                if (broken > 0)
+                {
+                    tower.platesRemaining = newRemaining;
+                    float totalPlateGold = broken * bp.towerPlateGold;
+                    var recipients = new List<HeroState>(6);
+                    for (int hi = 0; hi < heroes.Count; hi++)
+                    {
+                        HeroState rh = heroes[hi];
+                        if (rh.team == attackerTeam && rh.phase != LanePhase.Dead &&
+                            Vector2.Distance(rh.motor.Position, tower.pos) <= 13.5f)
+                        {
+                            recipients.Add(rh);
+                        }
+                    }
+                    if (recipients.Count > 0)
+                    {
+                        float share = totalPlateGold / recipients.Count;
+                        for (int ri = 0; ri < recipients.Count; ri++)
+                        {
+                            AddGold(recipients[ri], share);
+                        }
+                    }
+                    else if (attacker != null)
+                    {
+                        AddGold(attacker, totalPlateGold);
+                    }
+                    PushEvent(LaneEventKind.TowerPlateBroken, attackerTeam, tower.pos, Vector2.up, 2.2f,
+                        totalPlateGold, $"{tower.laneId} T{tower.tier}");
+                    if (tower.platesRemaining <= 0)
+                    {
+                        tower.platesActive = false;
+                    }
+                }
+            }
 
             if (tower.hp <= 0f)
             {
@@ -3423,6 +3512,8 @@ namespace Moba.LaneSlice
                         ? tuning.bombERadiusFormula.Evaluate(h.rankE, h.intelligence)
                         : 0f,
                     bombRStreak = h.bombRStreak,
+                    bombWLastWallIndex = GetHeroSnapWallIndex(h, out float wallCdSnap),
+                    bombWLastWallCd = wallCdSnap,
                 };
                 for (int r = 0; r < h.rQueue.Count; r++)
                 {
@@ -3459,6 +3550,9 @@ namespace Moba.LaneSlice
                     tier = t.tier,
                     invulnerable = t.invulnerable,
                     rampStacks = t.rampStacks,
+                    platesRemaining = t.platesRemaining,
+                    maxPlates = t.maxPlates,
+                    platesActive = t.platesActive,
                     x = t.pos.x,
                     y = t.pos.y,
                     hp = t.hp,
@@ -3673,6 +3767,11 @@ namespace Moba.LaneSlice
             snap.nextWandererTime = nextWandererTimeAbs;
             snap.blueSiegeBuffTimer = blueSiegeBuffTimer;
             snap.redSiegeBuffTimer = redSiegeBuffTimer;
+            snap.blueProsperityBlessings = blueProsperityBlessings.ToArray();
+            snap.redProsperityBlessings = redProsperityBlessings.ToArray();
+            snap.blueSiegeBlessingId = blueSiegeBlessingId;
+            snap.redSiegeBlessingId = redSiegeBlessingId;
+            snap.jungleFirstSpawnSeconds = tuning.jungleFirstSpawnSeconds;
             PopulateMajorObjectiveSnapshots(snap.majorObjectives);
             PopulateBombPlanterSnapshots(snap);
 

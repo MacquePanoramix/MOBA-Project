@@ -72,16 +72,19 @@ namespace Moba.LaneSlice
             match.DealDirectMonsterDamageForTest(bossId, 1, 99999f);
             match.Tick(Dt);
 
-            // Must award ZERO exclusive individual last-hit bounty when boss dies!
+            // Stage 3 Kill-vs-Capture separation: Boss Kill immediately grants Gold + XP, Pit opens at 99% for the announced Blessing!
             HeroSnap hAfterKill = GetHero(match, 1);
-            Assert(Mathf.Abs(hAfterKill.xp - hBefore.xp) < 0.01f && hAfterKill.level == hBefore.level,
-                "Major objective last hit must grant zero exclusive individual XP bounty");
-            Assert(Mathf.Abs(hAfterKill.gold - hBefore.gold) <= 1.5f,
-                $"Major objective last hit must grant zero exclusive gold bounty (before {hBefore.gold}, after {hAfterKill.gold})");
+            Assert(hAfterKill.gold >= hBefore.gold + 390f,
+                $"Major objective kill must grant immediate teamwide gold (+400), got {hAfterKill.gold - hBefore.gold}");
+            Assert(hAfterKill.level > hBefore.level || hAfterKill.xp > hBefore.xp + 200f,
+                "Major objective kill must grant immediate teamwide XP (+480)");
 
             obj = GetObj(match, MajorObjectiveKind.Prosperity);
             Assert(obj.phase == MajorObjectivePhase.Capturing, "Boss death must open Capturing phase");
             Assert(obj.captureProgress >= 0.985f, $"Blue kill should open at +0.99 claim, got {obj.captureProgress:0.000}");
+            int expectedBlessingId = obj.upcomingBlessingId;
+            Assert(expectedBlessingId >= 101 && expectedBlessingId <= 114,
+                $"Expected valid announced Prosperity blessing id 101..114, got {expectedBlessingId}");
 
             StepSeconds(match, 1.2f);
             obj = GetObj(match, MajorObjectiveKind.Prosperity);
@@ -91,11 +94,13 @@ namespace Moba.LaneSlice
             StepSeconds(match, 1.1f);
             obj = GetObj(match, MajorObjectiveKind.Prosperity);
             Assert(obj.phase == MajorObjectivePhase.Respawning, "After 2.0s uninterrupted hold, objective should complete");
+            LaneSnapshot snapCaptured = match.Snapshot();
             HeroSnap hCaptured = GetHero(match, 1);
-            Assert(hCaptured.gold >= hBefore.gold + 390f,
-                $"Prosperity capture must grant teamwide gold (+400), got {hCaptured.gold - hBefore.gold}");
-            Assert(hCaptured.level > hBefore.level || hCaptured.xp > hBefore.xp + 200f,
-                "Prosperity capture must grant teamwide XP (+480)");
+            Assert(Mathf.Abs(hCaptured.gold - hAfterKill.gold) < 15f,
+                "Prosperity capture must grant the Blessing rather than duplicate gold");
+            Assert(snapCaptured.blueProsperityBlessings != null && snapCaptured.blueProsperityBlessings.Length == 1 &&
+                snapCaptured.blueProsperityBlessings[0] == expectedBlessingId,
+                "Prosperity capture must grant the pre-announced permanent team blessing");
         }
 
         private static void CheckOutsidePitLastHitSteal()

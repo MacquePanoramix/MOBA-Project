@@ -192,9 +192,10 @@ namespace Moba.LaneSlice
             }
 
             // Core rule (01_CORE_SYSTEMS): Str/Agi/Int start at 0 (LoL AP model) and confer ZERO inherent universal stats.
-            h.strength = itemStr;
-            h.agility = itemAgi;
-            h.intelligence = itemInt;
+            GetHeroBlessingBonus(h, out TeamBlessingBonus bless);
+            h.strength = itemStr + bless.addStr;
+            h.agility = itemAgi + bless.addAgi;
+            h.intelligence = itemInt + bless.addInt;
             h.passiveFlags = LaneItems.NormalizeEffectivePassives(rawPassives);
             if (!h.HasPassive(ItemPassiveFlags.Windstrider))
             {
@@ -223,15 +224,15 @@ namespace Moba.LaneSlice
             float swordShred = h.swordDebuffStacks * tuning.swordsmanWStackShred;
             float moltenShred = ComputeTotalHeatShred(h.heatEntries);
 
-            h.maxHp = Mathf.Max(100f, baseHp + hpPerLvl * hpEffLvl + itemHp + ovMaxHp);
+            h.maxHp = Mathf.Max(100f, baseHp + hpPerLvl * hpEffLvl + itemHp + ovMaxHp + bless.addMaxHp);
             h.itemBonusHp = Mathf.Max(0f, itemHp + ovMaxHp);
             float giantsMightAd = h.HasPassive(ItemPassiveFlags.GiantsMight)
                 ? h.maxHp * tuning.giantsMightAdPerMaxHp
                 : 0f;
-            h.healPower = Mathf.Max(0.1f, 1f + itemHeal + ovHeal + h.takedownHealBonus);
+            h.healPower = Mathf.Max(0.1f, 1f + itemHeal + ovHeal + h.takedownHealBonus + bless.addHealPower);
             h.lifesteal = Mathf.Max(0f, h.testLifesteal);
-            h.tenacity = Mathf.Clamp(h.testTenacity, 0f, 0.75f);
-            h.abilityFlatMoveSpeed = h.testAbilityFlatMs;
+            h.tenacity = Mathf.Clamp(h.testTenacity + bless.tenacity, 0f, 0.75f);
+            h.abilityFlatMoveSpeed = h.testAbilityFlatMs + bless.addMs;
 
             float passiveQAs = 0f;
             float passiveRAd = 0f;
@@ -263,18 +264,18 @@ namespace Moba.LaneSlice
                 h.passiveAwakenMaxDuration = tuning.allPassiveAwakenDurationFormula.Evaluate(1, h.intelligence);
             }
 
-            h.attackDamage = Mathf.Max(1f, baseAd + adPerLvl * adEffLvl + itemAd + ovAd + giantsMightAd + passiveRAd);
-            h.bonusAttackSpeed = Mathf.Max(0f, natAs + itemAs + ovAs + passiveQAs);
+            h.attackDamage = Mathf.Max(1f, baseAd + adPerLvl * adEffLvl + itemAd + ovAd + giantsMightAd + passiveRAd + bless.addAd);
+            h.bonusAttackSpeed = Mathf.Max(0f, natAs + itemAs + ovAs + passiveQAs + bless.addAs);
             // v0.2.8 Global unbounded diminishing Attack Speed: EffectiveAS = sqrt(1 + k * BonusAS)
             h.attackSpeed = LaneTuning.EffectiveAttackSpeed(h.bonusAttackSpeed, tuning.attackSpeedCurveK);
-            h.abilityHaste = Mathf.Max(0f, itemAh + ovAh);
+            h.abilityHaste = Mathf.Max(0f, itemAh + ovAh + bless.addAh);
             h.cooldownReduction = h.abilityHaste / (100f + h.abilityHaste);
-            h.armor = baseArmor + natArmor + itemArmor + swordBonus - swordShred - moltenShred + h.cowardShieldBonus + awakenRes;
-            h.magicResist = baseMr + natMr + itemMr + swordBonus - swordShred - moltenShred + h.cowardShieldBonus + awakenRes;
+            h.armor = baseArmor + natArmor + itemArmor + swordBonus - swordShred - moltenShred + h.cowardShieldBonus + awakenRes + bless.addArmor;
+            h.magicResist = baseMr + natMr + itemMr + swordBonus - swordShred - moltenShred + h.cowardShieldBonus + awakenRes + bless.addMr;
             float vitalityRegen = h.vitalityBuffTimer > 0f
                 ? tuning.vitalityBuffFlatRegen + h.maxHp * tuning.vitalityBuffPctMaxHpRegen
                 : 0f;
-            h.regenRate = baseRegen + natRegen + itemRegen + vitalityRegen;
+            h.regenRate = baseRegen + natRegen + itemRegen + vitalityRegen + bless.addRegen;
             h.itemAlliedAuraRegen = itemAuraRegen;
             float buffSpeedMult = 1f;
             if (h.wandererBuffTimer > 0f && h.lastHeroDamageAge >= 4.0f && h.lastCombatDealtHeroAge >= 4.0f)
@@ -299,14 +300,14 @@ namespace Moba.LaneSlice
             {
                 GetHeroManaBaseAndGrowth(h.heroId, out float bMana, out float mPerLvl, out float bRegen, out float rPerLvl);
 
-                h.rcrStat = Mathf.Max(0f, itemRcr + ovRcr);
+                h.rcrStat = Mathf.Max(0f, itemRcr + ovRcr + bless.addRcr);
                 h.rcrPct = Mathf.Clamp(tuning.resourceCostReductionFormula.Evaluate(1, h.rcrStat), 0f, 0.99f);
                 h.maxMana = Mathf.Max(1f, bMana + mPerLvl * manaEffLvl + itemMaxMana + ovMaxMana);
                 float passivePctManaRegen = h.HasPassive(ItemPassiveFlags.AstralSurge)
                     ? tuning.astralSurgePctManaRegen
                     : (h.HasPassive(ItemPassiveFlags.Wellspring) ? tuning.wellspringPctManaRegen : 0f);
                 h.percentManaRegenPerSec = Mathf.Max(0f, itemPctManaRegen + ovPctManaRegen + passivePctManaRegen);
-                float flatRegen = Mathf.Max(0f, bRegen + rPerLvl * manaRegenEffLvl + itemManaRegen + ovManaRegen);
+                float flatRegen = Mathf.Max(0f, bRegen + rPerLvl * manaRegenEffLvl + itemManaRegen + ovManaRegen + bless.addManaRegen);
                 h.manaRegen = flatRegen + h.maxMana * h.percentManaRegenPerSec;
                 h.mana = preserveHpRatio ? Mathf.Clamp(h.maxMana * manaRatio, 0f, h.maxMana) : h.maxMana;
                 h.netManaRegen = h.manaRegen;
@@ -438,7 +439,13 @@ namespace Moba.LaneSlice
                 h.respawnTimer = Mathf.Max(0f, h.respawnTimer - dt);
                 if (h.respawnTimer <= 0f)
                 {
-                    Vector2 spawn = map.SpawnPos(h.team);
+                    int teamSlotIdx = 0;
+                    for (int ti = 0; ti < heroes.Count; ti++)
+                    {
+                        if (heroes[ti].id == h.id) break;
+                        if (heroes[ti].team == h.team) teamSlotIdx++;
+                    }
+                    Vector2 spawn = ComputeCompactFountainSpawnPos(map.SpawnPos(h.team), teamSlotIdx, h.team);
                     h.motor = new MovementMotor(spawn, h.team == LaneTeam.Blue ? 90f : 270f);
                     h.prevMotorPos = spawn;
                     RecalcHeroStats(h, preserveHpRatio: false);
@@ -462,6 +469,7 @@ namespace Moba.LaneSlice
                     h.invulnerableTimer = 0f;
                     h.unstoppableTimer = 0f;
                     h.wasWandererOoc = false;
+                    h.wasTrailblazerActive = false;
                 }
                 return;
             }
@@ -499,6 +507,12 @@ namespace Moba.LaneSlice
             if (h.trailblazerTimer > 0f)
             {
                 h.trailblazerTimer = Mathf.Max(0f, h.trailblazerTimer - dt);
+            }
+            bool trailActiveNow = h.trailblazerTimer > 0f && h.HasPassive(ItemPassiveFlags.Trailblazer) &&
+                h.lastHeroDamageAge >= 3.0f && h.lastCombatDealtHeroAge >= 3.0f && IsInTrailblazerZone(h);
+            if (trailActiveNow != h.wasTrailblazerActive)
+            {
+                h.wasTrailblazerActive = trailActiveNow;
                 stageFBuffChanged = true;
             }
             if (h.hatchetMomentumStacks > 0 && matchTime - h.hatchetLastCampClearTime >= tuning.hatchetDecayDelay)
@@ -1367,13 +1381,47 @@ namespace Moba.LaneSlice
             }
         }
 
+        private Vector2 ComputeCompactFountainSpawnPos(Vector2 baseSpawn, int teamSlotIdx, LaneTeam team)
+        {
+            Vector2 ftn = map.FountainPos(team);
+            float maxR = Mathf.Max(0.45f, tuning.fountainRadius - 0.55f);
+            Vector2 offset = Vector2.zero;
+            if (teamSlotIdx > 0)
+            {
+                int col = teamSlotIdx / 3;
+                int row = teamSlotIdx % 3;
+                float xSign = team == LaneTeam.Blue ? -1f : 1f;
+                float dx = col == 0 ? 0f : xSign * 0.95f;
+                float dy = row == 0 ? 0f : (row == 1 ? 1.15f : -1.15f);
+                offset = new Vector2(dx, dy);
+            }
+            Vector2 candidate = baseSpawn + offset;
+            Vector2 fromFtn = candidate - ftn;
+            if (fromFtn.magnitude > maxR)
+            {
+                candidate = ftn + fromFtn.normalized * maxR;
+            }
+            return map.NearestWalkable(candidate, BlueMainAlive(), RedMainAlive());
+        }
+
         private bool IsInTrailblazerZone(HeroState h)
         {
             if (h == null) return false;
             Vector2 p = h.motor.Position;
+            if (!tuning.isStandardMode) return true;
             if (map.IsInRiver(p)) return true;
-            if (!tuning.isStandardMode || Mathf.Abs(p.x) <= 58f || Mathf.Abs(p.y) >= 46f) return true;
-            return false;
+            // Exclude own deep Fountain/Base and own deep Safe Jungle; active in River, Advanced Jungle, enemy jungle, and lane approaches
+            if (h.team == LaneTeam.Blue)
+            {
+                if (p.x < -88f) return false;
+                if (p.x < -56f && Mathf.Abs(p.y) < 50f) return false;
+            }
+            else
+            {
+                if (p.x > 88f) return false;
+                if (p.x > 56f && Mathf.Abs(p.y) < 50f) return false;
+            }
+            return Mathf.Abs(p.x) <= 88f && (Mathf.Abs(p.x) <= 58f || Mathf.Abs(p.y) >= 46f || (h.team == LaneTeam.Blue ? p.x > 56f : p.x < -56f));
         }
 
         private float GetTargetMaxHp(LaneTargetKind kind, int targetId)

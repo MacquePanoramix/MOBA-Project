@@ -53,6 +53,7 @@
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneHeroLaser.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneItems.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneJungleAndObjectives.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneObjectiveBlessings.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneMap.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneMapDefinition.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneMatch.cs" />

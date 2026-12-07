@@ -770,8 +770,8 @@ namespace Moba.LaneSlice
                 return new BotTacticalOutput { cmdKind = BotTacticalCmdKind.None, stance = stance, actionLabel = "BombEChannel" };
             }
 
-            // Inside W wall-hop corridor: return cleanly before expiration or enemy ambush!
-            if (self.bombWActive && (self.bombWTimeLeft <= 0.85f || (enemyVisible && enemyDist < 2.2f && hpPct < 0.55f)))
+            // Inside W wall-hop corridor: dynamically recast to retreat when threatened, or let fixed 4s expire when safe/winning!
+            if (self.bombWActive && ((enemyVisible && enemyDist < 2.2f && hpPct < 0.55f) || (self.bombWTimeLeft <= 0.45f && hpPct < 0.45f && enemyVisible)))
             {
                 return MakeCast(self.team, self.id, LaneOrderKind.CastW, view.OwnFountainPos, stance, "BombWReturn", false);
             }
@@ -786,8 +786,8 @@ namespace Moba.LaneSlice
                     return MakeCast(self.team, self.id, LaneOrderKind.CastQ, enemyPos, BotFightStance.Disengage, "BombQPeel", false);
                 }
 
-                // Legal FREE W wall hop to escape danger if wall jump is available
-                if (!self.bombWActive && self.rankW >= 1 && self.cdW <= 0f && self.bombWCanJump && hpPct < 0.65f)
+                // Legal FREE W wall hop to escape danger if wall jump is available & not on per-wall CD
+                if (!self.bombWActive && self.rankW >= 1 && self.cdW <= 0f && self.bombWCanJump && self.bombWLastWallCd <= 0.05f && hpPct < 0.65f)
                 {
                     return MakeCast(self.team, self.id, LaneOrderKind.CastW, view.OwnFountainPos, BotFightStance.Disengage, "BombWEscapeHop", false);
                 }

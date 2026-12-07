@@ -77,6 +77,14 @@ namespace MobaSimCli
                     return CmdDistillPolicy(args);
                 case "train-ppo":
                     return CmdTrainPpo(args);
+                case "train-campaign":
+                    return CmdTrainCampaign(args);
+                case "audit-rl":
+                    return CmdAuditRl();
+                case "ablation-eval":
+                    return CmdAblationEval(args);
+                case "grand-campaign":
+                    return CmdGrandCampaign(args);
                 default:
                     Console.Error.WriteLine($"Unknown subcommand: {args[0]}");
                     PrintHelp();
@@ -111,8 +119,9 @@ namespace MobaSimCli
             Console.WriteLine("  curriculum-run [--policy p.json] [--learned m.json] --encounters E --matches M --threads T --seed-start S --out <dir>");
             Console.WriteLine("  league-eval [--extra-id ID] [--extra-policy p.json] [--extra-learned m.json] --rounds R --threads T --seed-start S --out <dir>");
             Console.WriteLine("  league-cmaes --generations G --pop P --mech-enc M --arena-matches A --threads T --seed-start S --out <dir>");
-            Console.WriteLine("  distill-policy --matches N --epochs E --threads T --seed-start S --out <dir>");
-            Console.WriteLine("  train-ppo [--init-learned m.json] --iterations I --rollouts R --eval-matches M --epochs E --threads T --seed-start S --out <dir>");
+            Console.WriteLine("  distill-policy [--init-policy p.json] --matches N --epochs E --threads T --seed-start S --out <dir>");
+            Console.WriteLine("  train-ppo [--init-policy p.json] [--init-learned m.json] --iterations I --rollouts R --eval-matches M --epochs E --threads T --seed-start S --out <dir>");
+            Console.WriteLine("  train-campaign [--cma-gens G] [--cma-pop P] [--cma-matches C] [--distill-matches D] [--distill-epochs E] [--ppo-iters I] [--ppo-rollouts R] [--ppo-eval M] [--ppo-epochs K] [--gate-matches N] --threads T --seed-start S --out <dir>");
         }
 
         private static int CmdParityProbe()
@@ -584,16 +593,18 @@ namespace MobaSimCli
 
         private static int CmdDistillPolicy(string[] args)
         {
+            string initPolicy = ParseStrArg(args, "--init-policy", string.Empty);
             int matches = ParseIntArg(args, "--matches", 6);
             int epochs = ParseIntArg(args, "--epochs", 16);
             int threads = ParseIntArg(args, "--threads", 8);
             int seedStart = ParseIntArg(args, "--seed-start", 43001);
             string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage2d_distill"));
-            return RlPolicyTrainer.RunDistillPolicy(matches, epochs, threads, seedStart, outDir);
+            return RlPolicyTrainer.RunDistillPolicy(matches, epochs, threads, seedStart, outDir, initPolicy);
         }
 
         private static int CmdTrainPpo(string[] args)
         {
+            string initPolicy = ParseStrArg(args, "--init-policy", string.Empty);
             string initLearned = ParseStrArg(args, "--init-learned", string.Empty);
             int iters = ParseIntArg(args, "--iterations", 4);
             int rollouts = ParseIntArg(args, "--rollouts", 8);
@@ -602,7 +613,70 @@ namespace MobaSimCli
             int threads = ParseIntArg(args, "--threads", 8);
             int seedStart = ParseIntArg(args, "--seed-start", 44001);
             string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage2d_ppo"));
-            return RlPolicyTrainer.RunTrainPpo(initLearned, iters, rollouts, evalMatches, epochs, threads, seedStart, outDir);
+            return RlPolicyTrainer.RunTrainPpo(initLearned, iters, rollouts, evalMatches, epochs, threads, seedStart, outDir, initPolicy);
+        }
+
+        private static int CmdTrainCampaign(string[] args)
+        {
+            var opts = new CampaignOptions
+            {
+                cmaGens = ParseIntArg(args, "--cma-gens", 6),
+                cmaPop = ParseIntArg(args, "--cma-pop", 10),
+                cmaMatches = ParseIntArg(args, "--cma-matches", 8),
+                distillMatches = ParseIntArg(args, "--distill-matches", 16),
+                distillEpochs = ParseIntArg(args, "--distill-epochs", 30),
+                ppoIters = ParseIntArg(args, "--ppo-iters", 10),
+                ppoRollouts = ParseIntArg(args, "--ppo-rollouts", 12),
+                ppoEval = ParseIntArg(args, "--ppo-eval", 8),
+                ppoEpochs = ParseIntArg(args, "--ppo-epochs", 6),
+                gateMatches = ParseIntArg(args, "--gate-matches", 24),
+                threads = ParseIntArg(args, "--threads", 12),
+                seedStart = ParseIntArg(args, "--seed-start", 50001),
+                outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage4a_campaign")),
+            };
+            return CampaignRunner.RunCampaign(opts);
+        }
+
+        private static int CmdAuditRl()
+        {
+            bool ok = RlPolicyTrainer.RunRlSelfAudit(out string rep);
+            Console.WriteLine($"RL Self-Audit: {(ok ? "PASS" : "FAIL")}\n{rep}");
+            return ok ? 0 : 1;
+        }
+
+        private static int CmdAblationEval(string[] args)
+        {
+            string label = ParseStrArg(args, "--label", "Stage4A_Ablation");
+            string polPath = ParseStrArg(args, "--policy", string.Empty);
+            string lrnPath = ParseStrArg(args, "--learned", string.Empty);
+            int matches = ParseIntArg(args, "--matches", 100);
+            int threads = ParseIntArg(args, "--threads", 24);
+            int seedStart = ParseIntArg(args, "--seed-start", 190001);
+            string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage4a_ablation"));
+
+            BotPolicyConfig candWithMl = BotOptimizer.BuildPolicyConfig(polPath, lrnPath);
+            candWithMl.label = label;
+            BotPolicyConfig candNoMl = BotOptimizer.BuildPolicyConfig(polPath, string.Empty);
+            candNoMl.label = label + "_NoML";
+            return BotOptimizer.RunControlledAblationEval(
+                label, candWithMl, candNoMl, BotPolicyConfig.DefaultV060(),
+                matches, threads, seedStart, outDir);
+        }
+
+        private static int CmdGrandCampaign(string[] args)
+        {
+            var opts = new GrandCampaignOptions
+            {
+                threads = ParseIntArg(args, "--threads", 24),
+                seedStart = ParseIntArg(args, "--seed-start", 200001),
+                maxHours = ParseFloatArg(args, "--max-hours", 168f),
+                diskCapGb = ParseFloatArg(args, "--disk-cap-gb", 40f),
+                outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage4a_grand")),
+                seedPolicyPath = ParseStrArg(args, "--seed-policy", string.Empty),
+                seedLearnedPath = ParseStrArg(args, "--seed-learned", string.Empty),
+                smoke = HasFlag(args, "--smoke"),
+            };
+            return GrandCampaignRunner.RunGrandCampaign(opts);
         }
 
         private static BotBrainKind ParseBrain(string s)

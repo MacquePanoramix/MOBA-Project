@@ -32,6 +32,13 @@ namespace MobaSimCli
         public int totalAnomalies;
         public int criticalAnomalies;
         public int warningAnomalies;
+        public int candHardCriticals;
+        public int candTotalAnomalies;
+        public int oppTotalAnomalies;
+        public double candAnomPerMatchHour;
+        public double winRateCiLow;
+        public double winRateCiHigh;
+        public double decisionChangePct;
         public bool passedCompetenceGates;
         public double wallSec;
         public double fitness;
@@ -112,7 +119,13 @@ namespace MobaSimCli
         public static BotLearnedValueModel LoadLearnedModel(string path)
         {
             if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
-            return JsonSerializer.Deserialize<BotLearnedValueModel>(File.ReadAllText(path), JsonPretty);
+            BotLearnedValueModel m = JsonSerializer.Deserialize<BotLearnedValueModel>(File.ReadAllText(path), JsonPretty);
+            if (m != null && !m.IsArchitectureValid())
+            {
+                Console.Error.WriteLine($"[BotOptimizer] Warning: Ignoring incompatible/legacy learned model '{path}' (expected v{BotLearnedValueModel.CurrentSchemaVersion} {BotLearnedValueModel.TotalWeightCount} weights).");
+                return null;
+            }
+            return m;
         }
 
         public static BotPolicyConfig BuildPolicyConfig(string policyPath, string learnedPath)
@@ -219,10 +232,10 @@ namespace MobaSimCli
                 string summary =
                     $"=== Paired Arena Eval: {stats.label} ===\n" +
                     $"BlueCandidate={stats.blueName} vs Opponent={stats.redName} | Matches={stats.matches} (Side-Swapped Pairs={pairCount})\n" +
-                    $"Wall={stats.wallSec:0.00}s | WinRate={stats.winRate * 100.0:0.00}% (Wins={stats.wins} Losses={stats.losses} Timeouts={stats.timeouts})\n" +
+                    $"Wall={stats.wallSec:0.00}s | WinRate={stats.winRate * 100.0:0.00}% (95%CI [{stats.winRateCiLow * 100.0:F1}%,{stats.winRateCiHigh * 100.0:F1}%]) (Wins={stats.wins} Losses={stats.losses} Timeouts={stats.timeouts})\n" +
                     $"SideBreakdown: AsBlue={stats.winsAsBlue}/{pairCount} AsRed={stats.winsAsRed}/{pairCount}\n" +
                     $"AvgDuration={stats.avgDurationMin:0.0}m | GoldDiff={stats.avgGoldDiff:+0;-0;0} | KillDiff={stats.avgKillDiff:+0.0;-0.0;0.0} | ObjDiff={stats.avgObjDiff:+0.0;-0.0;0.0} | StructDiff={stats.avgStructDiff:+0.0;-0.0;0.0}\n" +
-                    $"Anomalies: Total={stats.totalAnomalies} Critical={stats.criticalAnomalies} Warning={stats.warningAnomalies} | PassedGates={stats.passedCompetenceGates}\n";
+                    $"Anomalies: Total={stats.totalAnomalies} CandTotal={stats.candTotalAnomalies} (Anom/h={stats.candAnomPerMatchHour:F1}) OppTotal={stats.oppTotalAnomalies} CandHardCrit={stats.candHardCriticals} | PassedGates={stats.passedCompetenceGates}\n";
                 File.WriteAllText(Path.Combine(outDir, "arena_summary.txt"), summary, new UTF8Encoding(false));
                 Console.WriteLine(summary);
             }
@@ -739,6 +752,86 @@ namespace MobaSimCli
             return finalStats;
         }
 
+        internal static bool IsHardCriticalBug(AnomalyKind kind)
+        {
+            switch (kind)
+            {
+                case AnomalyKind.InvalidNumericState:
+                case AnomalyKind.IllegalTerrainPosition:
+                case AnomalyKind.BrokenDamageAttribution:
+                case AnomalyKind.FailedObjectiveResolution:
+                case AnomalyKind.NonFinishingMatch:
+                case AnomalyKind.InvalidMinionOrMonsterState:
+                case AnomalyKind.InvalidProjectileBehavior:
+                case AnomalyKind.InvalidStructureTargeting:
+                case AnomalyKind.InvalidSummonOrObstacleState:
+                case AnomalyKind.UnexpectedEntityAccumulation:
+                case AnomalyKind.UnusedAbilities:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        internal static void ComputeWilson95Ci(double wins, int total, out double low, out double high)
+        {
+            if (total <= 0) { low = 0.0; high = 1.0; return; }
+            const double z = 1.95996398454;
+            double n = total;
+            double p = Math.Clamp(wins / n, 0.0, 1.0);
+            double denom = 1.0 + z * z / n;
+            double center = (p + z * z / (2.0 * n)) / denom;
+            double half = (z * Math.Sqrt((p * (1.0 - p) + z * z / (4.0 * n)) / n)) / denom;
+            low = Math.Max(0.0, center - half);
+            high = Math.Min(1.0, center + half);
+        }
+
+        internal static double MeasureDecisionChangePct(
+            BotPolicyConfig candWithMl, BotPolicyConfig oppCfg, BotBrainKind oppBrain,
+            int probeMatches, int threads, int seedStart)
+        {
+            if (candWithMl == null || !candWithMl.enableLearnedModel || candWithMl.learnedModel == null) return 0.0;
+            int count = Math.Max(2, probeMatches);
+            var sinks = new BotTrajectorySink[count];
+            var cfgs = new List<BatchSimConfig>(count);
+            for (int k = 0; k < count; k++)
+            {
+                bool candIsBlue = (k & 1) == 0;
+                var sink = new BotTrajectorySink { TrackBothTeams = false, TrackedTeam = candIsBlue ? LaneTeam.Blue : LaneTeam.Red };
+                sinks[k] = sink;
+                BotPolicyConfig pol = candWithMl.Clone();
+                pol.ppoExplorationTemp = 0f;
+                pol.SetTrajectorySink(sink);
+                cfgs.Add(new BatchSimConfig
+                {
+                    label = $"dchg_{k}",
+                    seed = seedStart + k,
+                    matchMode = MatchModeId.SylvanMeridian_6v6,
+                    presetKind = (k & 2) == 0 ? RosterPresetKind.SixVsSixAsymmetricMirrored : RosterPresetKind.SixVsSixMirrored,
+                    referenceMoveSpeed = 2.40f,
+                    difficulty = BotDifficulty.Advanced,
+                    brainKind = candIsBlue ? BotBrainKind.V060 : oppBrain,
+                    redBrainOverride = candIsBlue ? oppBrain : BotBrainKind.V060,
+                    redDifficultyOverride = BotDifficulty.Advanced,
+                    bluePolicy = candIsBlue ? pol : oppCfg,
+                    redPolicy = candIsBlue ? oppCfg : pol,
+                    personalityVariation = true,
+                    maxMatchMinutes = 25f,
+                    enableAnomalyTracking = false,
+                });
+            }
+            if (threads > 1) LaneMatchSimulator.RunBatchParallel(cfgs, threads);
+            else LaneMatchSimulator.RunBatch(cfgs);
+
+            long totalEval = 0, flipped = 0;
+            for (int k = 0; k < sinks.Length; k++)
+            {
+                totalEval += sinks[k].TotalEvaluatedMacroDecisions;
+                flipped += sinks[k].LearnedFlippedMacroDecisions;
+            }
+            return totalEval > 0 ? (100.0 * flipped / totalEval) : 0.0;
+        }
+
         internal static ArenaEvalStats AggregateArenaStats(
             string label,
             string blueName,
@@ -749,12 +842,13 @@ namespace MobaSimCli
         {
             int wins = 0, losses = 0, timeouts = 0, winsBlue = 0, winsRed = 0;
             double sumDur = 0.0, sumGoldDiff = 0.0, sumKillDiff = 0.0, sumObjDiff = 0.0, sumStructDiff = 0.0;
-            int totalAnom = 0, critAnom = 0;
+            int totalAnom = 0, critAnom = 0, candHardCrit = 0, candTotalAnom = 0, oppTotalAnom = 0;
 
             for (int i = 0; i < results.Count; i++)
             {
                 MatchSimResult m = results[i];
                 bool cBlue = candIsBlue[i];
+                string candTeamStr = cBlue ? "Blue" : "Red";
                 sumDur += m.matchDurationSeconds / 60.0;
 
                 int cGold = cBlue ? m.blueGoldTotal : m.redGoldTotal;
@@ -789,18 +883,56 @@ namespace MobaSimCli
                     timeouts++;
                 }
 
-                if (m.anomalies != null)
+                if (m.anomalies != null && m.anomalies.Length > 0)
                 {
+                    Dictionary<int, string> actorTeam = null;
+                    if (m.heroResults != null && m.heroResults.Length > 0)
+                    {
+                        actorTeam = new Dictionary<int, string>(m.heroResults.Length);
+                        for (int h = 0; h < m.heroResults.Length; h++)
+                        {
+                            actorTeam[m.heroResults[h].actorHeroId] = m.heroResults[h].team ?? string.Empty;
+                        }
+                    }
+
                     totalAnom += m.anomalies.Length;
                     for (int a = 0; a < m.anomalies.Length; a++)
                     {
-                        if (m.anomalies[a].severity == AnomalySeverity.Critical) critAnom++;
+                        AnomalyRecord rec = m.anomalies[a];
+                        if (rec.severity == AnomalySeverity.Critical) critAnom++;
+
+                        bool attrCand = false;
+                        bool attrOpp = false;
+                        if (rec.heroActorId > 0 && actorTeam != null && actorTeam.TryGetValue(rec.heroActorId, out string tStr))
+                        {
+                            if (string.Equals(tStr, candTeamStr, StringComparison.OrdinalIgnoreCase)) attrCand = true;
+                            else if (!string.IsNullOrEmpty(tStr)) attrOpp = true;
+                        }
+                        else
+                        {
+                            // Global match-level anomalies count once toward match integrity
+                            attrCand = true;
+                        }
+
+                        if (attrCand)
+                        {
+                            candTotalAnom++;
+                            if (IsHardCriticalBug(rec.kind)) candHardCrit++;
+                        }
+                        else if (attrOpp)
+                        {
+                            oppTotalAnom++;
+                        }
                     }
                 }
             }
 
             int n = Math.Max(1, results.Count);
             double wr = (wins + 0.5 * timeouts) / n;
+            double avgDur = sumDur / n;
+            double totalHours = Math.Max(0.01, sumDur / 60.0);
+            ComputeWilson95Ci(wins + 0.5 * timeouts, results.Count, out double ciLow, out double ciHigh);
+
             return new ArenaEvalStats
             {
                 label = label,
@@ -813,7 +945,7 @@ namespace MobaSimCli
                 winsAsBlue = winsBlue,
                 winsAsRed = winsRed,
                 winRate = wr,
-                avgDurationMin = sumDur / n,
+                avgDurationMin = avgDur,
                 avgGoldDiff = sumGoldDiff / n,
                 avgKillDiff = sumKillDiff / n,
                 avgObjDiff = sumObjDiff / n,
@@ -821,9 +953,71 @@ namespace MobaSimCli
                 totalAnomalies = totalAnom,
                 criticalAnomalies = critAnom,
                 warningAnomalies = Math.Max(0, totalAnom - critAnom),
-                passedCompetenceGates = critAnom == 0 && timeouts == 0,
+                candHardCriticals = candHardCrit,
+                candTotalAnomalies = candTotalAnom,
+                oppTotalAnomalies = oppTotalAnom,
+                candAnomPerMatchHour = candTotalAnom / totalHours,
+                winRateCiLow = ciLow,
+                winRateCiHigh = ciHigh,
+                passedCompetenceGates = timeouts == 0 && candHardCrit == 0 && avgDur <= 70.0,
                 wallSec = wallSec,
             };
+        }
+
+        public static int RunControlledAblationEval(
+            string label,
+            BotPolicyConfig candWithMl,
+            BotPolicyConfig candNoMl,
+            BotPolicyConfig baselineStage2C,
+            int matches,
+            int threads,
+            int seedStart,
+            string outDir)
+        {
+            Directory.CreateDirectory(outDir);
+            BotPolicyConfig mlCfg = candWithMl.Clone();
+            mlCfg.ppoExplorationTemp = 0f;
+            BotPolicyConfig noMlCfg = candNoMl.Clone();
+            noMlCfg.enableLearnedModel = false;
+            noMlCfg.learnedModel = null;
+            noMlCfg.ppoExplorationTemp = 0f;
+            BotPolicyConfig baseCfg = baselineStage2C.Clone();
+            baseCfg.ppoExplorationTemp = 0f;
+
+            double decChangePct = MeasureDecisionChangePct(mlCfg, noMlCfg, BotBrainKind.V060, Math.Min(8, matches), threads, seedStart + 900);
+
+            ArenaEvalStats mlVsNoMl = RunPairedArenaEval(
+                $"{label}_ML_vs_NoML", BotBrainKind.V060, BotDifficulty.Advanced, mlCfg,
+                BotBrainKind.V060, BotDifficulty.Advanced, noMlCfg,
+                matches, threads, seedStart, Path.Combine(outDir, "arm_ml_vs_noml"));
+            mlVsNoMl.decisionChangePct = decChangePct;
+
+            ArenaEvalStats mlVsStage2C = RunPairedArenaEval(
+                $"{label}_ML_vs_Stage2C", BotBrainKind.V060, BotDifficulty.Advanced, mlCfg,
+                BotBrainKind.V060, BotDifficulty.Advanced, baseCfg,
+                matches, threads, seedStart + 1000, Path.Combine(outDir, "arm_ml_vs_stage2c"));
+            mlVsStage2C.decisionChangePct = decChangePct;
+
+            ArenaEvalStats noMlVsStage2C = RunPairedArenaEval(
+                $"{label}_NoML_vs_Stage2C", BotBrainKind.V060, BotDifficulty.Advanced, noMlCfg,
+                BotBrainKind.V060, BotDifficulty.Advanced, baseCfg,
+                matches, threads, seedStart + 2000, Path.Combine(outDir, "arm_noml_vs_stage2c"));
+
+            var report = new { label, decisionChangePct = decChangePct, mlVsNoMl, mlVsStage2C, noMlVsStage2C };
+            File.WriteAllText(Path.Combine(outDir, "ablation_report.json"), JsonSerializer.Serialize(report, JsonPretty), new UTF8Encoding(false));
+
+            string fmt(string arm, ArenaEvalStats s) =>
+                $"  {arm,-26} | WR={s.winRate * 100.0,5:F1}% (95%CI [{s.winRateCiLow * 100.0:F1}%,{s.winRateCiHigh * 100.0:F1}%]) | {s.wins}W-{s.losses}L-{s.timeouts}T (B={s.winsAsBlue} R={s.winsAsRed}) | Gold={s.avgGoldDiff:+0;-0;0} Struct={s.avgStructDiff:+0.0;-0.0;0.0} Dur={s.avgDurationMin:0.0}m | CandHardCrit={s.candHardCriticals} CandAnom/h={s.candAnomPerMatchHour:F1} OppAnom={s.oppTotalAnomalies} Gate={s.passedCompetenceGates}";
+
+            string summary =
+                $"=== Controlled ML Ablation Evaluation: {label} (N={matches}/arm, DecChange={decChangePct:F2}%) ===\n" +
+                fmt("ML vs SameBase_NoML", mlVsNoMl) + "\n" +
+                fmt("ML vs Stage2C", mlVsStage2C) + "\n" +
+                fmt("SameBase_NoML vs Stage2C", noMlVsStage2C) + "\n";
+
+            File.WriteAllText(Path.Combine(outDir, "ablation_summary.txt"), summary, new UTF8Encoding(false));
+            Console.WriteLine(summary);
+            return 0;
         }
 
         private static float[] Normalize(float[] raw)

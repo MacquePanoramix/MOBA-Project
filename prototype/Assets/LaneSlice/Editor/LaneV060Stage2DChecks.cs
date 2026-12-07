@@ -54,31 +54,35 @@ namespace Moba.LaneSlice
             LaneBotV060Macro.BuildStrategicFeatures(viewA, sA, new Vector2(sA.x, sA.y), homePt, 0, 0, null, null, bp, f14A);
             LaneBotV060Macro.BuildStrategicFeatures(viewB, sB, new Vector2(sB.x, sB.y), homePt, 0, 0, null, null, bp, f14B);
 
-            float[] d6A = new float[6], d6B = new float[6], h12 = new float[12];
-            lm.EvaluateStrategicDelta(f14A, d6A, h12);
-            lm.EvaluateStrategicDelta(f14B, d6B, h12);
+            float[] d6A = new float[BotLearnedValueModel.StratOut];
+            float[] d6B = new float[BotLearnedValueModel.StratOut];
+            float[] hStrat = new float[BotLearnedValueModel.StratHid];
+            lm.EvaluateStrategicDelta(f14A, d6A, hStrat);
+            lm.EvaluateStrategicDelta(f14B, d6B, hStrat);
 
-            for (int i = 0; i < 14; i++)
+            for (int i = 0; i < BotLearnedValueModel.StratIn; i++)
             {
                 Assert(BitConverter.SingleToInt32Bits(f14A[i]) == BitConverter.SingleToInt32Bits(f14B[i]),
                     $"Strict FoW purity violation on strategic feature[{i}].");
             }
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < BotLearnedValueModel.StratOut; i++)
             {
                 Assert(BitConverter.SingleToInt32Bits(d6A[i]) == BitConverter.SingleToInt32Bits(d6B[i]),
                     $"Strict FoW purity violation on strategic output[{i}].");
             }
 
-            float[] f12A = new float[12], f12B = new float[12], h10 = new float[10];
+            float[] f12A = new float[BotLearnedValueModel.TacIn];
+            float[] f12B = new float[BotLearnedValueModel.TacIn];
+            float[] hTac = new float[BotLearnedValueModel.TacHid];
             LaneBotLookahead.BuildTacticalFeatures(sA, sA, 5f, 0f, 1f, 0f, viewA.MatchTime, f12A);
             LaneBotLookahead.BuildTacticalFeatures(sB, sB, 5f, 0f, 1f, 0f, viewB.MatchTime, f12B);
-            for (int i = 0; i < 12; i++)
+            for (int i = 0; i < BotLearnedValueModel.TacIn; i++)
             {
                 Assert(BitConverter.SingleToInt32Bits(f12A[i]) == BitConverter.SingleToInt32Bits(f12B[i]),
                     $"Strict FoW purity violation on tactical feature[{i}].");
             }
-            Assert(BitConverter.SingleToInt32Bits(lm.EvaluateTacticalValue(f12A, h10)) ==
-                   BitConverter.SingleToInt32Bits(lm.EvaluateTacticalValue(f12B, h10)),
+            Assert(BitConverter.SingleToInt32Bits(lm.EvaluateTacticalValue(f12A, hTac)) ==
+                   BitConverter.SingleToInt32Bits(lm.EvaluateTacticalValue(f12B, hTac)),
                 "Strict FoW purity violation on tactical output.");
         }
 

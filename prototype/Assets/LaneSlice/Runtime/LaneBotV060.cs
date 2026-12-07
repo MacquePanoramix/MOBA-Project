@@ -885,8 +885,11 @@ namespace Moba.LaneSlice
             BotFightStance? stanceOverride = null;
             bool apCommitAwaken = self.heroId == LaneHeroId.AllPassive && hpPct > 0.34f &&
                 (self.passiveAwakened || (self.passiveRBuffTimer > 0.4f && activePassiveBuffs >= 2) || activePassiveBuffs >= 3);
+            bool gankAssistGoal = currentDecision.goal == BotMacroGoalKind.Countergank ||
+                                  currentDecision.goal == BotMacroGoalKind.Gank ||
+                                  currentDecision.goal == BotMacroGoalKind.ProtectAlly;
             bool runLookahead = enemyVisible && !apCommitAwaken &&
-                (enemyDist <= 9.2f || (enemyDist <= 11.8f && (hpPct < 0.72f || enemy.hp < enemy.maxHp * 0.72f)));
+                (enemyDist <= (gankAssistGoal ? 13.5f : 9.2f) || (enemyDist <= 11.8f && (hpPct < 0.72f || enemy.hp < enemy.maxHp * 0.72f)));
             if (runLookahead &&
                 LaneBotLookahead.TryPlanBestTacticalAction(
                     match, view, memory, self, enemy, enemyTower, currentDecision, skill, personality,
@@ -1403,7 +1406,7 @@ namespace Moba.LaneSlice
                 return new BotTacticalOutput { cmdKind = BotTacticalCmdKind.None, stance = stance, actionLabel = "BombEChannel" };
             }
 
-            if (self.bombWActive && (self.bombWTimeLeft <= 0.85f || (enemyVisible && enemyDist < 2.2f && hpPct < 0.55f)))
+            if (self.bombWActive && ((enemyVisible && enemyDist < 2.2f && hpPct < 0.55f) || (self.bombWTimeLeft <= 0.45f && hpPct < 0.45f && enemyVisible)))
             {
                 return MakeCast(LaneOrderKind.CastW, view.OwnFountainPos, stance, "BombWReturn", false);
             }
@@ -1422,7 +1425,7 @@ namespace Moba.LaneSlice
                 {
                     return MakeCast(LaneOrderKind.CastQ, enemyPos, BotFightStance.Disengage, "BombQPeel", false);
                 }
-                if (!self.bombWActive && self.rankW >= 1 && self.cdW <= 0f && match.Map.NavGrid != null && hpPct < 0.68f)
+                if (!self.bombWActive && self.rankW >= 1 && self.cdW <= 0f && self.bombWLastWallCd <= 0.05f && match.Map.NavGrid != null && hpPct < 0.68f)
                 {
                     Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
                     float maxThick = match.Tuning.bombWMaxThicknessFormula.Evaluate(self.rankW, self.agility);
@@ -2175,36 +2178,12 @@ namespace Moba.LaneSlice
                 }
             }
 
-            if ((towerEdgeHold || distToDest <= 0.75f || (distToDest <= 2.2f && self.speed < 0.08f)) && self.phase == LanePhase.Idle && staticWalkable)
+            if ((towerEdgeHold || distToDest <= 0.75f || (distToDest <= 2.2f && self.speed < 0.08f)) &&
+                self.phase == LanePhase.Idle && staticWalkable)
             {
-                LaneBotMechanics.GetBasicAttackSpec(match.Tuning, self, out float basicRange, out _, out _, out _);
-                bool anyTargetInRange = false;
-                float checkR = basicRange + 1.5f;
-                float checkSq = checkR * checkR;
-                for (int i = 0; i < view.VisibleEnemies.Count; i++)
+                if (!HasSafeAttackTargetInRange(match, view, self, pos, nearestTw))
                 {
-                    Vector2 ep = new Vector2(view.VisibleEnemies[i].x, view.VisibleEnemies[i].y);
-                    if ((ep - pos).sqrMagnitude <= checkSq && !IsUnsafeTowerZone(view, self, nearestTw, ep))
-                    {
-                        anyTargetInRange = true;
-                        break;
-                    }
-                }
-                if (!anyTargetInRange)
-                {
-                    for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
-                    {
-                        Vector2 mp = new Vector2(view.VisibleEnemyMinions[i].x, view.VisibleEnemyMinions[i].y);
-                        if ((mp - pos).sqrMagnitude <= checkSq && !IsUnsafeTowerZone(view, self, nearestTw, mp))
-                        {
-                            anyTargetInRange = true;
-                            break;
-                        }
-                    }
-                }
-                if (!anyTargetInRange)
-                {
-                    if (self.speed > 0.15f || LastOrderIssued == LaneOrderKind.AttackMove || LastOrderIssued == LaneOrderKind.Move)
+                    if (self.speed > 0.15f || self.isAttackMoving || LastOrderIssued == LaneOrderKind.AttackMove || LastOrderIssued == LaneOrderKind.Move)
                     {
                         SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.Stop });
                     }
@@ -2222,6 +2201,30 @@ namespace Moba.LaneSlice
             lastAttackMoveSent = destination;
             LastOrderIssued = LaneOrderKind.AttackMove;
             match.EnqueueOrApplyOrder(new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.AttackMove, point = destination });
+        }
+
+        private bool HasSafeAttackTargetInRange(LaneMatch match, TeamPerceptionView view, HeroSnap self, Vector2 pos, BotTowerView nearestTw)
+        {
+            LaneBotMechanics.GetBasicAttackSpec(match.Tuning, self, out float basicRange, out _, out _, out _);
+            float checkR = basicRange + 1.5f;
+            float checkSq = checkR * checkR;
+            for (int i = 0; i < view.VisibleEnemies.Count; i++)
+            {
+                Vector2 ep = new Vector2(view.VisibleEnemies[i].x, view.VisibleEnemies[i].y);
+                if ((ep - pos).sqrMagnitude <= checkSq && !IsUnsafeTowerZone(view, self, nearestTw, ep))
+                {
+                    return true;
+                }
+            }
+            for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
+            {
+                Vector2 mp = new Vector2(view.VisibleEnemyMinions[i].x, view.VisibleEnemyMinions[i].y);
+                if ((mp - pos).sqrMagnitude <= checkSq && !IsUnsafeTowerZone(view, self, nearestTw, mp))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private BotTacticalOutput MakeCast(LaneOrderKind kind, Vector2 pt, BotFightStance stance, string label, bool skillshot)

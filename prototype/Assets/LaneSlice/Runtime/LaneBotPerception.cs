@@ -33,6 +33,9 @@ namespace Moba.LaneSlice
         public int visibleTargetId;
         public float fireCooldown;
         public bool visibleAggroLockedOnHero;
+        public int platesRemaining;
+        public int maxPlates;
+        public bool platesActive;
     }
 
     public sealed class BotObjectiveView
@@ -52,6 +55,7 @@ namespace Moba.LaneSlice
         public float monsterHp;    // -1 when pit is inside FoW
         public float monsterMaxHp; // -1 when pit is inside FoW
         public bool pitVisible;
+        public int upcomingBlessingId;
     }
 
     /// <summary>
@@ -73,6 +77,10 @@ namespace Moba.LaneSlice
         public float JungleFirstSpawnSeconds { get; private set; } = 60f;
         public float OwnSiegeBuffTimer { get; private set; }
         public float EnemySiegeBuffTimer { get; private set; }
+        public int OwnProsperityBlessingCount { get; private set; }
+        public int EnemyProsperityBlessingCount { get; private set; }
+        public int OwnSiegeBlessingId { get; private set; }
+        public int EnemySiegeBlessingId { get; private set; }
         public string NextWandererHalf { get; private set; }
         public float NextWandererTime { get; private set; }
         public Vector2 OwnFountainPos { get; private set; }
@@ -135,6 +143,14 @@ namespace Moba.LaneSlice
             view.JungleFirstSpawnSeconds = snap.jungleFirstSpawnSeconds > 0f ? snap.jungleFirstSpawnSeconds : 60f;
             view.OwnSiegeBuffTimer = team == LaneTeam.Blue ? snap.blueSiegeBuffTimer : snap.redSiegeBuffTimer;
             view.EnemySiegeBuffTimer = team == LaneTeam.Blue ? snap.redSiegeBuffTimer : snap.blueSiegeBuffTimer;
+            view.OwnProsperityBlessingCount = team == LaneTeam.Blue
+                ? (snap.blueProsperityBlessings != null ? snap.blueProsperityBlessings.Length : 0)
+                : (snap.redProsperityBlessings != null ? snap.redProsperityBlessings.Length : 0);
+            view.EnemyProsperityBlessingCount = team == LaneTeam.Blue
+                ? (snap.redProsperityBlessings != null ? snap.redProsperityBlessings.Length : 0)
+                : (snap.blueProsperityBlessings != null ? snap.blueProsperityBlessings.Length : 0);
+            view.OwnSiegeBlessingId = team == LaneTeam.Blue ? snap.blueSiegeBlessingId : snap.redSiegeBlessingId;
+            view.EnemySiegeBlessingId = team == LaneTeam.Blue ? snap.redSiegeBlessingId : snap.blueSiegeBlessingId;
             view.NextWandererHalf = snap.nextWandererHalf ?? string.Empty;
             view.NextWandererTime = snap.nextWandererTime;
             if (match != null && match.Map != null)
@@ -318,6 +334,9 @@ namespace Moba.LaneSlice
                         visibleTargetId = ownOrSafeTarget ? t.targetId : 0,
                         fireCooldown = t.fireCooldown,
                         visibleAggroLockedOnHero = ownOrSafeTarget && t.aggroLockedOnHero,
+                        platesRemaining = t.platesRemaining,
+                        maxPlates = t.maxPlates,
+                        platesActive = t.platesActive,
                     });
                 }
             }
@@ -345,6 +364,7 @@ namespace Moba.LaneSlice
                         monsterHp = pitVis ? mo.monsterHp : -1f,
                         monsterMaxHp = pitVis ? mo.monsterMaxHp : -1f,
                         pitVisible = pitVis,
+                        upcomingBlessingId = mo.upcomingBlessingId,
                     });
                 }
             }

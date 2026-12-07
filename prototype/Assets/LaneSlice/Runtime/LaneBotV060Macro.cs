@@ -15,6 +15,7 @@ namespace Moba.LaneSlice
         private readonly float[] stratFeatures14 = new float[BotLearnedValueModel.StratIn];
         private readonly float[] stratHid12 = new float[BotLearnedValueModel.StratHid];
         private readonly float[] stratDelta6 = new float[BotLearnedValueModel.StratOut];
+        private readonly float[] bucketBaseScore6 = new float[BotLearnedValueModel.StratOut];
         private readonly BotGoalDecision[] bucketBestGoal6 = new BotGoalDecision[BotLearnedValueModel.StratOut];
         private readonly bool[] bucketHasGoal6 = new bool[BotLearnedValueModel.StratOut];
 
@@ -177,11 +178,24 @@ namespace Moba.LaneSlice
             // 3. Evaluate optional bounded learned strategic delta (zero-cheat FoW features)
             Array.Clear(stratDelta6, 0, stratDelta6.Length);
             Array.Clear(bucketHasGoal6, 0, bucketHasGoal6.Length);
+            Array.Clear(bucketBaseScore6, 0, bucketBaseScore6.Length);
+
+            int nextBuy = LaneBotBuilds.SelectNextPurchaseItemIdV060(self, buildPlan, view.IsStandardMode, out bool completesItem);
+            bool meaningfulShop = nextBuy > 0 && LaneBotBuilds.HasMeaningfulShopTripV060(self, buildPlan, view.IsStandardMode);
+            float maxPingConf = 0f;
+            for (int pi = 0; pi < pingScratch.Count; pi++)
+            {
+                if (pingScratch[pi].senderHeroId != self.id && pingScratch[pi].confidence > maxPingConf)
+                {
+                    maxPingConf = pingScratch[pi].confidence;
+                }
+            }
+
             BotTrajectorySink trajSink = policyConfig != null ? policyConfig.GetTrajectorySink() : null;
             bool needFeatures = policyConfig != null && ((policyConfig.enableLearnedModel && policyConfig.learnedModel != null) || trajSink != null);
             if (needFeatures)
             {
-                BuildStrategicFeatures(view, self, selfPos, homeLanePoint, nearbyAllies, nearbyEnemies, nearestEnemy, threatenedStruct, p, stratFeatures14);
+                BuildStrategicFeatures(view, self, selfPos, homeLanePoint, nearbyAllies, nearbyEnemies, nearestEnemy, threatenedStruct, p, stratFeatures14, role, meaningfulShop, maxPingConf, CurrentGoal, CommitAge);
                 if (policyConfig.enableLearnedModel && policyConfig.learnedModel != null)
                 {
                     policyConfig.learnedModel.EvaluateStrategicDelta(stratFeatures14, stratDelta6, stratHid12);
@@ -189,8 +203,6 @@ namespace Moba.LaneSlice
             }
 
             // 4. Candidate Scoring (Opportunity Cost + Stage 2C Hierarchical Sequence Bonuses)
-            int nextBuy = LaneBotBuilds.SelectNextPurchaseItemIdV060(self, buildPlan, view.IsStandardMode, out bool completesItem);
-            bool meaningfulShop = nextBuy > 0 && LaneBotBuilds.HasMeaningfulShopTripV060(self, buildPlan, view.IsStandardMode);
             int hugeThreshold = Mathf.RoundToInt((view.IsStandardMode ? 2250 : 1550) * p.recallGoldThresholdMult * goldMult);
             int bigThreshold = Mathf.RoundToInt((view.IsStandardMode ? 1550 : 1050) * p.recallGoldThresholdMult * goldMult);
             BotStrategicBonuses seqBonuses = LaneBotStrategicPlanner.EvaluateSequenceBonuses(
@@ -224,8 +236,9 @@ namespace Moba.LaneSlice
                 }
                 float travelDist = Vector2.Distance(selfPos, dest);
                 float travelCost = (travelDist / moveSpd) * p.travelTimePenaltyPerSec * travelScale;
+                float baseScore = adjRaw - travelCost;
                 float learnedAdj = GetLearnedDeltaForGoal(kind, stratDelta6);
-                float score = adjRaw - travelCost + learnedAdj;
+                float score = baseScore + learnedAdj;
 
                 if (score > top1Score)
                 {
@@ -257,6 +270,7 @@ namespace Moba.LaneSlice
                 if (!bucketHasGoal6[bucket] || score > bucketBestGoal6[bucket].score)
                 {
                     bucketBestGoal6[bucket] = candDec;
+                    bucketBaseScore6[bucket] = baseScore;
                     bucketHasGoal6[bucket] = true;
                 }
 
@@ -313,22 +327,28 @@ namespace Moba.LaneSlice
                 Consider(BotMacroGoalKind.ProtectAlly, prot, ap, homeLane, woundedAlly.id, travelScale: 0.45f);
             }
 
-            // Contest Major Objectives (Prosperity & Siege)
+            // Contest Major Objectives (Prosperity & Siege, aware of Stage 3A pre-announced blessings)
             for (int oi = 0; oi < view.Objectives.Count; oi++)
             {
                 BotObjectiveView obj = view.Objectives[oi];
                 Vector2 objPos = new Vector2(obj.x, obj.y);
                 float dist = Vector2.Distance(selfPos, objPos);
                 if (isBeginner && dist > 24f) continue;
+                float blessingMod = 1.0f;
+                if (obj.upcomingBlessingId > 0)
+                {
+                    if (obj.kind == MajorObjectiveKind.Prosperity && view.MatchTime < 1200f) blessingMod = 1.08f;
+                    else if (obj.kind == MajorObjectiveKind.Siege && view.MatchTime >= 600f) blessingMod = 1.09f;
+                }
                 if (obj.phase == MajorObjectivePhase.Capturing)
                 {
-                    float urg = p.objectiveCaptureWeight * (dist < 28f ? 1.06f : 0.85f);
+                    float urg = p.objectiveCaptureWeight * (dist < 28f ? 1.06f : 0.85f) * blessingMod;
                     if (role == BotRole.AdvancedJungle || isSupport || dist < 18f) urg *= 1.06f;
                     Consider(BotMacroGoalKind.ContestObjective, urg * personality.teamCooperation * objMult, objPos, "Mid", 0, dist < 16f && hpPct > 0.35f, travelScale: 0.55f);
                 }
                 else if (obj.phase == MajorObjectivePhase.Alive && view.MatchTime >= 240f)
                 {
-                    float objScore = p.objectiveAliveWeight * (dist < 32f ? 1.04f : 0.72f) * personality.teamCooperation * objMult;
+                    float objScore = p.objectiveAliveWeight * (dist < 32f ? 1.04f : 0.72f) * blessingMod * personality.teamCooperation * objMult;
                     if (nearbyAllies >= 2 || role == BotRole.AdvancedJungle) objScore += 0.16f * objMult;
                     Consider(BotMacroGoalKind.ContestObjective, objScore, objPos, "Mid", 0, false, travelScale: 0.65f);
                 }
@@ -406,9 +426,34 @@ namespace Moba.LaneSlice
                 }
             }
 
-            // Jungler role: Pre-60s active utility + SafeJg vs AdvJg strict camp zoning + Ganks + Invades
+            // Jungler role: Countergank urgent allied skirmishes at any match time + SafeJg/AdvJg zoning + Ganks + Invades
             if (isJungler)
             {
+                if (woundedAlly != null && hpPct >= 0.42f && view.VisibleEnemies.Count > 0)
+                {
+                    Vector2 allyPos = new Vector2(woundedAlly.x, woundedAlly.y);
+                    HeroSnap gankThreat = null;
+                    float bestThreatD = float.MaxValue;
+                    for (int i = 0; i < view.VisibleEnemies.Count; i++)
+                    {
+                        HeroSnap ve = view.VisibleEnemies[i];
+                        Vector2 ePos = new Vector2(ve.x, ve.y);
+                        float dAlly = Vector2.Distance(allyPos, ePos);
+                        float dSelf = Vector2.Distance(selfPos, ePos);
+                        if (dAlly <= 16.0f && dSelf / moveSpd <= 11.0f && dSelf < bestThreatD)
+                        {
+                            bestThreatD = dSelf;
+                            gankThreat = ve;
+                        }
+                    }
+                    if (gankThreat != null)
+                    {
+                        Vector2 threatPos = new Vector2(gankThreat.x, gankThreat.y);
+                        float cgScore = Mathf.Max(0.95f, p.countergankWeight) * personality.teamCooperation * gankMult;
+                        Consider(BotMacroGoalKind.Countergank, cgScore, threatPos, homeLane, gankThreat.id, isEmergency: bestThreatD <= 14.0f, travelScale: 0.35f);
+                    }
+                }
+
                 if (view.JungleUnlocked)
                 {
                     BotCampMemory bestCamp = PickBestCampV060(memory, comms, self.id, selfPos, self.level, role, view.MatchTime);
@@ -582,33 +627,61 @@ namespace Moba.LaneSlice
 
             byte validBucketMask = 0;
             int validBucketCount = 0;
+            int baseBestBucket = MapGoalToBucket(best.goal);
+            int learnedBestBucket = baseBestBucket;
+            float maxBaseBucket = float.MinValue;
+            float maxLearnedBucket = float.MinValue;
             for (int b = 0; b < BotLearnedValueModel.StratOut; b++)
             {
                 if (bucketHasGoal6[b])
                 {
                     validBucketMask |= (byte)(1 << b);
                     validBucketCount++;
+                    if (bucketBaseScore6[b] > maxBaseBucket)
+                    {
+                        maxBaseBucket = bucketBaseScore6[b];
+                        baseBestBucket = b;
+                    }
+                    float totalB = bucketBaseScore6[b] + stratDelta6[b];
+                    if (totalB > maxLearnedBucket)
+                    {
+                        maxLearnedBucket = totalB;
+                        learnedBestBucket = b;
+                    }
+                }
+            }
+
+            if (trajSink != null && policyConfig != null && policyConfig.enableLearnedModel && policyConfig.learnedModel != null &&
+                !best.isEmergency && validBucketCount > 1 &&
+                (trajSink.TrackBothTeams || trajSink.TrackedTeam == view.Team))
+            {
+                trajSink.TotalEvaluatedMacroDecisions++;
+                if (learnedBestBucket != baseBestBucket)
+                {
+                    trajSink.LearnedFlippedMacroDecisions++;
                 }
             }
 
             float chosenLogProb = 0f;
+            bool sampledByPolicy = false;
             if (policyConfig != null && policyConfig.ppoExplorationTemp > 0f &&
                 policyConfig.enableLearnedModel && policyConfig.learnedModel != null &&
                 !best.isEmergency && validBucketCount > 1)
             {
+                sampledByPolicy = true;
                 float temp = Mathf.Max(0.05f, policyConfig.ppoExplorationTemp);
                 float maxLogit = float.MinValue;
                 for (int b = 0; b < BotLearnedValueModel.StratOut; b++)
                 {
                     if (!bucketHasGoal6[b]) continue;
-                    float logit = stratDelta6[b] / temp;
+                    float logit = (bucketBaseScore6[b] + stratDelta6[b]) / temp;
                     if (logit > maxLogit) maxLogit = logit;
                 }
                 float sumExp = 0f;
                 for (int b = 0; b < BotLearnedValueModel.StratOut; b++)
                 {
                     if (!bucketHasGoal6[b]) continue;
-                    sumExp += Mathf.Exp(stratDelta6[b] / temp - maxLogit);
+                    sumExp += Mathf.Exp((bucketBaseScore6[b] + stratDelta6[b]) / temp - maxLogit);
                 }
                 uint h = unchecked((uint)((match != null ? match.MatchSeed : 1) * 747796405 + self.id * 2654435761u + view.Tick * 2246822519u));
                 h ^= h >> 13;
@@ -621,7 +694,7 @@ namespace Moba.LaneSlice
                 for (int b = 0; b < BotLearnedValueModel.StratOut; b++)
                 {
                     if (!bucketHasGoal6[b]) continue;
-                    float pB = Mathf.Exp(stratDelta6[b] / temp - maxLogit) / Mathf.Max(1e-6f, sumExp);
+                    float pB = Mathf.Exp((bucketBaseScore6[b] + stratDelta6[b]) / temp - maxLogit) / Mathf.Max(1e-6f, sumExp);
                     cdf += pB;
                     if (u <= cdf)
                     {
@@ -650,7 +723,7 @@ namespace Moba.LaneSlice
                     SetSoftTeamClaim(comms, currentGoalLive, self.id, view.MatchTime);
                     if (trajSink != null)
                     {
-                        RecordMacroTrajectorySample(trajSink, match, view, self, role, stratFeatures14, validBucketMask, MapGoalToBucket(currentGoalLive.goal), 0f);
+                        RecordMacroTrajectorySample(trajSink, match, view, self, role, stratFeatures14, bucketBaseScore6, validBucketMask, MapGoalToBucket(currentGoalLive.goal), 0f, false, baseBestBucket);
                     }
                     return currentGoalLive;
                 }
@@ -665,7 +738,7 @@ namespace Moba.LaneSlice
             SetSoftTeamClaim(comms, finalDec, self.id, view.MatchTime);
             if (trajSink != null)
             {
-                RecordMacroTrajectorySample(trajSink, match, view, self, role, stratFeatures14, validBucketMask, MapGoalToBucket(finalDec.goal), chosenLogProb);
+                RecordMacroTrajectorySample(trajSink, match, view, self, role, stratFeatures14, bucketBaseScore6, validBucketMask, MapGoalToBucket(finalDec.goal), chosenLogProb, sampledByPolicy, baseBestBucket);
             }
             return finalDec;
         }
@@ -872,8 +945,9 @@ namespace Moba.LaneSlice
                     }
                     if ((tankingMinions >= 2 || (tankingMinions >= 1 && self.level >= 9 && hpPct > 0.62f)) && hpPct > 0.52f)
                     {
+                        float plateBonus = (targetStruct.platesActive && targetStruct.platesRemaining > 0 && view.MatchTime < 840f) ? 0.14f : 0f;
                         goal = BotMacroGoalKind.Siege;
-                        score = p.siegeStructureWeight * 0.92f * personality.aggression;
+                        score = p.siegeStructureWeight * 0.92f * personality.aggression + plateBonus;
                         targetPos = tPos;
                         targetId = targetStruct.id;
                         return;
@@ -1454,16 +1528,18 @@ namespace Moba.LaneSlice
         public static void BuildStrategicFeatures(
             TeamPerceptionView view, HeroSnap self, Vector2 selfPos, Vector2 homeLanePoint,
             int nearbyAllies, int nearbyEnemies, HeroSnap nearestEnemy, BotTowerView threatenedStruct,
-            BotPolicyParams p, float[] out14)
+            BotPolicyParams p, float[] out48,
+            BotRole role = BotRole.TopSolo, bool meaningfulShopReady = false, float maxPingConf = 0f,
+            BotMacroGoalKind currentGoal = BotMacroGoalKind.Farm, float commitAge = 0f)
         {
-            out14[0] = self.maxHp > 0f ? (self.hp / self.maxHp) * 2f - 1f : 0f;
-            out14[1] = (self.resourceKind == HeroResourceKind.Mana && self.maxMana > 0f) ? (self.mana / self.maxMana) * 2f - 1f : 0.5f;
-            out14[2] = Mathf.Clamp01(self.level / 22f) * 2f - 1f;
-            out14[3] = Mathf.Clamp01(self.gold / 3000f) * 2f - 1f;
-            out14[4] = Mathf.Clamp01(view.MatchTime / 2400f) * 2f - 1f;
-            out14[5] = Mathf.Clamp01(nearbyAllies / 3f);
-            out14[6] = Mathf.Clamp01(nearbyEnemies / 3f);
-            out14[7] = nearestEnemy != null ? (EstimatePowerRatio(self, nearestEnemy, nearbyAllies, nearbyEnemies) - 1f) : 0f;
+            out48[0] = self.maxHp > 0f ? (self.hp / self.maxHp) * 2f - 1f : 0f;
+            out48[1] = (self.resourceKind == HeroResourceKind.Mana && self.maxMana > 0f) ? (self.mana / self.maxMana) * 2f - 1f : 0.5f;
+            out48[2] = Mathf.Clamp01(self.level / 22f) * 2f - 1f;
+            out48[3] = Mathf.Clamp01(self.gold / 3000f) * 2f - 1f;
+            out48[4] = Mathf.Clamp01(view.MatchTime / 2400f) * 2f - 1f;
+            out48[5] = Mathf.Clamp01(nearbyAllies / 3f);
+            out48[6] = Mathf.Clamp01(nearbyEnemies / 3f);
+            out48[7] = nearestEnemy != null ? (EstimatePowerRatio(self, nearestEnemy, nearbyAllies, nearbyEnemies) - 1f) : 0f;
             int enemyMins = 0, allyMins = 0;
             for (int i = 0; i < view.VisibleEnemyMinions.Count; i++)
             {
@@ -1473,18 +1549,104 @@ namespace Moba.LaneSlice
             {
                 if ((new Vector2(view.AlliedMinions[i].x, view.AlliedMinions[i].y) - selfPos).sqrMagnitude <= 196f) allyMins++;
             }
-            out14[8] = Mathf.Clamp01(enemyMins / 8f);
-            out14[9] = Mathf.Clamp01(allyMins / 8f);
-            out14[10] = Mathf.Clamp01(Vector2.Distance(selfPos, homeLanePoint) / 80f);
+            out48[8] = Mathf.Clamp01(enemyMins / 8f);
+            out48[9] = Mathf.Clamp01(allyMins / 8f);
+            out48[10] = Mathf.Clamp01(Vector2.Distance(selfPos, homeLanePoint) / 80f);
             float objUrg = 0f;
+            float nearestObjDist = 200f;
             for (int i = 0; i < view.Objectives.Count; i++)
             {
-                if (view.Objectives[i].phase == MajorObjectivePhase.Capturing) objUrg = 1f;
-                else if (view.Objectives[i].phase == MajorObjectivePhase.Alive && objUrg < 0.5f) objUrg = 0.5f;
+                BotObjectiveView mo = view.Objectives[i];
+                if (mo.phase == MajorObjectivePhase.Capturing) objUrg = 1f;
+                else if (mo.phase == MajorObjectivePhase.Alive && objUrg < 0.5f) objUrg = 0.5f;
+                float od = Vector2.Distance(selfPos, new Vector2(mo.x, mo.y));
+                if ((mo.phase == MajorObjectivePhase.Alive || mo.phase == MajorObjectivePhase.Capturing) && od < nearestObjDist)
+                {
+                    nearestObjDist = od;
+                }
             }
-            out14[11] = objUrg;
-            out14[12] = threatenedStruct != null ? (threatenedStruct.structureKind == LaneStructureKind.Core ? 1f : 0.6f) : 0f;
-            out14[13] = view.JungleUnlocked ? 1f : -1f;
+            out48[11] = objUrg;
+            out48[12] = threatenedStruct != null ? (threatenedStruct.structureKind == LaneStructureKind.Core ? 1f : 0.6f) : 0f;
+            out48[13] = view.JungleUnlocked ? 1f : -1f;
+
+            if (out48.Length >= BotLearnedValueModel.V2StratIn)
+            {
+                // [14..19] Role 1-hot
+                out48[14] = role == BotRole.TopSolo ? 1f : 0f;
+                out48[15] = role == BotRole.MidSolo ? 1f : 0f;
+                out48[16] = role == BotRole.BotCarry ? 1f : 0f;
+                out48[17] = role == BotRole.Support ? 1f : 0f;
+                out48[18] = role == BotRole.SafeJungle ? 1f : 0f;
+                out48[19] = role == BotRole.AdvancedJungle ? 1f : 0f;
+
+                // [20..25] Hero kit & personal economy (strictly FoW/self)
+                bool isRanged = self.heroId == LaneHeroId.Miravel ||
+                                self.heroId == LaneHeroId.LaserShooter ||
+                                self.heroId == LaneHeroId.BombPlanter;
+                out48[20] = isRanged ? 1f : -1f;
+                out48[21] = self.resourceKind == HeroResourceKind.None ? 1f : -1f;
+                out48[22] = (self.rankR > 0 && self.cdR <= 0.1f) ? 1f : -1f;
+                float expGold = Mathf.Max(500f, 350f + Mathf.Max(0f, view.MatchTime) * 4.2f);
+                float totalG = self.totalGoldEarned > 0 ? self.totalGoldEarned : self.gold;
+                out48[23] = Mathf.Clamp((totalG / expGold) - 1f, -1f, 1.5f);
+                out48[24] = meaningfulShopReady ? 1f : -1f;
+
+                int aliveAllies = 0;
+                for (int i = 0; i < view.Allies.Count; i++)
+                {
+                    if (view.Allies[i].phase != LanePhase.Dead) aliveAllies++;
+                }
+                out48[25] = view.Allies.Count > 0 ? ((float)aliveAllies / view.Allies.Count) * 2f - 1f : 0f;
+
+                // [26..31] Macro structure, Stage 3 plating/blessings & comms state
+                int allyTowers = 0, enemyTowers = 0;
+                bool coreOrRaxExp = false;
+                for (int i = 0; i < view.Towers.Count; i++)
+                {
+                    BotTowerView tw = view.Towers[i];
+                    if (!tw.alive) continue;
+                    if (tw.team == view.Team) allyTowers++;
+                    else
+                    {
+                        enemyTowers++;
+                        if (!tw.invulnerable && (tw.structureKind == LaneStructureKind.Core || tw.structureKind == LaneStructureKind.Barracks))
+                        {
+                            coreOrRaxExp = true;
+                        }
+                    }
+                }
+                out48[26] = Mathf.Clamp((allyTowers - enemyTowers) / 11f, -1f, 1f);
+                out48[27] = coreOrRaxExp ? 1f : -1f;
+                float ownBl = view.OwnProsperityBlessingCount + (view.OwnSiegeBuffTimer > 0f ? 1f : 0f);
+                float enemyBl = view.EnemyProsperityBlessingCount + (view.EnemySiegeBuffTimer > 0f ? 1f : 0f);
+                out48[28] = Mathf.Clamp((ownBl - enemyBl) / 4f, -1f, 1f);
+                out48[29] = Mathf.Clamp01(1f - nearestObjDist / 160f) * 2f - 1f;
+                out48[30] = (view.IsStandardMode && view.MatchTime < 840f) ? 1f : -1f;
+                out48[31] = Mathf.Clamp01(maxPingConf) * 2f - 1f;
+            }
+
+            if (out48.Length >= BotLearnedValueModel.StratIn)
+            {
+                // [32..37] Hero identity 1-hot (strictly own hero id)
+                out48[32] = self.heroId == LaneHeroId.Ogre ? 1f : 0f;
+                out48[33] = self.heroId == LaneHeroId.Miravel ? 1f : 0f;
+                out48[34] = self.heroId == LaneHeroId.Swordsman ? 1f : 0f;
+                out48[35] = self.heroId == LaneHeroId.LaserShooter ? 1f : 0f;
+                out48[36] = self.heroId == LaneHeroId.AllPassive ? 1f : 0f;
+                out48[37] = self.heroId == LaneHeroId.BombPlanter ? 1f : 0f;
+
+                // [38..47] Own defensive, goal commitment, combat stats & basic ability readiness (100% FoW-safe)
+                out48[38] = Mathf.Clamp01(self.deaths / 10f) * 2f - 1f;
+                out48[39] = Mathf.Clamp01(view.VisibleEnemies.Count / Math.Max(1f, view.Allies.Count)) * 2f - 1f;
+                out48[40] = (MapGoalToBucket(currentGoal) / 5f) * 2f - 1f;
+                out48[41] = Mathf.Clamp01(commitAge / 15f) * 2f - 1f;
+                out48[42] = Mathf.Clamp01(self.armor / 180f) * 2f - 1f;
+                out48[43] = Mathf.Clamp01(self.attackDamage / 250f) * 2f - 1f;
+                out48[44] = (self.rankQ > 0 && self.cdQ <= 0.1f) ? 1f : -1f;
+                out48[45] = (self.rankW > 0 && self.cdW <= 0.1f) ? 1f : -1f;
+                out48[46] = (self.rankE > 0 && self.cdE <= 0.1f) ? 1f : -1f;
+                out48[47] = self.maxHp > 0f ? Mathf.Clamp01(self.shieldHp / (self.maxHp * 0.35f)) * 2f - 1f : -1f;
+            }
         }
 
         public static int MapGoalToBucket(BotMacroGoalKind kind)
@@ -1517,16 +1679,19 @@ namespace Moba.LaneSlice
 
         private static void RecordMacroTrajectorySample(
             BotTrajectorySink sink, LaneMatch match, TeamPerceptionView view, HeroSnap self, BotRole role,
-            float[] stratFeatures14, byte validMask, int chosenBucket, float chosenLogProb)
+            float[] stratFeatures14, float[] baseScores6, byte validMask, int chosenBucket, float chosenLogProb,
+            bool sampledByPolicy, int baseBestBucket)
         {
             if (sink == null || (!sink.TrackBothTeams && sink.TrackedTeam != view.Team)) return;
 
-            int allyKills = 0, allyGold = 0, allyAlive = 0;
+            int allyKills = 0, allyGold = 0, allyTotalGold = 0, allyAlive = 0, allyLevels = 0;
             for (int i = 0; i < view.Allies.Count; i++)
             {
                 HeroSnap a = view.Allies[i];
                 allyKills += a.kills;
                 allyGold += a.gold;
+                allyTotalGold += a.totalGoldEarned > 0 ? a.totalGoldEarned : a.gold;
+                allyLevels += a.level;
                 if (a.phase != LanePhase.Dead) allyAlive++;
             }
 
@@ -1546,13 +1711,30 @@ namespace Moba.LaneSlice
             var f14Copy = new float[BotLearnedValueModel.StratIn];
             Array.Copy(stratFeatures14, f14Copy, BotLearnedValueModel.StratIn);
 
+            var baseCopy = new float[BotLearnedValueModel.StratOut];
+            if (baseScores6 != null)
+            {
+                Array.Copy(baseScores6, baseCopy, Math.Min(baseScores6.Length, BotLearnedValueModel.StratOut));
+            }
+
             var ctx6 = new float[6];
-            ctx6[0] = Mathf.Clamp((allyGold - 3000f) / 6000f, -1f, 2f);
+            ctx6[0] = Mathf.Clamp((allyTotalGold - 3000f) / 12000f, -1f, 2f);
             ctx6[1] = Mathf.Clamp((allyKills - view.Allies.Count * 2f) / 20f, -1f, 2f);
             ctx6[2] = (allyTowers - enemyTowers) / 11f;
             ctx6[3] = Mathf.Clamp01(teamObjs / 4f);
             ctx6[4] = Mathf.Clamp01(allyAlive / 6f);
             ctx6[5] = Mathf.Clamp01(view.MatchTime / 2700f);
+
+            var ctx12 = new float[12];
+            for (int i = 0; i < 6; i++) ctx12[i] = ctx6[i];
+            int selfTotalG = self.totalGoldEarned > 0 ? self.totalGoldEarned : self.gold;
+            float selfNonHeroDmg = Mathf.Max(0f, self.damageDealtTotal - self.damageDealtToHeroes);
+            ctx12[6] = Mathf.Clamp01(allyLevels / Mathf.Max(1f, view.Allies.Count * 22f));
+            ctx12[7] = Mathf.Clamp((selfTotalG - 500f) / 10000f, -0.5f, 2f);
+            ctx12[8] = Mathf.Clamp01(self.creepScore / 200f);
+            ctx12[9] = Mathf.Clamp01(self.damageDealtToHeroes / 25000f);
+            ctx12[10] = Mathf.Clamp01(selfNonHeroDmg / 12000f);
+            ctx12[11] = Mathf.Clamp((view.OwnProsperityBlessingCount - view.EnemyProsperityBlessingCount) / 3f, -1f, 1f);
 
             sink.MacroSamples.Add(new BotMacroDecisionSample
             {
@@ -1562,10 +1744,19 @@ namespace Moba.LaneSlice
                 role = role,
                 features14 = f14Copy,
                 teamCtx6 = ctx6,
+                teamCtx12 = ctx12,
+                baseBucketScores6 = baseCopy,
                 validBucketMask = validMask,
                 chosenBucket = chosenBucket,
                 chosenLogProb = chosenLogProb,
+                sampledByPolicy = sampledByPolicy,
+                baseBestBucket = baseBestBucket,
                 teamGold = allyGold,
+                teamTotalGold = allyTotalGold,
+                selfTotalGold = selfTotalG,
+                selfCs = self.creepScore,
+                selfHeroDmg = self.damageDealtToHeroes,
+                selfStructDmg = selfNonHeroDmg,
                 teamKills = allyKills,
                 ownDeaths = self.deaths,
                 enemyTowersAlive = enemyTowers,

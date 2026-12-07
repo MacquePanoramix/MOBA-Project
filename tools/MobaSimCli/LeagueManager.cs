@@ -387,6 +387,11 @@ namespace MobaSimCli
 
             for (int gen = startGen + 1; gen <= generations; gen++)
             {
+                if (IsStopRequested(outDir))
+                {
+                    Console.WriteLine($"[League CMA-ES] Graceful STOP_REQUESTED detected before Gen {gen}/{generations}; preserving checkpoint.");
+                    break;
+                }
                 var sw = Stopwatch.StartNew();
                 var candNorms = new List<float[]>(popSize);
                 var candCfgs = new List<BotPolicyConfig>(popSize);
@@ -523,12 +528,37 @@ namespace MobaSimCli
                 ArenaEvalStats st = BotOptimizer.AggregateArenaStats($"lg_{ci}", "V060", "League", resPer[ci], sidePer[ci], sw.Elapsed.TotalSeconds / Math.Max(1, cands.Count));
                 MechanicalBenchmarkReport mr = LaneMechanicalBenchmarks.RunAllScenarios(Math.Max(4, mechEnc), seedBase + 500, BotBrainKind.V060, BotDifficulty.Expert, threads, cands[ci], null);
                 st.mechOverall = mr.overallCompositeScore;
-                double critM = st.criticalAnomalies / (double)Math.Max(1, st.matches);
-                double warnM = st.warningAnomalies / (double)Math.Max(1, st.matches);
-                st.fitness = 0.52 * st.winRate + 0.25 * (st.mechOverall / 100.0) + 0.13 * Math.Clamp(0.5 + st.avgStructDiff / 16.0, 0.0, 1.0) - 0.25 * critM - 0.12 * Math.Min(2.0, warnM / 12.0);
+                double candHardPerM = st.candHardCriticals / (double)Math.Max(1, st.matches);
+                double candAnomPerM = st.candTotalAnomalies / (double)Math.Max(1, st.matches);
+                double mechFloorPen = st.mechOverall < 78.5 ? 0.08 * (78.5 - st.mechOverall) : 0.0;
+                st.passedCompetenceGates = st.candHardCriticals == 0 && st.timeouts == 0 && st.avgDurationMin <= 70.0;
+                st.fitness = 0.50 * st.winRate
+                           + 0.25 * (st.mechOverall / 100.0)
+                           + 0.15 * Math.Clamp(0.5 + st.avgStructDiff / 16.0, 0.0, 1.0)
+                           - 0.50 * candHardPerM
+                           - 0.10 * Math.Min(2.0, candAnomPerM / 8.0)
+                           - mechFloorPen;
                 outStats.Add(st);
             }
             return outStats;
+        }
+
+        internal static bool IsStopRequested(string outDir)
+        {
+            if (string.IsNullOrEmpty(outDir)) return false;
+            try
+            {
+                if (File.Exists(Path.Combine(outDir, "STOP_REQUESTED"))) return true;
+                DirectoryInfo parent = Directory.GetParent(Path.GetFullPath(outDir));
+                while (parent != null)
+                {
+                    if (File.Exists(Path.Combine(parent.FullName, "STOP_REQUESTED"))) return true;
+                    if (string.Equals(parent.Name, "Artifacts", StringComparison.OrdinalIgnoreCase)) break;
+                    parent = parent.Parent;
+                }
+            }
+            catch { }
+            return false;
         }
 
         private static float[] Normalize(float[] raw)

@@ -21,6 +21,8 @@
     <Compile Include="CurriculumAcademy.cs" />
     <Compile Include="LeagueManager.cs" />
     <Compile Include="RlPolicyTrainer.cs" />
+    <Compile Include="CampaignRunner.cs" />
+    <Compile Include="GrandCampaignRunner.cs" />
     <Compile Include="SpecialistTeachers.cs" />
     <Compile Include="Program.cs" />
 

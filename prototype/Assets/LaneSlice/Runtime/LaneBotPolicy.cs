@@ -197,148 +197,300 @@ namespace Moba.LaneSlice
     }
 
     /// <summary>
-    /// Compact FoW-only 2-layer tanh neural value evaluator for strategic goal preference deltas
-    /// (14->12->6) and short-horizon tactical engagement scoring (12->10->1). Total: 399 weights.
+    /// FoW-only 3-layer tanh neural value evaluator for strategic residual deltas
+    /// (v3: 48->64->48->6 + tactical 24->32->16->1 = 7895 weights) with full backward
+    /// compatibility for v2 checkpoints (32->32->6 + 18->20->1 = 1655 weights).
     /// Operates zero-allocation in inference and enforces strict zero-cheat FoW inputs.
     /// </summary>
     [Serializable]
     public sealed class BotLearnedValueModel
     {
-        public const int StratIn = 14;
-        public const int StratHid = 12;
+        public const int CurrentSchemaVersion = 3;
+        public const int V2SchemaVersion = 2;
+
+        public const int V2StratIn = 32;
+        public const int V2StratHid = 32;
+        public const int V2TacIn = 18;
+        public const int V2TacHid = 20;
+        public const int V2TotalWeightCount =
+            V2StratIn * V2StratHid + V2StratHid + V2StratHid * StratOut + StratOut +
+            V2TacIn * V2TacHid + V2TacHid + V2TacHid * TacOut + TacOut; // 1655
+
+        public const int StratIn = 48;
+        public const int StratHid = 64;
+        public const int StratHid2 = 48;
         public const int StratOut = 6; // [0]=Farm/Wave, [1]=Trade/Gank, [2]=Push/Siege, [3]=Defend, [4]=Objective, [5]=Recall
 
-        public const int TacIn = 12;
-        public const int TacHid = 10;
+        public const int TacIn = 24;
+        public const int TacHid = 32;
+        public const int TacHid2 = 16;
         public const int TacOut = 1;
 
         public const int TotalWeightCount =
-            StratIn * StratHid + StratHid + StratHid * StratOut + StratOut +
-            TacIn * TacHid + TacHid + TacHid * TacOut + TacOut; // 258 + 141 = 399
+            StratIn * StratHid + StratHid + StratHid * StratHid2 + StratHid2 + StratHid2 * StratOut + StratOut +
+            TacIn * TacHid + TacHid + TacHid * TacHid2 + TacHid2 + TacHid2 * TacOut + TacOut; // 6550 + 1345 = 7895
 
-        public float stratBlendScale = 0.24f;
-        public float tacBlendScale = 0.35f;
+        public int schemaVersion = CurrentSchemaVersion;
+        public float stratBlendScale = 0.72f;
+        public float tacBlendScale = 0.48f;
 
         public float[] stratW1 = new float[StratIn * StratHid];
         public float[] stratB1 = new float[StratHid];
-        public float[] stratW2 = new float[StratHid * StratOut];
-        public float[] stratB2 = new float[StratOut];
+        public float[] stratW2 = new float[StratHid * StratHid2];
+        public float[] stratB2 = new float[StratHid2];
+        public float[] stratW3 = new float[StratHid2 * StratOut];
+        public float[] stratB3 = new float[StratOut];
 
         public float[] tacW1 = new float[TacIn * TacHid];
         public float[] tacB1 = new float[TacHid];
-        public float[] tacW2 = new float[TacHid * TacOut];
-        public float[] tacB2 = new float[TacOut];
+        public float[] tacW2 = new float[TacHid * TacHid2];
+        public float[] tacB2 = new float[TacHid2];
+        public float[] tacW3 = new float[TacHid2 * TacOut];
+        public float[] tacB3 = new float[TacOut];
+
+        public bool IsV2ArchitectureValid() =>
+            schemaVersion == V2SchemaVersion &&
+            stratW1 != null && stratW1.Length == V2StratIn * V2StratHid &&
+            stratB1 != null && stratB1.Length == V2StratHid &&
+            stratW2 != null && stratW2.Length == V2StratHid * StratOut &&
+            stratB2 != null && stratB2.Length == StratOut &&
+            tacW1 != null && tacW1.Length == V2TacIn * V2TacHid &&
+            tacB1 != null && tacB1.Length == V2TacHid &&
+            tacW2 != null && tacW2.Length == V2TacHid * TacOut &&
+            tacB2 != null && tacB2.Length == TacOut;
+
+        public bool IsV3ArchitectureValid() =>
+            schemaVersion == CurrentSchemaVersion &&
+            stratW1 != null && stratW1.Length == StratIn * StratHid &&
+            stratB1 != null && stratB1.Length == StratHid &&
+            stratW2 != null && stratW2.Length == StratHid * StratHid2 &&
+            stratB2 != null && stratB2.Length == StratHid2 &&
+            stratW3 != null && stratW3.Length == StratHid2 * StratOut &&
+            stratB3 != null && stratB3.Length == StratOut &&
+            tacW1 != null && tacW1.Length == TacIn * TacHid &&
+            tacB1 != null && tacB1.Length == TacHid &&
+            tacW2 != null && tacW2.Length == TacHid * TacHid2 &&
+            tacB2 != null && tacB2.Length == TacHid2 &&
+            tacW3 != null && tacW3.Length == TacHid2 * TacOut &&
+            tacB3 != null && tacB3.Length == TacOut;
+
+        public bool IsArchitectureValid() => IsV3ArchitectureValid() || IsV2ArchitectureValid();
 
         public static BotLearnedValueModel CreateZeroInitialized(int seed = 101)
         {
             var m = new BotLearnedValueModel();
             uint s = (uint)(seed * 747796405 + 2891336453);
-            // Small Xavier first-layer init + zero output layer so initial policy matches exact planner baseline!
-            float sScale = 0.20f;
-            for (int i = 0; i < m.stratW1.Length; i++) m.stratW1[i] = NextSigned(ref s) * sScale;
-            for (int i = 0; i < m.tacW1.Length; i++) m.tacW1[i] = NextSigned(ref s) * sScale;
+            // Xavier-scaled input/hidden layers + zero output layer so initial residual delta is exact 0.
+            float sScale1 = 0.13f;
+            float sScale2 = 0.15f;
+            float tScale1 = 0.15f;
+            float tScale2 = 0.18f;
+            for (int i = 0; i < m.stratW1.Length; i++) m.stratW1[i] = NextSigned(ref s) * sScale1;
+            for (int i = 0; i < m.stratW2.Length; i++) m.stratW2[i] = NextSigned(ref s) * sScale2;
+            for (int i = 0; i < m.tacW1.Length; i++) m.tacW1[i] = NextSigned(ref s) * tScale1;
+            for (int i = 0; i < m.tacW2.Length; i++) m.tacW2[i] = NextSigned(ref s) * tScale2;
+            return m;
+        }
+
+        public static BotLearnedValueModel CreateZeroInitializedV2(int seed = 101)
+        {
+            var m = new BotLearnedValueModel
+            {
+                schemaVersion = V2SchemaVersion,
+                stratBlendScale = 0.35f,
+                tacBlendScale = 0.38f,
+                stratW1 = new float[V2StratIn * V2StratHid],
+                stratB1 = new float[V2StratHid],
+                stratW2 = new float[V2StratHid * StratOut],
+                stratB2 = new float[StratOut],
+                stratW3 = Array.Empty<float>(),
+                stratB3 = Array.Empty<float>(),
+                tacW1 = new float[V2TacIn * V2TacHid],
+                tacB1 = new float[V2TacHid],
+                tacW2 = new float[V2TacHid * TacOut],
+                tacB2 = new float[TacOut],
+                tacW3 = Array.Empty<float>(),
+                tacB3 = Array.Empty<float>(),
+            };
+            uint s = (uint)(seed * 747796405 + 2891336453);
+            for (int i = 0; i < m.stratW1.Length; i++) m.stratW1[i] = NextSigned(ref s) * 0.14f;
+            for (int i = 0; i < m.tacW1.Length; i++) m.tacW1[i] = NextSigned(ref s) * 0.16f;
             return m;
         }
 
         public static BotLearnedValueModel CreateBakedLearnedV060()
         {
-            // Updated verbatim after Step 4 antithetic ES self-play evaluation.
             return CreateZeroInitialized(101);
         }
 
         public BotLearnedValueModel Clone()
         {
-            var copy = new BotLearnedValueModel
-            {
-                stratBlendScale = stratBlendScale,
-                tacBlendScale = tacBlendScale,
-            };
+            BotLearnedValueModel copy = schemaVersion == V2SchemaVersion
+                ? CreateZeroInitializedV2(1)
+                : new BotLearnedValueModel();
+            copy.schemaVersion = schemaVersion;
+            copy.stratBlendScale = stratBlendScale;
+            copy.tacBlendScale = tacBlendScale;
             copy.FromFlatWeights(ToFlatWeights());
             return copy;
         }
 
         public float[] ToFlatWeights()
         {
+            if (IsV2ArchitectureValid())
+            {
+                var w2 = new float[V2TotalWeightCount];
+                int idx2 = 0;
+                CopyInto(stratW1, w2, ref idx2);
+                CopyInto(stratB1, w2, ref idx2);
+                CopyInto(stratW2, w2, ref idx2);
+                CopyInto(stratB2, w2, ref idx2);
+                CopyInto(tacW1, w2, ref idx2);
+                CopyInto(tacB1, w2, ref idx2);
+                CopyInto(tacW2, w2, ref idx2);
+                CopyInto(tacB2, w2, ref idx2);
+                return w2;
+            }
             var w = new float[TotalWeightCount];
+            if (!IsV3ArchitectureValid()) return w;
             int idx = 0;
             CopyInto(stratW1, w, ref idx);
             CopyInto(stratB1, w, ref idx);
             CopyInto(stratW2, w, ref idx);
             CopyInto(stratB2, w, ref idx);
+            CopyInto(stratW3, w, ref idx);
+            CopyInto(stratB3, w, ref idx);
             CopyInto(tacW1, w, ref idx);
             CopyInto(tacB1, w, ref idx);
             CopyInto(tacW2, w, ref idx);
             CopyInto(tacB2, w, ref idx);
+            CopyInto(tacW3, w, ref idx);
+            CopyInto(tacB3, w, ref idx);
             return w;
         }
 
         public void FromFlatWeights(float[] w)
         {
-            if (w == null || w.Length < TotalWeightCount) return;
-            int idx = 0;
-            CopyFrom(w, stratW1, ref idx);
-            CopyFrom(w, stratB1, ref idx);
-            CopyFrom(w, stratW2, ref idx);
-            CopyFrom(w, stratB2, ref idx);
-            CopyFrom(w, tacW1, ref idx);
-            CopyFrom(w, tacB1, ref idx);
-            CopyFrom(w, tacW2, ref idx);
-            CopyFrom(w, tacB2, ref idx);
+            if (w == null) return;
+            if (w.Length == V2TotalWeightCount && IsV2ArchitectureValid())
+            {
+                int idx2 = 0;
+                CopyFrom(w, stratW1, ref idx2);
+                CopyFrom(w, stratB1, ref idx2);
+                CopyFrom(w, stratW2, ref idx2);
+                CopyFrom(w, stratB2, ref idx2);
+                CopyFrom(w, tacW1, ref idx2);
+                CopyFrom(w, tacB1, ref idx2);
+                CopyFrom(w, tacW2, ref idx2);
+                CopyFrom(w, tacB2, ref idx2);
+                return;
+            }
+            if (w.Length == TotalWeightCount && IsV3ArchitectureValid())
+            {
+                int idx = 0;
+                CopyFrom(w, stratW1, ref idx);
+                CopyFrom(w, stratB1, ref idx);
+                CopyFrom(w, stratW2, ref idx);
+                CopyFrom(w, stratB2, ref idx);
+                CopyFrom(w, stratW3, ref idx);
+                CopyFrom(w, stratB3, ref idx);
+                CopyFrom(w, tacW1, ref idx);
+                CopyFrom(w, tacB1, ref idx);
+                CopyFrom(w, tacW2, ref idx);
+                CopyFrom(w, tacB2, ref idx);
+                CopyFrom(w, tacW3, ref idx);
+                CopyFrom(w, tacB3, ref idx);
+            }
         }
 
-        public void EvaluateStrategicDelta(float[] f14, float[] outDelta6, float[] hidScratch12)
+        public void EvaluateStrategicDelta(float[] f, float[] outDelta6, float[] hidScratch)
         {
-            if (f14 == null || outDelta6 == null || hidScratch12 == null ||
-                stratW1 == null || stratW1.Length < StratIn * StratHid)
+            if (f == null || outDelta6 == null || outDelta6.Length < StratOut || hidScratch == null)
             {
                 return;
             }
+            if (IsV2ArchitectureValid())
+            {
+                if (f.Length < V2StratIn || hidScratch.Length < V2StratHid) return;
+                for (int h = 0; h < V2StratHid; h++)
+                {
+                    float sum = stratB1[h];
+                    int row = h * V2StratIn;
+                    for (int i = 0; i < V2StratIn; i++) sum += stratW1[row + i] * f[i];
+                    hidScratch[h] = FastTanh(sum);
+                }
+                float scale2 = Mathf.Clamp(stratBlendScale, 0f, 0.65f);
+                for (int o = 0; o < StratOut; o++)
+                {
+                    float sum = stratB2[o];
+                    int row = o * V2StratHid;
+                    for (int h = 0; h < V2StratHid; h++) sum += stratW2[row + h] * hidScratch[h];
+                    outDelta6[o] = FastTanh(sum) * scale2;
+                }
+                return;
+            }
+            if (!IsV3ArchitectureValid() || f.Length < StratIn || hidScratch.Length < StratHid) return;
             for (int h = 0; h < StratHid; h++)
             {
                 float sum = stratB1[h];
                 int row = h * StratIn;
-                for (int i = 0; i < StratIn; i++)
-                {
-                    sum += stratW1[row + i] * f14[i];
-                }
-                hidScratch12[h] = FastTanh(sum);
+                for (int i = 0; i < StratIn; i++) sum += stratW1[row + i] * f[i];
+                hidScratch[h] = FastTanh(sum);
             }
-            float scale = Mathf.Clamp(stratBlendScale, 0f, 0.40f);
+            Span<float> hid2 = stackalloc float[StratHid2];
+            for (int h2 = 0; h2 < StratHid2; h2++)
+            {
+                float sum = stratB2[h2];
+                int row = h2 * StratHid;
+                for (int h1 = 0; h1 < StratHid; h1++) sum += stratW2[row + h1] * hidScratch[h1];
+                hid2[h2] = FastTanh(sum);
+            }
+            float scale = Mathf.Clamp(stratBlendScale, 0f, 1.25f);
             for (int o = 0; o < StratOut; o++)
             {
-                float sum = stratB2[o];
-                int row = o * StratHid;
-                for (int h = 0; h < StratHid; h++)
-                {
-                    sum += stratW2[row + h] * hidScratch12[h];
-                }
+                float sum = stratB3[o];
+                int row = o * StratHid2;
+                for (int h2 = 0; h2 < StratHid2; h2++) sum += stratW3[row + h2] * hid2[h2];
                 outDelta6[o] = FastTanh(sum) * scale;
             }
         }
 
-        public float EvaluateTacticalValue(float[] f12, float[] hidScratch10)
+        public float EvaluateTacticalValue(float[] f, float[] hidScratch)
         {
-            if (f12 == null || hidScratch10 == null ||
-                tacW1 == null || tacW1.Length < TacIn * TacHid)
+            if (f == null || hidScratch == null) return 0f;
+            if (IsV2ArchitectureValid())
             {
-                return 0f;
+                if (f.Length < V2TacIn || hidScratch.Length < V2TacHid) return 0f;
+                for (int h = 0; h < V2TacHid; h++)
+                {
+                    float sum = tacB1[h];
+                    int row = h * V2TacIn;
+                    for (int i = 0; i < V2TacIn; i++) sum += tacW1[row + i] * f[i];
+                    hidScratch[h] = FastTanh(sum);
+                }
+                float outSum2 = tacB2[0];
+                for (int h = 0; h < V2TacHid; h++) outSum2 += tacW2[h] * hidScratch[h];
+                return FastTanh(outSum2) * Mathf.Clamp(tacBlendScale, 0f, 0.65f);
             }
+            if (!IsV3ArchitectureValid() || f.Length < TacIn || hidScratch.Length < TacHid) return 0f;
             for (int h = 0; h < TacHid; h++)
             {
                 float sum = tacB1[h];
                 int row = h * TacIn;
-                for (int i = 0; i < TacIn; i++)
-                {
-                    sum += tacW1[row + i] * f12[i];
-                }
-                hidScratch10[h] = FastTanh(sum);
+                for (int i = 0; i < TacIn; i++) sum += tacW1[row + i] * f[i];
+                hidScratch[h] = FastTanh(sum);
             }
-            float outSum = tacB2[0];
-            for (int h = 0; h < TacHid; h++)
+            Span<float> hid2 = stackalloc float[TacHid2];
+            for (int h2 = 0; h2 < TacHid2; h2++)
             {
-                outSum += tacW2[h] * hidScratch10[h];
+                float sum = tacB2[h2];
+                int row = h2 * TacHid;
+                for (int h1 = 0; h1 < TacHid; h1++) sum += tacW2[row + h1] * hidScratch[h1];
+                hid2[h2] = FastTanh(sum);
             }
-            return FastTanh(outSum) * Mathf.Clamp(tacBlendScale, 0f, 0.60f);
+            float outSum = tacB3[0];
+            for (int h2 = 0; h2 < TacHid2; h2++) outSum += tacW3[h2] * hid2[h2];
+            return FastTanh(outSum) * Mathf.Clamp(tacBlendScale, 0f, 0.90f);
         }
 
         public static float FastTanhPublic(float x) => FastTanh(x);
@@ -514,10 +666,19 @@ namespace Moba.LaneSlice
         public BotRole role;
         public float[] features14;
         public float[] teamCtx6;
+        public float[] teamCtx12;
+        public float[] baseBucketScores6;
         public byte validBucketMask;
         public int chosenBucket;
         public float chosenLogProb;
+        public bool sampledByPolicy;
+        public int baseBestBucket;
         public int teamGold;
+        public int teamTotalGold;
+        public int selfTotalGold;
+        public int selfCs;
+        public float selfHeroDmg;
+        public float selfStructDmg;
         public int teamKills;
         public int ownDeaths;
         public int enemyTowersAlive;
@@ -546,7 +707,21 @@ namespace Moba.LaneSlice
         public bool TrackBothTeams;
         public int WinnerTeam = -1;
         public bool CompletedVictory;
+        public int TotalEvaluatedMacroDecisions;
+        public int LearnedFlippedMacroDecisions;
+        public int TotalEvaluatedTacticalPlans;
+        public int LearnedFlippedTacticalPlans;
         public readonly System.Collections.Generic.List<BotMacroDecisionSample> MacroSamples = new System.Collections.Generic.List<BotMacroDecisionSample>();
         public readonly System.Collections.Generic.List<BotTacticalDecisionSample> TacticalSamples = new System.Collections.Generic.List<BotTacticalDecisionSample>();
+
+        public void Clear()
+        {
+            TotalEvaluatedMacroDecisions = 0;
+            LearnedFlippedMacroDecisions = 0;
+            TotalEvaluatedTacticalPlans = 0;
+            LearnedFlippedTacticalPlans = 0;
+            MacroSamples.Clear();
+            TacticalSamples.Clear();
+        }
     }
 }

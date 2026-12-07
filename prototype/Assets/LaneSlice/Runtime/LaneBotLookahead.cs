@@ -21,6 +21,8 @@ namespace Moba.LaneSlice
         public readonly int[] beamPlanIdx = new int[BeamCapacity];
         public readonly float[] beamScores = new float[BeamCapacity];
         public float lastExpectedDamageDealt;
+        public int lastPlanKind = -1;
+        public float lastPlanTime = -999f;
     }
 
     /// <summary>
@@ -181,6 +183,14 @@ namespace Moba.LaneSlice
             float bestExpectedDmg = 0f;
             BotTacticalOutput chosenCmd = default;
 
+            int prevPlanKind = scratch != null && (view.MatchTime - scratch.lastPlanTime) < 0.30f
+                ? scratch.lastPlanKind
+                : -1;
+            bool hasPrevPlan = false;
+            float prevPlanVal = float.MinValue;
+            float prevPlanDmg = 0f;
+            BotTacticalOutput prevPlanCmd = default;
+
             if (!expanded || scratch == null || horizonSteps < 6)
             {
                 int evaluated = 0;
@@ -204,14 +214,24 @@ namespace Moba.LaneSlice
                     float meanResp = (r0 + r1 + r2) / 3f;
                     float score = 0.45f * minResp + 0.55f * meanResp;
 
-                    if (score > bestVal &&
-                        TryMaterializeFirstAction(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
+                    if (TryMaterializeFirstAction(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
                             kind, refStance, skill, allowDive, advanceFallback, nearestOwnedBombPos, hasOwnedBombNear, out BotTacticalOutput cmd))
                     {
-                        bestVal = score;
-                        bestExpectedDmg = (dmg0 + dmg1 + dmg2) / 3f;
-                        chosenPlan = kind;
-                        chosenCmd = cmd;
+                        float avgDmg = (dmg0 + dmg1 + dmg2) / 3f;
+                        if (planIdx == prevPlanKind)
+                        {
+                            hasPrevPlan = true;
+                            prevPlanVal = score;
+                            prevPlanDmg = avgDmg;
+                            prevPlanCmd = cmd;
+                        }
+                        if (score > bestVal)
+                        {
+                            bestVal = score;
+                            bestExpectedDmg = avgDmg;
+                            chosenPlan = kind;
+                            chosenCmd = cmd;
+                        }
                     }
                 }
             }
@@ -237,6 +257,7 @@ namespace Moba.LaneSlice
                     float s1 = SimulatePlan(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
                         kind, 1, 2, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias, bomb35Dmg, bomb65Dmg, nearestOwnedBombPos, hasOwnedBombNear, out _);
                     float beamSc = 0.40f * Mathf.Min(s0, s1) + 0.60f * (0.5f * (s0 + s1));
+                    if (planIdx == prevPlanKind) beamSc += 0.06f; // keep previous plan alive in Phase 1 beam for hysteresis
 
                     int insertAt = beamCount < beamWidth ? beamCount : beamWidth - 1;
                     if (beamCount < beamWidth || beamSc > scratch.beamScores[insertAt])
@@ -274,21 +295,47 @@ namespace Moba.LaneSlice
                     float meanScore = sumScore / respModes;
                     float finalScore = 0.42f * minScore + 0.58f * meanScore;
 
-                    if (finalScore > bestVal &&
-                        TryMaterializeFirstAction(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
+                    if (TryMaterializeFirstAction(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
                             kind, refStance, skill, allowDive, advanceFallback, nearestOwnedBombPos, hasOwnedBombNear, out BotTacticalOutput cmd))
                     {
-                        bestVal = finalScore;
-                        bestExpectedDmg = sumDmg / respModes;
-                        chosenPlan = kind;
-                        chosenCmd = cmd;
+                        float avgDmg = sumDmg / respModes;
+                        if ((int)kind == prevPlanKind)
+                        {
+                            hasPrevPlan = true;
+                            prevPlanVal = finalScore;
+                            prevPlanDmg = avgDmg;
+                            prevPlanCmd = cmd;
+                        }
+                        if (finalScore > bestVal)
+                        {
+                            bestVal = finalScore;
+                            bestExpectedDmg = avgDmg;
+                            chosenPlan = kind;
+                            chosenCmd = cmd;
+                        }
                     }
+                }
+            }
+
+            if (hasPrevPlan && (int)chosenPlan != prevPlanKind && self.heroId != LaneHeroId.AllPassive && hpPct >= 0.28f && eHpPct > 0.35f)
+            {
+                PlanKind prevPk = (PlanKind)prevPlanKind;
+                bool prevRet = prevPk == PlanKind.DisengageToFountain || prevPk == PlanKind.PeelOrDisengageToAlly || prevPk == PlanKind.BombWallJumpEscapeOrFlank;
+                bool newRet = chosenPlan == PlanKind.DisengageToFountain || chosenPlan == PlanKind.PeelOrDisengageToAlly || chosenPlan == PlanKind.BombWallJumpEscapeOrFlank;
+                if ((prevRet || newRet) && bestVal < prevPlanVal + 0.10f)
+                {
+                    chosenPlan = prevPk;
+                    bestVal = prevPlanVal;
+                    bestExpectedDmg = prevPlanDmg;
+                    chosenCmd = prevPlanCmd;
                 }
             }
 
             if (scratch != null)
             {
                 scratch.lastExpectedDamageDealt = bestExpectedDmg;
+                scratch.lastPlanKind = (int)chosenPlan;
+                scratch.lastPlanTime = view.MatchTime;
             }
 
             BotTrajectorySink trajSink = policyConfig != null ? policyConfig.GetTrajectorySink() : null;
@@ -976,7 +1023,7 @@ namespace Moba.LaneSlice
 
                 case PlanKind.DisengageToFountain:
                     if (self.heroId == LaneHeroId.BombPlanter && !self.bombWActive && self.rankW > 0 && self.cdW <= 0f &&
-                        match.Map.NavGrid != null)
+                        self.bombWLastWallCd <= 0.05f && match.Map.NavGrid != null)
                     {
                         Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f
                             ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
@@ -1079,7 +1126,7 @@ namespace Moba.LaneSlice
 
                 case PlanKind.BombWallJumpEscapeOrFlank:
                     if (self.heroId == LaneHeroId.BombPlanter && !self.bombWActive && self.rankW > 0 && self.cdW <= 0f &&
-                        match.Map.NavGrid != null)
+                        self.bombWLastWallCd <= 0.05f && match.Map.NavGrid != null)
                     {
                         Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f
                             ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
@@ -1467,20 +1514,45 @@ namespace Moba.LaneSlice
 
         public static void BuildTacticalFeatures(
             HeroSnap self, HeroSnap enemy, float dist, float danger,
-            float allyPow, float enemyThreat, float matchTime, float[] out12)
+            float allyPow, float enemyThreat, float matchTime, float[] out24,
+            bool nearEnemyTower = false)
         {
-            out12[0] = self.maxHp > 0f ? (self.hp / self.maxHp) * 2f - 1f : 0f;
-            out12[1] = enemy.maxHp > 0f ? (enemy.hp / enemy.maxHp) * 2f - 1f : 0f;
-            out12[2] = (self.resourceKind == HeroResourceKind.Mana && self.maxMana > 0f) ? (self.mana / self.maxMana) * 2f - 1f : 0.5f;
-            out12[3] = Mathf.Clamp01(dist / 12f) * 2f - 1f;
-            out12[4] = Mathf.Clamp01(danger / 3f) * 2f - 1f;
-            out12[5] = Mathf.Clamp((allyPow - enemyThreat) / 3f, -1f, 1f);
-            out12[6] = (self.level - enemy.level) / 10f;
-            out12[7] = (self.cdQ <= 0f && self.rankQ > 0) ? 1f : -1f;
-            out12[8] = (self.cdW <= 0f && self.rankW > 0) ? 1f : -1f;
-            out12[9] = (self.cdE <= 0f && self.rankE > 0) ? 1f : -1f;
-            out12[10] = (self.cdR <= 0f && self.rankR > 0) ? 1f : -1f;
-            out12[11] = Mathf.Clamp01(matchTime / 2400f) * 2f - 1f;
+            out24[0] = self.maxHp > 0f ? (self.hp / self.maxHp) * 2f - 1f : 0f;
+            out24[1] = enemy.maxHp > 0f ? (enemy.hp / enemy.maxHp) * 2f - 1f : 0f;
+            out24[2] = (self.resourceKind == HeroResourceKind.Mana && self.maxMana > 0f) ? (self.mana / self.maxMana) * 2f - 1f : 0.5f;
+            out24[3] = Mathf.Clamp01(dist / 12f) * 2f - 1f;
+            out24[4] = Mathf.Clamp01(danger / 3f) * 2f - 1f;
+            out24[5] = Mathf.Clamp((allyPow - enemyThreat) / 3f, -1f, 1f);
+            out24[6] = (self.level - enemy.level) / 10f;
+            out24[7] = (self.cdQ <= 0f && self.rankQ > 0) ? 1f : -1f;
+            out24[8] = (self.cdW <= 0f && self.rankW > 0) ? 1f : -1f;
+            out24[9] = (self.cdE <= 0f && self.rankE > 0) ? 1f : -1f;
+            out24[10] = (self.cdR <= 0f && self.rankR > 0) ? 1f : -1f;
+            out24[11] = Mathf.Clamp01(matchTime / 2400f) * 2f - 1f;
+            if (out24.Length >= BotLearnedValueModel.V2TacIn)
+            {
+                bool isRanged = self.heroId == LaneHeroId.Miravel ||
+                                self.heroId == LaneHeroId.LaserShooter ||
+                                self.heroId == LaneHeroId.BombPlanter;
+                out24[12] = isRanged ? 1f : -1f;
+                out24[13] = (self.rankR > 0 && self.cdR <= 0.1f) ? 1f : -1f;
+                float readyBasic = ((self.rankQ > 0 && self.cdQ <= 0.1f) ? 1f : 0f) +
+                                   ((self.rankW > 0 && self.cdW <= 0.1f) ? 1f : 0f) +
+                                   ((self.rankE > 0 && self.cdE <= 0.1f) ? 1f : 0f);
+                out24[14] = (readyBasic / 3f) * 2f - 1f;
+                out24[15] = self.maxHp > 0f ? Mathf.Clamp01(self.shieldHp / (self.maxHp * 0.35f)) * 2f - 1f : -1f;
+                out24[16] = (enemy.stunTimer > 0f || (enemy.maxHp > 0f && enemy.hp / enemy.maxHp < 0.35f)) ? 1f : -1f;
+                out24[17] = nearEnemyTower ? 1f : -1f;
+            }
+            if (out24.Length >= BotLearnedValueModel.TacIn)
+            {
+                out24[18] = self.heroId == LaneHeroId.Ogre ? 1f : 0f;
+                out24[19] = self.heroId == LaneHeroId.Miravel ? 1f : 0f;
+                out24[20] = self.heroId == LaneHeroId.Swordsman ? 1f : 0f;
+                out24[21] = self.heroId == LaneHeroId.LaserShooter ? 1f : 0f;
+                out24[22] = self.heroId == LaneHeroId.AllPassive ? 1f : 0f;
+                out24[23] = self.heroId == LaneHeroId.BombPlanter ? 1f : 0f;
+            }
         }
 
         private static Vector2 StepMoveToward(Vector2 from, Vector2 to, float maxStep)

@@ -85,6 +85,14 @@ namespace MobaSimCli
                     return CmdAblationEval(args);
                 case "grand-campaign":
                     return CmdGrandCampaign(args);
+                case "audit-v4":
+                    return CmdAuditV4();
+                case "screen-rewards":
+                    return CmdScreenRewards(args);
+                case "academy-campaign":
+                    return CmdAcademyCampaign(args);
+                case "adapt-patch":
+                    return CmdAdaptPatch(args);
                 default:
                     Console.Error.WriteLine($"Unknown subcommand: {args[0]}");
                     PrintHelp();
@@ -122,6 +130,10 @@ namespace MobaSimCli
             Console.WriteLine("  distill-policy [--init-policy p.json] --matches N --epochs E --threads T --seed-start S --out <dir>");
             Console.WriteLine("  train-ppo [--init-policy p.json] [--init-learned m.json] --iterations I --rollouts R --eval-matches M --epochs E --threads T --seed-start S --out <dir>");
             Console.WriteLine("  train-campaign [--cma-gens G] [--cma-pop P] [--cma-matches C] [--distill-matches D] [--distill-epochs E] [--ppo-iters I] [--ppo-rollouts R] [--ppo-eval M] [--ppo-epochs K] [--gate-matches N] --threads T --seed-start S --out <dir>");
+            Console.WriteLine("  audit-v4");
+            Console.WriteLine("  screen-rewards [--policy p.json] [--learned m.json] [--threads T] [--smoke] --out <dir>");
+            Console.WriteLine("  academy-campaign [--threads T] [--max-hours H] [--disk-cap-gb G] [--smoke] [--seed-policy p.json] [--seed-learned m.json] --out <dir>");
+            Console.WriteLine("  adapt-patch [--model m.json] [--policy p.json] [--execute] [--threads T] --out <dir>");
         }
 
         private static int CmdParityProbe()
@@ -677,6 +689,54 @@ namespace MobaSimCli
                 smoke = HasFlag(args, "--smoke"),
             };
             return GrandCampaignRunner.RunGrandCampaign(opts);
+        }
+
+        private static int CmdAuditV4()
+        {
+            Console.WriteLine("=== Stage 4A-R Continual Learning Academy V4 Audit ===");
+            bool ok = AcademyCampaignRunner.RunAllAuditsV4(out string report);
+            Console.WriteLine(report);
+            return ok ? 0 : 1;
+        }
+
+        private static int CmdScreenRewards(string[] args)
+        {
+            int threads = ParseIntArg(args, "--threads", 8);
+            bool smoke = HasFlag(args, "--smoke");
+            string pol = ParseStrArg(args, "--policy", string.Empty);
+            string lrn = ParseStrArg(args, "--learned", string.Empty);
+            string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage4a_r_reward_screen"));
+            var res = AcademyCampaignRunner.RunRewardScreening(pol, lrn, threads, smoke, outDir);
+            foreach (RewardScreeningArmResult a in res)
+            {
+                Console.WriteLine($"  {a.armName,-28} | vs2C={a.valWrVsStage2C * 100.0:0.0}% vsNoML={a.valWrVsNoMl * 100.0:0.0}% Low95={a.wilsonLow95 * 100.0:0.0}% p={a.pairedPValue:0.000} Gold={a.avgGoldDiff:+0;-0;0} Comp={a.compositeScore:0.000}");
+            }
+            return res.Count > 0 ? 0 : 1;
+        }
+
+        private static int CmdAcademyCampaign(string[] args)
+        {
+            var opts = new AcademyCampaignOptions
+            {
+                threads = ParseIntArg(args, "--threads", 8),
+                maxHours = ParseFloatArg(args, "--max-hours", 72f),
+                diskCapGb = ParseFloatArg(args, "--disk-cap-gb", 40f),
+                outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage4a_r_academy")),
+                seedPolicyPath = ParseStrArg(args, "--seed-policy", string.Empty),
+                seedLearnedPath = ParseStrArg(args, "--seed-learned", string.Empty),
+                smoke = HasFlag(args, "--smoke"),
+            };
+            return AcademyCampaignRunner.RunAcademyCampaign(opts);
+        }
+
+        private static int CmdAdaptPatch(string[] args)
+        {
+            string modelPath = ParseStrArg(args, "--model", string.Empty);
+            string polPath = ParseStrArg(args, "--policy", string.Empty);
+            string outDir = ParseStrArg(args, "--out", Path.Combine("prototype", "Artifacts", "v060_stage4a_r_patch_adapt"));
+            bool exec = HasFlag(args, "--execute");
+            int threads = ParseIntArg(args, "--threads", 4);
+            return PatchAdaptationPlanner.RunPatchAdaptation(modelPath, polPath, outDir, exec, threads);
         }
 
         private static BotBrainKind ParseBrain(string s)

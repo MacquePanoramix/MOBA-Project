@@ -165,6 +165,7 @@ namespace Moba.LaneSlice
                 ampBonus = 0f,
             });
             planter.bombsPlanted++;
+            planter.telemetry.uniqueMechanicProcs++;
 
             PushEvent(LaneEventKind.BombPlant, planter.team, carrier.motor.Position, Vector2.up, radius * 0.45f, baseDmg, "BOMB PLANTED");
         }
@@ -292,6 +293,7 @@ namespace Moba.LaneSlice
             }
 
             planter.bombsDetonated++;
+            planter.telemetry.uniqueMechanicProcs++;
             PushEvent(LaneEventKind.BombDetonate, planter.team, center, Vector2.up, r, totalDamage, $"BOOM! {Mathf.RoundToInt(totalDamage)}");
         }
 
@@ -1073,7 +1075,11 @@ namespace Moba.LaneSlice
         {
             if (actor != null)
             {
-                if (success) actor.timingChecksPassed++;
+                if (success)
+                {
+                    actor.timingChecksPassed++;
+                    actor.telemetry.uniqueMechanicProcs++;
+                }
                 else actor.timingChecksFailed++;
             }
             if (chk.kind == TimingCheckKind.PlanterBarricade)

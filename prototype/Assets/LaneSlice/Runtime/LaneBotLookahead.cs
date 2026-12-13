@@ -15,8 +15,10 @@ namespace Moba.LaneSlice
     public sealed class BotLookaheadScratch
     {
         public const int BeamCapacity = 16;
-        public readonly float[] tacFeat12 = new float[BotLearnedValueModel.TacIn];
-        public readonly float[] tacHid10 = new float[BotLearnedValueModel.TacHid];
+        public readonly float[] tacFeat12 = new float[BotLearnedValueModel.V4TacIn];
+        public readonly float[] tacHid10 = new float[BotLearnedValueModel.V4TacHid];
+        public readonly float[] planDeltas13 = new float[BotLearnedValueModel.V4TacOut];
+        public readonly float[] basePlanScores13 = new float[BotLearnedValueModel.V4TacOut];
         public readonly Vector2[] candMoves = new Vector2[10];
         public readonly int[] beamPlanIdx = new int[BeamCapacity];
         public readonly float[] beamScores = new float[BeamCapacity];
@@ -168,18 +170,34 @@ namespace Moba.LaneSlice
                 EvaluateExtendedBombOutlook(view, self, enemy, enemyPos, out bomb35Dmg, out bomb65Dmg, out nearestOwnedBombPos, out hasOwnedBombNear);
             }
 
-            // Learned value baseline correction if enabled (computed once for current FoW state)
-            float learnedStateBias = 0f;
-            if (policyConfig != null && policyConfig.enableLearnedModel && policyConfig.learnedModel != null && scratch != null)
+            // Learned action-conditioned 13-plan residual deltas (computed once per FoW state)
+            bool nearEnemyTower = IsNearEnemyTowerForFeatures(view, selfPos);
+            BotTrajectorySink trajSink = policyConfig != null ? policyConfig.GetTrajectorySink() : null;
+            bool needTacFeatures = scratch != null && ((policyConfig != null && policyConfig.enableLearnedModel && policyConfig.learnedModel != null) || trajSink != null);
+            bool usePlanDeltas = policyConfig != null && policyConfig.enableLearnedModel && policyConfig.learnedModel != null && scratch != null;
+            if (scratch != null)
             {
-                BuildTacticalFeatures(self, enemy, enemyDist, hereDanger, incomingAllyPower, nearbyEnemyThreat, view.MatchTime, scratch.tacFeat12);
-                learnedStateBias = policyConfig.learnedModel.EvaluateTacticalValue(scratch.tacFeat12, scratch.tacHid10);
+                Array.Clear(scratch.planDeltas13, 0, scratch.planDeltas13.Length);
+                Array.Clear(scratch.basePlanScores13, 0, scratch.basePlanScores13.Length);
             }
+            if (needTacFeatures)
+            {
+                BuildTacticalFeatures(self, enemy, enemyDist, hereDanger, incomingAllyPower, nearbyEnemyThreat, view.MatchTime, scratch.tacFeat12, nearEnemyTower, view);
+                if (usePlanDeltas)
+                {
+                    policyConfig.learnedModel.EvaluateTacticalPlanDeltas(scratch.tacFeat12, scratch.planDeltas13, scratch.tacHid10, (int)self.heroId);
+                }
+            }
+            float learnedStateBias = 0f;
 
             BotFightStance refStance = EvaluateLookaheadStance(view, memory, self, enemy, enemyTower, personality, p, out _);
 
             PlanKind chosenPlan = PlanKind.AttackAndOrbWalk;
             float bestVal = float.MinValue;
+            float baseBestVal = float.MinValue;
+            PlanKind baseBestPlan = PlanKind.AttackAndOrbWalk;
+            int legalPlanMask = 0;
+            int legalMaterializedCount = 0;
             float bestExpectedDmg = 0f;
             BotTacticalOutput chosenCmd = default;
 
@@ -212,11 +230,21 @@ namespace Moba.LaneSlice
 
                     float minResp = Mathf.Min(r0, Mathf.Min(r1, r2));
                     float meanResp = (r0 + r1 + r2) / 3f;
-                    float score = 0.45f * minResp + 0.55f * meanResp;
+                    float baseScore = 0.45f * minResp + 0.55f * meanResp;
+                    float delta = usePlanDeltas && planIdx < BotLearnedValueModel.V4TacOut ? scratch.planDeltas13[planIdx] : 0f;
+                    float score = baseScore + delta;
 
                     if (TryMaterializeFirstAction(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
                             kind, refStance, skill, allowDive, advanceFallback, nearestOwnedBombPos, hasOwnedBombNear, out BotTacticalOutput cmd))
                     {
+                        legalPlanMask |= (1 << planIdx);
+                        legalMaterializedCount++;
+                        if (scratch != null && planIdx < BotLearnedValueModel.V4TacOut) scratch.basePlanScores13[planIdx] = baseScore;
+                        if (baseScore > baseBestVal)
+                        {
+                            baseBestVal = baseScore;
+                            baseBestPlan = kind;
+                        }
                         float avgDmg = (dmg0 + dmg1 + dmg2) / 3f;
                         if (planIdx == prevPlanKind)
                         {
@@ -256,7 +284,8 @@ namespace Moba.LaneSlice
                         kind, 0, 2, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias, bomb35Dmg, bomb65Dmg, nearestOwnedBombPos, hasOwnedBombNear, out _);
                     float s1 = SimulatePlan(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
                         kind, 1, 2, StepDt, p, skill, personality, allowDive, incomingAllyPower, nearbyEnemyThreat, learnedStateBias, bomb35Dmg, bomb65Dmg, nearestOwnedBombPos, hasOwnedBombNear, out _);
-                    float beamSc = 0.40f * Mathf.Min(s0, s1) + 0.60f * (0.5f * (s0 + s1));
+                    float delta = usePlanDeltas && planIdx < BotLearnedValueModel.V4TacOut ? scratch.planDeltas13[planIdx] : 0f;
+                    float beamSc = 0.40f * Mathf.Min(s0, s1) + 0.60f * (0.5f * (s0 + s1)) + delta;
                     if (planIdx == prevPlanKind) beamSc += 0.06f; // keep previous plan alive in Phase 1 beam for hysteresis
 
                     int insertAt = beamCount < beamWidth ? beamCount : beamWidth - 1;
@@ -279,7 +308,8 @@ namespace Moba.LaneSlice
                 int respModes = skill.tier >= BotDifficulty.Advanced ? 4 : 3;
                 for (int bi = 0; bi < beamCount; bi++)
                 {
-                    PlanKind kind = (PlanKind)scratch.beamPlanIdx[bi];
+                    int planIdx = scratch.beamPlanIdx[bi];
+                    PlanKind kind = (PlanKind)planIdx;
                     float sumScore = 0f;
                     float minScore = float.MaxValue;
                     float sumDmg = 0f;
@@ -293,13 +323,23 @@ namespace Moba.LaneSlice
                         if (rs < minScore) minScore = rs;
                     }
                     float meanScore = sumScore / respModes;
-                    float finalScore = 0.42f * minScore + 0.58f * meanScore;
+                    float finalBaseScore = 0.42f * minScore + 0.58f * meanScore;
+                    float delta = usePlanDeltas && planIdx < BotLearnedValueModel.V4TacOut ? scratch.planDeltas13[planIdx] : 0f;
+                    float finalScore = finalBaseScore + delta;
 
                     if (TryMaterializeFirstAction(match, view, memory, self, enemy, enemyTower, selfPos, enemyPos, dodgeDest, safeAlly, lastHit,
                             kind, refStance, skill, allowDive, advanceFallback, nearestOwnedBombPos, hasOwnedBombNear, out BotTacticalOutput cmd))
                     {
+                        legalPlanMask |= (1 << planIdx);
+                        legalMaterializedCount++;
+                        if (planIdx < BotLearnedValueModel.V4TacOut) scratch.basePlanScores13[planIdx] = finalBaseScore;
+                        if (finalBaseScore > baseBestVal)
+                        {
+                            baseBestVal = finalBaseScore;
+                            baseBestPlan = kind;
+                        }
                         float avgDmg = sumDmg / respModes;
-                        if ((int)kind == prevPlanKind)
+                        if (planIdx == prevPlanKind)
                         {
                             hasPrevPlan = true;
                             prevPlanVal = finalScore;
@@ -331,32 +371,21 @@ namespace Moba.LaneSlice
                 }
             }
 
+            if (trajSink != null && usePlanDeltas && legalMaterializedCount > 1 &&
+                (trajSink.TrackBothTeams || trajSink.TrackedTeam == view.Team))
+            {
+                trajSink.TotalEvaluatedTacticalPlans++;
+                if (chosenPlan != baseBestPlan)
+                {
+                    trajSink.LearnedFlippedTacticalPlans++;
+                }
+            }
+
             if (scratch != null)
             {
                 scratch.lastExpectedDamageDealt = bestExpectedDmg;
                 scratch.lastPlanKind = (int)chosenPlan;
                 scratch.lastPlanTime = view.MatchTime;
-            }
-
-            BotTrajectorySink trajSink = policyConfig != null ? policyConfig.GetTrajectorySink() : null;
-            if (trajSink != null && scratch != null && (view.Tick % 15) == 0 &&
-                (trajSink.TrackBothTeams || trajSink.TrackedTeam == view.Team))
-            {
-                BuildTacticalFeatures(self, enemy, enemyDist, hereDanger, incomingAllyPower, nearbyEnemyThreat, view.MatchTime, scratch.tacFeat12);
-                var f12Copy = new float[BotLearnedValueModel.TacIn];
-                Array.Copy(scratch.tacFeat12, f12Copy, BotLearnedValueModel.TacIn);
-                trajSink.TacticalSamples.Add(new BotTacticalDecisionSample
-                {
-                    matchTime = view.MatchTime,
-                    actorHeroId = self.id,
-                    team = view.Team,
-                    features12 = f12Copy,
-                    selfHpPct = hpPct,
-                    enemyHpPct = eHpPct,
-                    enemyActorId = enemy.id,
-                    predScore = bestVal > float.MinValue * 0.5f ? bestVal : 0f,
-                    expectedDmg = bestExpectedDmg,
-                });
             }
 
             long t1 = Stopwatch.GetTimestamp();
@@ -371,6 +400,59 @@ namespace Moba.LaneSlice
             if (isRetreatChoice && !(hpPct < 0.32f && eHpPct > hpPct + 0.12f) && hereDanger < 1.55f && pendingB < enemy.hp * 0.90f)
             {
                 return false;
+            }
+
+            // Record ONLY after fallback rejection so unexecuted plans do not pollute tactical training targets
+            if (trajSink != null && scratch != null && (view.Tick % 15) == 0 && legalMaterializedCount > 0 &&
+                (trajSink.TrackBothTeams || trajSink.TrackedTeam == view.Team))
+            {
+                int fLen = Math.Min(scratch.tacFeat12.Length, BotLearnedValueModel.V4TacIn);
+                var f12Copy = new float[fLen];
+                Array.Copy(scratch.tacFeat12, f12Copy, fLen);
+                var basePlanCopy = new float[BotLearnedValueModel.V4TacOut];
+                Array.Copy(scratch.basePlanScores13, basePlanCopy, BotLearnedValueModel.V4TacOut);
+
+                float allyMinHp = 1f;
+                for (int ai = 0; ai < view.Allies.Count; ai++)
+                {
+                    HeroSnap al = view.Allies[ai];
+                    if (al.id == self.id || al.phase == LanePhase.Dead || al.maxHp <= 0f) continue;
+                    if ((new Vector2(al.x, al.y) - selfPos).sqrMagnitude <= 196f)
+                    {
+                        float r = Mathf.Clamp01(al.hp / al.maxHp);
+                        if (r < allyMinHp) allyMinHp = r;
+                    }
+                }
+
+                trajSink.TacticalSamples.Add(new BotTacticalDecisionSample
+                {
+                    matchTime = view.MatchTime,
+                    actorHeroId = self.id,
+                    heroId = (int)self.heroId,
+                    team = view.Team,
+                    features12 = f12Copy,
+                    selfHpPct = hpPct,
+                    enemyHpPct = eHpPct,
+                    enemyActorId = enemy.id,
+                    predScore = bestVal > float.MinValue * 0.5f ? bestVal : 0f,
+                    expectedDmg = bestExpectedDmg,
+                    chosenPlanKind = (int)chosenPlan,
+                    legalPlanMask = legalPlanMask,
+                    basePlanScores13 = basePlanCopy,
+                    selfHeroDmgEff = self.telemetry.heroDamageEffective,
+                    selfDmgTakenEff = self.telemetry.damageTakenEffective,
+                    selfKills = self.kills,
+                    selfAssists = self.assists,
+                    selfDeaths = self.deaths,
+                    selfCcSeconds = self.telemetry.ccSecondsApplied,
+                    selfHealAndShield = self.telemetry.healingEffective + self.telemetry.shieldAbsorbedEffective,
+                    allyNearbyMinHpPct = allyMinHp,
+                    selfAlive = self.phase != LanePhase.Dead,
+                    enemyAlive = enemy.phase != LanePhase.Dead,
+                    scenarioId = trajSink.ScenarioId,
+                    encounterIndex = trajSink.EncounterIndex,
+                    encounterScore = trajSink.EncounterScore,
+                });
             }
 
             if (bestVal > float.MinValue * 0.5f)
@@ -560,7 +642,8 @@ namespace Moba.LaneSlice
                         {
                             if (selfRange >= 4.5f && dist < selfRange * 0.72f)
                             {
-                                Vector2 away = (s.selfPos - s.enemyPos).sqrMagnitude > 0.01f ? (s.selfPos - s.enemyPos).normalized : Vector2.left;
+                                Vector2 retreatFallback = view.Team == LaneTeam.Blue ? Vector2.left : Vector2.right;
+                                Vector2 away = (s.selfPos - s.enemyPos).sqrMagnitude > 0.01f ? (s.selfPos - s.enemyPos).normalized : retreatFallback;
                                 s.selfPos = StepMoveToward(s.selfPos, s.selfPos + away * 3f, selfMoveSpd * dt);
                             }
                             if (self.heroId == LaneHeroId.BombPlanter)
@@ -736,7 +819,8 @@ namespace Moba.LaneSlice
                         float ideal = selfRange >= 4.5f ? selfRange * 0.88f : 3.2f;
                         if (dist < ideal)
                         {
-                            Vector2 away = (s.selfPos - s.enemyPos).sqrMagnitude > 0.01f ? (s.selfPos - s.enemyPos).normalized : Vector2.left;
+                            Vector2 retreatFallback = view.Team == LaneTeam.Blue ? Vector2.left : Vector2.right;
+                            Vector2 away = (s.selfPos - s.enemyPos).sqrMagnitude > 0.01f ? (s.selfPos - s.enemyPos).normalized : retreatFallback;
                             s.selfPos = StepMoveToward(s.selfPos, s.selfPos + away * 3f, selfMoveSpd * dt);
                         }
                         if (dist <= selfRange && self.heroId != LaneHeroId.Ogre)
@@ -878,7 +962,8 @@ namespace Moba.LaneSlice
                     }
                     else if (enemyRespMode == 2)
                     {
-                        Vector2 dir = (s.selfPos - s.enemyPos).sqrMagnitude > 0.01f ? (s.selfPos - s.enemyPos).normalized : Vector2.right;
+                        Vector2 enemyRetreatFallback = view.Team == LaneTeam.Blue ? Vector2.right : Vector2.left;
+                        Vector2 dir = (s.selfPos - s.enemyPos).sqrMagnitude > 0.01f ? (s.selfPos - s.enemyPos).normalized : enemyRetreatFallback;
                         Vector2 perp = new Vector2(-dir.y, dir.x);
                         s.enemyPos = StepMoveToward(s.enemyPos, s.enemyPos + perp * 3f, enemyMoveSpd * dt);
                         if (Vector2.Distance(s.selfPos, s.enemyPos) <= enemyRange)
@@ -890,7 +975,8 @@ namespace Moba.LaneSlice
                     }
                     else if (enemyRespMode == 3) // DefensiveHold: enemy spaces safely and trades conservatively
                     {
-                        Vector2 away = (s.enemyPos - s.selfPos).sqrMagnitude > 0.01f ? (s.enemyPos - s.selfPos).normalized : Vector2.right;
+                        Vector2 enemyRetreatFallback = view.Team == LaneTeam.Blue ? Vector2.right : Vector2.left;
+                        Vector2 away = (s.enemyPos - s.selfPos).sqrMagnitude > 0.01f ? (s.enemyPos - s.selfPos).normalized : enemyRetreatFallback;
                         s.enemyPos = StepMoveToward(s.enemyPos, s.enemyPos + away * 2.0f, enemyMoveSpd * 0.7f * dt);
                         if (Vector2.Distance(s.selfPos, s.enemyPos) <= enemyRange)
                         {
@@ -1025,8 +1111,9 @@ namespace Moba.LaneSlice
                     if (self.heroId == LaneHeroId.BombPlanter && !self.bombWActive && self.rankW > 0 && self.cdW <= 0f &&
                         self.bombWLastWallCd <= 0.05f && match.Map.NavGrid != null)
                     {
+                        Vector2 retreatFallback = view.Team == LaneTeam.Blue ? Vector2.left : Vector2.right;
                         Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f
-                            ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
+                            ? (view.OwnFountainPos - selfPos).normalized : retreatFallback;
                         float maxThick = match.Tuning.bombWMaxThicknessFormula.Evaluate(self.rankW, self.agility);
                         if (match.Map.NavGrid.TryFindWallJump(selfPos, homeDir, match.Tuning.bombWApproachRange, maxThick,
                             match.Tuning.bombWCorridorWidth, null, out LaneNavGrid.WallJumpPlan wpPlan))
@@ -1077,7 +1164,8 @@ namespace Moba.LaneSlice
                         }
                         if (self.heroId == LaneHeroId.BombPlanter)
                         {
-                            Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
+                            Vector2 retreatFallback = view.Team == LaneTeam.Blue ? Vector2.left : Vector2.right;
+                            Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : retreatFallback;
                             if (self.speed < self.moveSpeed * 0.32f)
                             {
                                 cmd = MakeMove(self.team, self.id, selfPos + homeDir * 4f, stance, "LABombRPrimeRun");
@@ -1128,8 +1216,9 @@ namespace Moba.LaneSlice
                     if (self.heroId == LaneHeroId.BombPlanter && !self.bombWActive && self.rankW > 0 && self.cdW <= 0f &&
                         self.bombWLastWallCd <= 0.05f && match.Map.NavGrid != null)
                     {
+                        Vector2 retreatFallback = view.Team == LaneTeam.Blue ? Vector2.left : Vector2.right;
                         Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f
-                            ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
+                            ? (view.OwnFountainPos - selfPos).normalized : retreatFallback;
                         float maxThick = match.Tuning.bombWMaxThicknessFormula.Evaluate(self.rankW, self.agility);
                         if (match.Map.NavGrid.TryFindWallJump(selfPos, homeDir, match.Tuning.bombWApproachRange, maxThick,
                             match.Tuning.bombWCorridorWidth, null, out LaneNavGrid.WallJumpPlan wpPlan))
@@ -1222,7 +1311,8 @@ namespace Moba.LaneSlice
                     }
                     if (self.rankW > 0 && self.cdW <= 0f && dist <= 2.95f)
                     {
-                        Vector2 pushDir = (enemyPos - selfPos).sqrMagnitude > 0.01f ? (enemyPos - selfPos).normalized : Vector2.right;
+                        Vector2 advanceFallback = view.Team == LaneTeam.Blue ? Vector2.right : Vector2.left;
+                        Vector2 pushDir = (enemyPos - selfPos).sqrMagnitude > 0.01f ? (enemyPos - selfPos).normalized : advanceFallback;
                         Vector2 toEnemyFountain = (view.EnemyFountainPos - enemyPos).normalized;
                         if (Vector2.Dot(pushDir, toEnemyFountain) <= 0.45f || enemy.hp <= 120f)
                         {
@@ -1298,7 +1388,8 @@ namespace Moba.LaneSlice
                     }
                     if (self.rankW > 0 && self.cdW <= 0f && self.mana >= self.costW && dist <= 4.4f && (self.hp < self.maxHp * 0.72f || enemy.heroId != LaneHeroId.Ogre))
                     {
-                        Vector2 retreatDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
+                        Vector2 retreatFallback = view.Team == LaneTeam.Blue ? Vector2.left : Vector2.right;
+                        Vector2 retreatDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : retreatFallback;
                         cmd = MakeCast(self.team, self.id, LaneOrderKind.CastW, selfPos + retreatDir * 2.5f, stance, "LAComboMiravelW", false);
                         return true;
                     }
@@ -1512,10 +1603,23 @@ namespace Moba.LaneSlice
             }
         }
 
+        public static bool IsNearEnemyTowerForFeatures(TeamPerceptionView view, Vector2 selfPos)
+        {
+            if (view == null || view.Towers == null) return false;
+            for (int i = 0; i < view.Towers.Count; i++)
+            {
+                BotTowerView tw = view.Towers[i];
+                if (!tw.alive || tw.team == view.Team || tw.invulnerable || tw.attackRange <= 0.1f) continue;
+                float checkR = tw.attackRange + 2.5f;
+                if ((new Vector2(tw.x, tw.y) - selfPos).sqrMagnitude <= checkR * checkR) return true;
+            }
+            return false;
+        }
+
         public static void BuildTacticalFeatures(
             HeroSnap self, HeroSnap enemy, float dist, float danger,
             float allyPow, float enemyThreat, float matchTime, float[] out24,
-            bool nearEnemyTower = false)
+            bool nearEnemyTower = false, TeamPerceptionView view = null)
         {
             out24[0] = self.maxHp > 0f ? (self.hp / self.maxHp) * 2f - 1f : 0f;
             out24[1] = enemy.maxHp > 0f ? (enemy.hp / enemy.maxHp) * 2f - 1f : 0f;
@@ -1552,6 +1656,10 @@ namespace Moba.LaneSlice
                 out24[21] = self.heroId == LaneHeroId.LaserShooter ? 1f : 0f;
                 out24[22] = self.heroId == LaneHeroId.AllPassive ? 1f : 0f;
                 out24[23] = self.heroId == LaneHeroId.BombPlanter ? 1f : 0f;
+            }
+            if (out24.Length >= BotLearnedValueModel.V4TacIn)
+            {
+                LaneAiDescriptors.FillUniqueMechanicFeatures8(self, view, out24, BotLearnedValueModel.TacIn);
             }
         }
 

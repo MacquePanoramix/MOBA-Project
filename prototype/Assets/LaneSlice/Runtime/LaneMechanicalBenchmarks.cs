@@ -135,6 +135,9 @@ namespace Moba.LaneSlice
             return RunAllScenarios(encountersPerScenario, baseSeed, brain, diff, maxThreads, null, null);
         }
 
+        [ThreadStatic]
+        private static LaneMatch activeEncounterMatch;
+
         public static MechanicalBenchmarkReport RunAllScenarios(
             int encountersPerScenario,
             int baseSeed,
@@ -144,6 +147,38 @@ namespace Moba.LaneSlice
             BotPolicyConfig policyOverride,
             int[] scenarioFilter)
         {
+            return RunAllScenariosCore(
+                encountersPerScenario, baseSeed, brain, diff, maxThreads, policyOverride, scenarioFilter,
+                collectTrajectories: false, out _);
+        }
+
+        public static MechanicalBenchmarkReport RunAllScenariosWithTrajectories(
+            int encountersPerScenario,
+            int baseSeed,
+            BotBrainKind brain,
+            BotDifficulty diff,
+            int maxThreads,
+            BotPolicyConfig basePolicy,
+            int[] scenarioFilter,
+            out List<BotTrajectorySink> collectedSinks)
+        {
+            return RunAllScenariosCore(
+                encountersPerScenario, baseSeed, brain, diff, maxThreads, basePolicy, scenarioFilter,
+                collectTrajectories: true, out collectedSinks);
+        }
+
+        private static MechanicalBenchmarkReport RunAllScenariosCore(
+            int encountersPerScenario,
+            int baseSeed,
+            BotBrainKind brain,
+            BotDifficulty diff,
+            int maxThreads,
+            BotPolicyConfig policyOverride,
+            int[] scenarioFilter,
+            bool collectTrajectories,
+            out List<BotTrajectorySink> collectedSinks)
+        {
+            collectedSinks = collectTrajectories ? new List<BotTrajectorySink>() : null;
             int enc = Mathf.Max(1, encountersPerScenario);
             var report = new MechanicalBenchmarkReport
             {
@@ -176,33 +211,77 @@ namespace Moba.LaneSlice
             int totalJobs = activeCount * enc;
             var samples = new EncounterSample[totalJobs];
             var scenarioMs = new long[activeCount];
+            BotTrajectorySink[] jobSinks = collectTrajectories ? new BotTrajectorySink[totalJobs] : null;
 
-            // Execute all encounters in parallel (each encounter is completely isolated)
+            void ExecuteJob(int job)
+            {
+                int localIdx = job / enc;
+                int eIdx = job % enc;
+                int sIdx = activeIds[localIdx];
+                BotPolicyConfig encPolicy = policyOverride;
+                BotTrajectorySink encSink = null;
+                if (collectTrajectories)
+                {
+                    encPolicy = policyOverride != null ? policyOverride.Clone() : BotPolicyConfig.DefaultV060();
+                    int encounterSeed = unchecked(baseSeed * 19349663 ^ (sIdx + 1) * 73856093 ^ (eIdx + 1) * 83492791);
+                    encSink = new BotTrajectorySink
+                    {
+                        MatchSeed = encounterSeed,
+                        TrackedTeam = LaneTeam.Blue,
+                        TrackBothTeams = false,
+                        ScenarioId = sIdx,
+                        EncounterIndex = eIdx,
+                    };
+                    encPolicy.SetTrajectorySink(encSink);
+                }
+
+                var jobSw = Stopwatch.StartNew();
+                try
+                {
+                    activeEncounterMatch = null;
+                    EncounterSample smp = RunSingleEncounter((MechanicalScenarioId)sIdx, eIdx, baseSeed, brain, diff, encPolicy);
+                    samples[job] = smp;
+                    if (collectTrajectories && encSink != null)
+                    {
+                        FinalizeEncounterTrajectorySink(encSink, activeEncounterMatch, sIdx, eIdx, smp);
+                        jobSinks[job] = encSink;
+                    }
+                }
+                finally
+                {
+                    activeEncounterMatch = null;
+                }
+                jobSw.Stop();
+                if (maxThreads > 1)
+                {
+                    System.Threading.Interlocked.Add(ref scenarioMs[localIdx], jobSw.ElapsedTicks);
+                }
+                else
+                {
+                    scenarioMs[localIdx] += jobSw.ElapsedTicks;
+                }
+            }
+
+            // Execute all encounters cleanly (each encounter clones policy and owns an isolated sink)
             if (maxThreads > 1)
             {
                 var opts = new ParallelOptions { MaxDegreeOfParallelism = Mathf.Clamp(maxThreads, 1, 24) };
-                Parallel.For(0, totalJobs, opts, job =>
-                {
-                    int localIdx = job / enc;
-                    int eIdx = job % enc;
-                    int sIdx = activeIds[localIdx];
-                    var jobSw = Stopwatch.StartNew();
-                    samples[job] = RunSingleEncounter((MechanicalScenarioId)sIdx, eIdx, baseSeed, brain, diff, policyOverride);
-                    jobSw.Stop();
-                    System.Threading.Interlocked.Add(ref scenarioMs[localIdx], jobSw.ElapsedTicks);
-                });
+                Parallel.For(0, totalJobs, opts, ExecuteJob);
             }
             else
             {
                 for (int job = 0; job < totalJobs; job++)
                 {
-                    int localIdx = job / enc;
-                    int eIdx = job % enc;
-                    int sIdx = activeIds[localIdx];
-                    var jobSw = Stopwatch.StartNew();
-                    samples[job] = RunSingleEncounter((MechanicalScenarioId)sIdx, eIdx, baseSeed, brain, diff, policyOverride);
-                    jobSw.Stop();
-                    scenarioMs[localIdx] += jobSw.ElapsedTicks;
+                    ExecuteJob(job);
+                }
+            }
+
+            if (collectTrajectories && jobSinks != null)
+            {
+                collectedSinks = new List<BotTrajectorySink>(totalJobs);
+                for (int job = 0; job < totalJobs; job++)
+                {
+                    if (jobSinks[job] != null) collectedSinks.Add(jobSinks[job]);
                 }
             }
 
@@ -245,6 +324,57 @@ namespace Moba.LaneSlice
             report.overallCompositeScore = compSum / Mathf.Max(1, activeCount);
             report.scenarios.AddRange(summaries);
             return report;
+        }
+
+        private static void FinalizeEncounterTrajectorySink(
+            BotTrajectorySink sink,
+            LaneMatch encMatch,
+            int scenarioId,
+            int encounterIndex,
+            EncounterSample smp)
+        {
+            if (sink == null) return;
+            sink.ScenarioId = scenarioId;
+            sink.EncounterIndex = encounterIndex;
+            sink.EncounterScore = smp.composite;
+            sink.CompletedVictory = smp.composite >= 50f;
+            sink.WinnerTeam = smp.composite >= 50f ? 0 : 1;
+
+            if (encMatch != null)
+            {
+                LaneSnapshot endSnap = encMatch.Snapshot();
+                HeroMatchStats[] endStats = encMatch.CollectMatchStats();
+                int bK = 0, rK = 0;
+                for (int i = 0; i < endStats.Length; i++)
+                {
+                    if (endStats[i].team == LaneTeam.Blue) bK += endStats[i].kills;
+                    else rK += endStats[i].kills;
+                }
+                var pseudoRes = new MatchSimResult
+                {
+                    completedVictory = smp.composite >= 50f,
+                    blueKills = bK,
+                    redKills = rK,
+                };
+                LaneMatchSimulator.StampTerminalTrajectorySink(sink, sink.MatchSeed, encMatch, endSnap, pseudoRes);
+                sink.CompletedVictory = smp.composite >= 50f;
+                sink.WinnerTeam = smp.composite >= 50f ? 0 : 1;
+            }
+
+            for (int i = 0; i < sink.MacroSamples.Count; i++)
+            {
+                BotMacroDecisionSample ms = sink.MacroSamples[i];
+                ms.scenarioId = scenarioId;
+                ms.encounterIndex = encounterIndex;
+                ms.encounterScore = smp.composite;
+            }
+            for (int i = 0; i < sink.TacticalSamples.Count; i++)
+            {
+                BotTacticalDecisionSample ts = sink.TacticalSamples[i];
+                ts.scenarioId = scenarioId;
+                ts.encounterIndex = encounterIndex;
+                ts.encounterScore = smp.composite;
+            }
         }
 
         private static void GetMetricLabels(MechanicalScenarioId id, out string l1, out string l2, out string l3)
@@ -463,6 +593,7 @@ namespace Moba.LaneSlice
                 }
                 LaneBot.TickBots(m, new[] { bBlue }, Dt);
                 m.Tick(Dt);
+                activeEncounterMatch = m;
 
                 LaneSnapshot snap = m.Snapshot();
                 HeroSnap redH = FindSnapHero(snap, 2);
@@ -562,6 +693,7 @@ namespace Moba.LaneSlice
                 }
                 LaneBot.TickBots(m, new[] { bBlue, bRed }, Dt);
                 m.Tick(Dt);
+                activeEncounterMatch = m;
 
                 LaneSnapshot snapPost = m.Snapshot();
                 HeroSnap bh = FindSnapHero(snapPost, 1);
@@ -617,6 +749,7 @@ namespace Moba.LaneSlice
             {
                 LaneBot.TickBots(m, new[] { bBlue, bRed }, Dt);
                 m.Tick(Dt);
+                activeEncounterMatch = m;
                 if (tick % 10 == 0)
                 {
                     LaneSnapshot snap = m.Snapshot();
@@ -662,6 +795,7 @@ namespace Moba.LaneSlice
                 m.EnqueueOrApplyOrder(new LaneOrder { team = LaneTeam.Red, actorHeroId = 2, kind = LaneOrderKind.Move, point = kitePt });
                 LaneBot.TickBots(m, new[] { bBlue }, Dt);
                 m.Tick(Dt);
+                activeEncounterMatch = m;
 
                 LaneSnapshot snap = m.Snapshot();
                 HeroSnap a = FindSnapHero(snap, 1);
@@ -755,6 +889,7 @@ namespace Moba.LaneSlice
             {
                 LaneBot.TickBots(m, new[] { bJg }, Dt);
                 m.Tick(Dt);
+                activeEncounterMatch = m;
                 HeroMatchStats cur = FindStat(m.CollectMatchStats(), 1);
                 if (cur.monsterKills >= 1 && step * Dt > 1f)
                 {
@@ -1149,6 +1284,7 @@ namespace Moba.LaneSlice
                 }
                 LaneBot.TickBots(m, new[] { bBlue }, Dt);
                 m.Tick(Dt);
+                activeEncounterMatch = m;
             }
 
             HeroMatchStats hs = FindStat(m.CollectMatchStats(), 1);
@@ -1172,6 +1308,7 @@ namespace Moba.LaneSlice
         private static LastHitAuditCounters StepAndAuditFarmingWave(
             LaneMatch m, int ticks, IReadOnlyList<LaneBot> bots, LaneBot auditedBot, int auditedHeroId)
         {
+            activeEncounterMatch = m;
             var audit = new LastHitAuditCounters();
             var prevMinionPos = new Dictionary<int, Vector2>(16);
             var curIds = new HashSet<int>();
@@ -1308,6 +1445,7 @@ namespace Moba.LaneSlice
 
         private static void StepTicks(LaneMatch m, int ticks, IReadOnlyList<LaneBot> bots)
         {
+            activeEncounterMatch = m;
             for (int i = 0; i < ticks && !m.IsGameOver; i++)
             {
                 if (bots != null && bots.Count > 0) LaneBot.TickBots(m, bots, Dt);

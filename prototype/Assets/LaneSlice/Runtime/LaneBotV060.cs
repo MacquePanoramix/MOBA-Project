@@ -401,9 +401,10 @@ namespace Moba.LaneSlice
                 match.Map.NavGrid != null && !match.Map.NavGrid.IsStaticWalkable(selfPos))
             {
                 Vector2 recover = match.Map.NearestWalkable(selfPos, false, false);
+                Vector2 retreatFallback = team == LaneTeam.Blue ? Vector2.left : Vector2.right;
                 Vector2 outDir = (recover - selfPos).sqrMagnitude > 0.0001f
                     ? (recover - selfPos).normalized
-                    : ((view.OwnFountainPos - selfPos).sqrMagnitude > 0.0001f ? (view.OwnFountainPos - selfPos).normalized : Vector2.right);
+                    : ((view.OwnFountainPos - selfPos).sqrMagnitude > 0.0001f ? (view.OwnFountainPos - selfPos).normalized : retreatFallback);
                 Vector2 deep = recover + outDir * 1.6f;
                 if (match.Map.NavGrid.IsStaticWalkable(deep))
                 {
@@ -1035,7 +1036,8 @@ namespace Moba.LaneSlice
                 {
                     Vector2 aimW = LaneBotMechanics.PredictInterceptPoint(
                         match, memory, selfPos, enemy, match.Tuning.ogreWWindup / windSpd, 0f, skill, self.id, view.Tick, out float pW);
-                    Vector2 pushDir = (enemyPos - selfPos).sqrMagnitude > 0.01f ? (enemyPos - selfPos).normalized : Vector2.right;
+                    Vector2 advanceFallbackDir = team == LaneTeam.Blue ? Vector2.right : Vector2.left;
+                    Vector2 pushDir = (enemyPos - selfPos).sqrMagnitude > 0.01f ? (enemyPos - selfPos).normalized : advanceFallbackDir;
                     Vector2 toEnemyFountain = (view.EnemyFountainPos - enemyPos).normalized;
                     bool pushesAwayToSafety = Vector2.Dot(pushDir, toEnemyFountain) > 0.45f &&
                                               enemy.hp > match.Tuning.ogreWDamageFormula.Evaluate(self.rankW, self.attackDamage) * 1.1f;
@@ -1048,7 +1050,8 @@ namespace Moba.LaneSlice
                 if (self.rankQ >= 1 && self.cdQ <= 0f && enemyDist <= 4.45f)
                 {
                     Vector2 eVelQ = memory != null && memory.TryGetEnemy(enemy.id, out BotEnemyMemory emQ) ? emQ.lastSeenVel : Vector2.zero;
-                    Vector2 toE = enemyDist > 0.01f ? (enemyPos - selfPos) / enemyDist : Vector2.right;
+                    Vector2 advanceFallbackDir = team == LaneTeam.Blue ? Vector2.right : Vector2.left;
+                    Vector2 toE = enemyDist > 0.01f ? (enemyPos - selfPos) / enemyDist : advanceFallbackDir;
                     bool sprintingAwayOutOfWindup = enemyDist > 3.1f && Vector2.Dot(eVelQ, toE) > 1.2f;
                     if (!sprintingAwayOutOfWindup)
                     {
@@ -1116,7 +1119,8 @@ namespace Moba.LaneSlice
             if (enemyVisible && enemyDist <= 4.2f && (hpPct < 0.88f || stance == BotFightStance.Disengage || enemy.hp > enemy.maxHp * 0.45f) &&
                 self.rankW >= 1 && self.cdW <= 0f && self.mana >= self.costW)
             {
-                Vector2 retreatDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
+                Vector2 retreatFallback = team == LaneTeam.Blue ? Vector2.left : Vector2.right;
+                Vector2 retreatDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : retreatFallback;
                 return MakeCast(LaneOrderKind.CastW, selfPos + retreatDir * 2.5f, stance, "MiravelWDecoy", false);
             }
             if (enemyVisible && enemyDist <= 4.8f && self.rankR >= 1 && self.cdR <= 0f &&
@@ -1204,7 +1208,8 @@ namespace Moba.LaneSlice
                 self.rankQ >= 1 && self.cdQ <= 0f && (stance != BotFightStance.Disengage || enemyDist < 2.6f))
             {
                 Vector2 eVelQ = memory != null && memory.TryGetEnemy(enemy.id, out BotEnemyMemory emQ) ? emQ.lastSeenVel : Vector2.zero;
-                Vector2 toE = enemyDist > 0.01f ? (enemyPos - selfPos) / enemyDist : Vector2.right;
+                Vector2 advanceFallbackDir = team == LaneTeam.Blue ? Vector2.right : Vector2.left;
+                Vector2 toE = enemyDist > 0.01f ? (enemyPos - selfPos) / enemyDist : advanceFallbackDir;
                 bool fleeingOut = Vector2.Dot(eVelQ, toE) > 1.0f;
                 if (!fleeingOut || enemyDist <= match.Tuning.swordsmanQRange - 0.55f)
                 {
@@ -1427,7 +1432,8 @@ namespace Moba.LaneSlice
                 }
                 if (!self.bombWActive && self.rankW >= 1 && self.cdW <= 0f && self.bombWLastWallCd <= 0.05f && match.Map.NavGrid != null && hpPct < 0.68f)
                 {
-                    Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
+                    Vector2 retreatFallback = team == LaneTeam.Blue ? Vector2.left : Vector2.right;
+                    Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : retreatFallback;
                     float maxThick = match.Tuning.bombWMaxThicknessFormula.Evaluate(self.rankW, self.agility);
                     if (match.Map.NavGrid.TryFindWallJump(selfPos, homeDir, match.Tuning.bombWApproachRange, maxThick,
                         match.Tuning.bombWCorridorWidth, null, out LaneNavGrid.WallJumpPlan wpPlan))
@@ -1437,7 +1443,8 @@ namespace Moba.LaneSlice
                 }
                 if (self.rankR >= 1 && self.cdR <= 0f && self.mana >= self.costR && hpPct < 0.62f && enemyDist <= 6.0f)
                 {
-                    Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
+                    Vector2 retreatFallback = team == LaneTeam.Blue ? Vector2.left : Vector2.right;
+                    Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : retreatFallback;
                     if (self.speed < self.moveSpeed * 0.32f)
                     {
                         return MakeMove(match.Map.ClampInsideLane(selfPos + homeDir * 4.5f), BotFightStance.Disengage, "BombRStartRun");
@@ -1477,7 +1484,8 @@ namespace Moba.LaneSlice
             if (enemyVisible && view.VisibleEnemies.Count >= 2 && self.rankR >= 1 && self.cdR <= 0f &&
                 self.mana >= self.costR && hpPct > 0.40f && enemyDist <= 6.5f)
             {
-                Vector2 sideDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
+                Vector2 retreatFallback = team == LaneTeam.Blue ? Vector2.left : Vector2.right;
+                Vector2 sideDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - selfPos).normalized : retreatFallback;
                 if (self.speed >= self.moveSpeed * 0.32f)
                 {
                     return MakeCast(LaneOrderKind.CastR, selfPos + sideDir * 5.5f, stance, "BombRZoneRun", false);
@@ -1769,7 +1777,8 @@ namespace Moba.LaneSlice
                     if (dist <= 3.6f && self.rankQ >= 1 && self.cdQ <= 0f) { SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastQ, point = mPos }); return; }
                     if (dist <= 2.8f && self.rankW >= 1 && self.cdW <= 0f) { SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastW, point = mPos }); return; }
                     if (dist <= 2.3f && self.rankE >= 1 && self.cdE <= 0f) { SendNonMoveOrder(match, new LaneOrder { team = team, actorHeroId = self.id, kind = LaneOrderKind.CastE, point = mPos }); return; }
-                    Vector2 awayMon = (selfPos - mPos).sqrMagnitude > 0.01f ? (selfPos - mPos).normalized : Vector2.left;
+                    Vector2 retreatFallback = team == LaneTeam.Blue ? Vector2.left : Vector2.right;
+                    Vector2 awayMon = (selfPos - mPos).sqrMagnitude > 0.01f ? (selfPos - mPos).normalized : retreatFallback;
                     Vector2 perpMon = new Vector2(-awayMon.y, awayMon.x);
                     SendMoveWithRecovery(match, self, selfPos, mPos + (awayMon * 1.4f + perpMon * 1.0f));
                     return;
@@ -1957,7 +1966,8 @@ namespace Moba.LaneSlice
             }
             if (closeAllies == 0) return false;
             cluster /= closeAllies;
-            Vector2 away = (selfPos - cluster).sqrMagnitude > 0.01f ? (selfPos - cluster).normalized : Vector2.right;
+            Vector2 advanceFallback = team == LaneTeam.Blue ? Vector2.right : Vector2.left;
+            Vector2 away = (selfPos - cluster).sqrMagnitude > 0.01f ? (selfPos - cluster).normalized : advanceFallback;
             escapePos = selfPos + away * 3.8f;
             return true;
         }
@@ -1969,7 +1979,7 @@ namespace Moba.LaneSlice
             {
                 if (detourOverrideDest.sqrMagnitude < 0.01f || (detourOverrideDest - selfPos).sqrMagnitude < 1.5f)
                 {
-                    detourOverrideDest = ComputeSideDetour(match, selfPos, destination, detourSideSign);
+                    detourOverrideDest = ComputeSideDetour(match, selfPos, destination, detourSideSign, team);
                 }
                 target = detourOverrideDest;
             }
@@ -1980,9 +1990,10 @@ namespace Moba.LaneSlice
             SendMoveIfNeeded(match, self, target);
         }
 
-        private static Vector2 ComputeSideDetour(LaneMatch match, Vector2 selfPos, Vector2 dest, float sideSign)
+        private static Vector2 ComputeSideDetour(LaneMatch match, Vector2 selfPos, Vector2 dest, float sideSign, LaneTeam team = LaneTeam.Blue)
         {
-            Vector2 dir = (dest - selfPos).sqrMagnitude > 0.01f ? (dest - selfPos).normalized : Vector2.right;
+            Vector2 advanceFallback = team == LaneTeam.Blue ? Vector2.right : Vector2.left;
+            Vector2 dir = (dest - selfPos).sqrMagnitude > 0.01f ? (dest - selfPos).normalized : advanceFallback;
             Vector2 perp = new Vector2(-dir.y, dir.x);
             float sign = sideSign >= 0f ? 1f : -1f;
             Vector2[] candidates =
@@ -2331,15 +2342,17 @@ namespace Moba.LaneSlice
             bool unsafePt = IsUnsafeTowerZone(view, self, enemyTower, desired);
             if (!unsafePt) return desired;
             Vector2 tPos = new Vector2(enemyTower.x, enemyTower.y);
-            Vector2 dirHome = (view.OwnFountainPos - tPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - tPos).normalized : Vector2.left;
+            Vector2 retreatFallback = view.Team == LaneTeam.Blue ? Vector2.left : Vector2.right;
+            Vector2 dirHome = (view.OwnFountainPos - tPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - tPos).normalized : retreatFallback;
             return match.Map.ClampInsideLane(tPos + dirHome * (enemyTower.attackRange + 2.6f));
         }
 
         private static Vector2 FindNearbyUnwardedBush(LaneMatch match, TeamPerceptionView view, Vector2 selfPos)
         {
-            if (match.Map.SylvanData == null || match.Map.SylvanData.bushes == null) return selfPos + Vector2.right * 100f;
+            Vector2 missSentinel = selfPos + (view != null && view.Team == LaneTeam.Red ? Vector2.left : Vector2.right) * 100f;
+            if (match.Map.SylvanData == null || match.Map.SylvanData.bushes == null) return missSentinel;
             float best = 99f;
-            Vector2 bestPos = selfPos + Vector2.right * 100f;
+            Vector2 bestPos = missSentinel;
             for (int bi = 0; bi < match.Map.SylvanData.bushes.Length; bi++)
             {
                 BushPolyDto bp = match.Map.SylvanData.bushes[bi];

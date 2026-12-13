@@ -220,7 +220,7 @@ namespace Moba.LaneSlice
                     : BotRoleUtil.DefaultRoleForIndex(cfg.matchMode, tIdx);
                 string lane = BotRoleUtil.PreferredLaneId(role, cfg.matchMode);
                 BotTeamCommBus bus = sl.team == LaneTeam.Blue ? blueBus : redBus;
-                int pSeed = unchecked(cfg.seed * 397 ^ (sl.heroActorId * 101 + 7));
+                int pSeed = unchecked(cfg.seed * 397 ^ ((tIdx + 1) * 101 + (int)sl.heroId * 17 + 7));
                 BotPersonality personality = BotPersonality.Create(pSeed, cfg.personalityVariation);
                 BotPolicyConfig pol = sl.team == LaneTeam.Blue ? cfg.bluePolicy : cfg.redPolicy;
                 var b = new LaneBot(sl.team, sl.heroActorId, role, sl.brainKind, sl.botDifficulty, personality, bus, lane, pol);
@@ -367,24 +367,21 @@ namespace Moba.LaneSlice
                 heroResults = heroResults,
             };
 
-            if (cfg.bluePolicy?.GetTrajectorySink() != null)
+            BotTrajectorySink blueSink = cfg.bluePolicy?.GetTrajectorySink();
+            BotTrajectorySink redSink = cfg.redPolicy?.GetTrajectorySink();
+            LaneSnapshot finalSnap = (blueSink != null || redSink != null || tracker != null) ? match.Snapshot() : null;
+
+            if (blueSink != null)
             {
-                BotTrajectorySink bs = cfg.bluePolicy.GetTrajectorySink();
-                bs.MatchSeed = cfg.seed;
-                bs.WinnerTeam = match.WinnerTeam;
-                bs.CompletedVictory = match.IsGameOver;
+                StampTerminalTrajectorySink(blueSink, cfg.seed, match, finalSnap, result);
             }
-            if (cfg.redPolicy?.GetTrajectorySink() != null && !ReferenceEquals(cfg.redPolicy?.GetTrajectorySink(), cfg.bluePolicy?.GetTrajectorySink()))
+            if (redSink != null && !ReferenceEquals(redSink, blueSink))
             {
-                BotTrajectorySink rs = cfg.redPolicy.GetTrajectorySink();
-                rs.MatchSeed = cfg.seed;
-                rs.WinnerTeam = match.WinnerTeam;
-                rs.CompletedVictory = match.IsGameOver;
+                StampTerminalTrajectorySink(redSink, cfg.seed, match, finalSnap, result);
             }
 
             if (tracker != null)
             {
-                LaneSnapshot finalSnap = match.Snapshot();
                 tracker.ObserveTick(finalSnap, bots, FixedDt);
                 tracker.FinalizeMatch(result, finalSnap);
                 if (tracker.Anomalies.Count > 0)
@@ -396,6 +393,41 @@ namespace Moba.LaneSlice
             }
 
             return result;
+        }
+
+        internal static void StampTerminalTrajectorySink(
+            BotTrajectorySink sink,
+            int matchSeed,
+            LaneMatch match,
+            LaneSnapshot endSnap,
+            MatchSimResult res)
+        {
+            if (sink == null || match == null || endSnap == null) return;
+            sink.MatchSeed = matchSeed;
+            sink.WinnerTeam = match.WinnerTeam;
+            sink.CompletedVictory = match.IsGameOver;
+            sink.MatchEndTime = match.MatchTime;
+            sink.WasTruncated = res == null || !res.completedVictory;
+            sink.TerminalPotentialState = LaneMatch.ComputePotentialState(endSnap, sink.TrackedTeam);
+            sink.TerminalHeroStats.Clear();
+            if (endSnap.heroes != null)
+            {
+                for (int i = 0; i < endSnap.heroes.Count; i++)
+                {
+                    HeroSnap hs = endSnap.heroes[i];
+                    sink.TerminalHeroStats[hs.id] = hs.telemetry;
+                }
+            }
+            sink.TerminalTeamKillsBlue = res != null ? res.blueKills : 0;
+            sink.TerminalTeamKillsRed = res != null ? res.redKills : 0;
+            sink.TerminalTeamGoldBlue = endSnap.blueTeamGold;
+            sink.TerminalTeamGoldRed = endSnap.redTeamGold;
+            sink.TerminalTeamXpBlue = endSnap.blueTeamXp;
+            sink.TerminalTeamXpRed = endSnap.redTeamXp;
+            sink.TerminalTeamObjBlue = match.BlueSiegeCaptures + match.BlueProsperityCaptures;
+            sink.TerminalTeamObjRed = match.RedSiegeCaptures + match.RedProsperityCaptures;
+            sink.TerminalTowersAliveBlue = endSnap.blueStructAlive;
+            sink.TerminalTowersAliveRed = endSnap.redStructAlive;
         }
 
         public static List<MatchSimResult> RunBatch(IReadOnlyList<BatchSimConfig> configs)

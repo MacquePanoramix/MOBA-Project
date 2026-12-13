@@ -738,7 +738,9 @@ namespace Moba.LaneSlice
                         {
                             CancelRecall(h);
                         }
+                        float hpBeforePay = h.hp;
                         h.hp = Mathf.Max(0f, h.hp - payNow);
+                        h.telemetry.damageTakenEffective += Mathf.Max(0f, hpBeforePay - h.hp);
                         if (h.hp <= 0f)
                         {
                             OnHeroKilled(h, de.attackerHeroId, de.attackerTeam);
@@ -830,7 +832,17 @@ namespace Moba.LaneSlice
                 // Provisional rule (05_OPEN_QUESTIONS): negative natural regeneration applies raw HP decay
                 // bypassing Grievous Wounds, resistances, shields, and E Ward; grants Miravel kill credit if lethal.
                 h.netRegenRate = netRegen;
+                float hpBeforeDecay = h.hp;
                 h.hp = Mathf.Max(0f, h.hp + netRegen * dt);
+                float actualDecay = Mathf.Max(0f, hpBeforeDecay - h.hp);
+                if (actualDecay > 0f)
+                {
+                    h.telemetry.damageTakenEffective += actualDecay;
+                    if (drainSource != null && drainSource.team != h.team)
+                    {
+                        drainSource.telemetry.heroDamageEffective += actualDecay;
+                    }
+                }
                 if (drainSource != null && drainSource.team != h.team && h.invulnerableTimer <= 0f)
                 {
                     CancelRecall(h);
@@ -1363,6 +1375,7 @@ namespace Moba.LaneSlice
                         }
                     }
                 }
+                h.telemetry.uniqueMechanicProcs++;
                 PushEvent(LaneEventKind.SwordsmanEProc, h.team, targetPos, Vector2.up, 0.85f, h.swordStacks, $"W:{h.swordStacks}");
             }
             else if (!isFirstStrike && h.rankE >= 1 && (kind == LaneTargetKind.Hero || kind == LaneTargetKind.Minion))
@@ -1376,6 +1389,7 @@ namespace Moba.LaneSlice
                     ApplyMagicOrPhysicalToTarget(h, kind, targetId, bonusDmg, isMagic: true);
                     float heal = bonusDmg * tuning.swordsmanEHealShare * h.healPower;
                     HealHero(h, heal);
+                    h.telemetry.uniqueMechanicProcs++;
                     PushEvent(LaneEventKind.SwordsmanWHeal, h.team, h.motor.Position, Vector2.up, 1.1f, heal, $"+{Mathf.RoundToInt(heal)}");
                 }
             }
@@ -1843,7 +1857,9 @@ namespace Moba.LaneSlice
                     InterruptChannel(h);
                     return;
                 }
+                float actualDrain = Mathf.Min(h.mana, drainTick);
                 h.mana = Mathf.Max(0f, h.mana - drainTick);
+                h.telemetry.manaSpent += actualDrain;
             }
 
             h.phaseTimer -= dt;
@@ -1909,6 +1925,7 @@ namespace Moba.LaneSlice
             }
 
             bool isFinal = h.rStrikeIndex == h.rQueue.Count - 1;
+            h.telemetry.uniqueMechanicProcs++;
             float dmgMult = isFinal ? tuning.ogreRFinalCritMultiplier : 0.82f;
             if (h.rQueue[h.rStrikeIndex].slot == LaneAbilitySlot.Q)
             {
@@ -2204,7 +2221,7 @@ namespace Moba.LaneSlice
                 if (enemy.team != h.team && enemy.phase != LanePhase.Dead && IsInCone(enemy.motor.Position, origin, fwd, tuning.swordsmanQRange + 0.45f, tuning.swordsmanQArcCos))
                 {
                     DealDamageToHero(enemy, dmg, false, false, h.id, h.team);
-                    ApplySlowToHero(enemy, slow, tuning.swordsmanQSlowDuration);
+                    ApplySlowToHero(enemy, slow, tuning.swordsmanQSlowDuration, h.id);
                     if (enemy.phase != LanePhase.Dead && !enemy.invisible)
                     {
                         markedKind = LaneTargetKind.Hero;
@@ -2449,6 +2466,7 @@ namespace Moba.LaneSlice
                 {
                     h.passiveAwakened = true;
                     h.allPassiveAwakenings++;
+                    h.telemetry.uniqueMechanicProcs++;
                     awakenStateChanged = true;
                     PushEvent(LaneEventKind.PassiveAwakening, h.team, h.motor.Position, Vector2.up, 2.2f, maxDur, "AWAKENED!");
                 }

@@ -820,7 +820,11 @@ namespace Moba.LaneSlice
             float mitigated = (rawDamage * pveMult + bonusFlat) * ResistanceFactor(baseRes);
             float actualDmg = Mathf.Min(m.hp, Mathf.Max(0f, mitigated));
             m.hp = Mathf.Max(0f, m.hp - actualDmg);
-            if (attacker != null && actualDmg > 0f) attacker.damageDealtTotal += actualDmg;
+            if (attacker != null && actualDmg > 0f)
+            {
+                attacker.damageDealtTotal += actualDmg;
+                attacker.telemetry.monsterDamageEffective += actualDmg;
+            }
 
             if (attacker != null && attacker.phase != LanePhase.Dead)
             {
@@ -865,6 +869,7 @@ namespace Moba.LaneSlice
             if (m.archetype == MonsterArchetype.MajorSiege || m.archetype == MonsterArchetype.MajorProsperity)
             {
                 HeroState resolvedKiller = killer ?? FindHeroById(m.lastAttackerHeroId);
+                if (resolvedKiller != null) resolvedKiller.telemetry.epicMonsterKills++;
                 LaneTeam claimTeam = resolvedKiller != null ? resolvedKiller.team : LaneTeam.Blue;
                 OnMajorObjectiveMonsterKilled(m, claimTeam);
                 return;
@@ -1390,6 +1395,7 @@ namespace Moba.LaneSlice
                 {
                     if (heroes[i].team != winner) continue;
                     heroes[i].objectivesCaptured++;
+                    heroes[i].telemetry.epicMonsterCaptures++;
                     RecalcHeroStats(heroes[i], preserveHpRatio: true);
                 }
                 bannerText = $"{winner} Captured PROSPERITY BLESSING: {bName} ({bDesc})!";
@@ -1415,6 +1421,7 @@ namespace Moba.LaneSlice
                 {
                     if (heroes[i].team != winner) continue;
                     heroes[i].objectivesCaptured++;
+                    heroes[i].telemetry.epicMonsterCaptures++;
                     RecalcHeroStats(heroes[i], preserveHpRatio: true);
                 }
 

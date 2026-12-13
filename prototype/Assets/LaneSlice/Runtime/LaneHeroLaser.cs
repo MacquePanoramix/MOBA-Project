@@ -89,6 +89,7 @@ namespace Moba.LaneSlice
                     break;
                 }
                 scratchChainVisited.Add(nextId);
+                h.telemetry.uniqueMechanicProcs++;
                 float ratio = Mathf.Max(tuning.laserChainMinRatio, Mathf.Pow(tuning.laserChainDecay, hop));
                 PushLaserBeam(h.team, prevPos, nextPos, 0.10f, isUltProc);
                 ApplyChainHitToEntity(h, nextKind, nextId, h.attackDamage * damageScale * ratio, isBasicAttack: false);
@@ -444,7 +445,7 @@ namespace Moba.LaneSlice
                 HeroState hitEnemy = FindHeroById(kv.Key);
                 if (hitEnemy != null && hitEnemy.team != h.team && hitEnemy.phase != LanePhase.Dead)
                 {
-                    ApplyLaserWSlow(hitEnemy, n, h.rankW);
+                    ApplyLaserWSlow(hitEnemy, n, h.rankW, h.id);
                 }
                 else
                 {

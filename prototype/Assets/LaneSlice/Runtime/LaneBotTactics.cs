@@ -391,9 +391,10 @@ namespace Moba.LaneSlice
             if (enemyVisible && enemyDist <= 3.3f && (hpPct < 0.65f || stance == BotFightStance.Disengage) &&
                 self.rankW >= 1 && self.cdW <= 0f && self.mana >= self.costW)
             {
+                Vector2 retreatFallback = view.Team == LaneTeam.Blue ? Vector2.left : Vector2.right;
                 Vector2 retreatDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f
                     ? (view.OwnFountainPos - selfPos).normalized
-                    : Vector2.left;
+                    : retreatFallback;
                 return MakeCast(self.team, self.id, LaneOrderKind.CastW, selfPos + retreatDir * 2.5f, stance, "MiravelWDecoy", false);
             }
 
@@ -795,8 +796,9 @@ namespace Moba.LaneSlice
                 // Walkable R Barricade Run escape along clear home corridor (blocks pursuers without hitting walls!)
                 if (self.rankR >= 1 && self.cdR <= 0f && self.mana >= self.costR && hpPct < 0.60f && enemyDist <= 5.5f)
                 {
+                    Vector2 retreatFallback = view.Team == LaneTeam.Blue ? Vector2.left : Vector2.right;
                     Vector2 homeDir = (view.OwnFountainPos - selfPos).sqrMagnitude > 0.01f
-                        ? (view.OwnFountainPos - selfPos).normalized : Vector2.left;
+                        ? (view.OwnFountainPos - selfPos).normalized : retreatFallback;
                     if (self.speed >= self.moveSpeed * 0.45f && IsCorridorClearForRun(match.Map, selfPos, homeDir, 6.5f))
                     {
                         return MakeCast(self.team, self.id, LaneOrderKind.CastR, selfPos + homeDir * 6.5f, BotFightStance.Disengage, "BombREscapeRun", false);
@@ -950,7 +952,8 @@ namespace Moba.LaneSlice
                 }
             }
             if (!unsafePt && !segCrosses) return desired;
-            Vector2 dirHome = (view.OwnFountainPos - tPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - tPos).normalized : Vector2.left;
+            Vector2 retreatFallback = view.Team == LaneTeam.Blue ? Vector2.left : Vector2.right;
+            Vector2 dirHome = (view.OwnFountainPos - tPos).sqrMagnitude > 0.01f ? (view.OwnFountainPos - tPos).normalized : retreatFallback;
             return match.Map.ClampInsideLane(tPos + dirHome * (enemyTower.attackRange + 1.4f));
         }
 

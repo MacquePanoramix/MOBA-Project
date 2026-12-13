@@ -197,6 +197,7 @@ namespace Moba.LaneSlice
                 if (creditedKiller)
                 {
                     killer.kills++;
+                    killer.telemetry.kills = killer.kills;
                     AddGold(killer, tuning.heroKillGold);
                     GrantHeroXp(killer, tuning.heroKillXp);
                     OnHeroTakedownParticipant(killer, victim, isKill: true);
@@ -209,6 +210,7 @@ namespace Moba.LaneSlice
                     if (a != null && a.team != victim.team)
                     {
                         a.assists++;
+                        a.telemetry.assists = a.assists;
                         OnHeroTakedownParticipant(a, victim, isKill: false);
                     }
                 }
@@ -258,6 +260,7 @@ namespace Moba.LaneSlice
             if (resolvedKiller != null)
             {
                 resolvedKiller.kills++;
+                resolvedKiller.telemetry.kills = resolvedKiller.kills;
                 resolvedKiller.killStreak++;
                 resolvedKiller.deathStreak = 0;
                 AddGold(resolvedKiller, killBounty);
@@ -298,6 +301,7 @@ namespace Moba.LaneSlice
                 for (int i = 0; i < assisters.Count; i++)
                 {
                     assisters[i].assists++;
+                    assisters[i].telemetry.assists = assisters[i].assists;
                     AddGold(assisters[i], assistGoldEach);
                     GrantHeroXp(assisters[i], assistXpEach * ComputeComebackXpMultiplier(assisters[i]));
                     OnHeroTakedownParticipant(assisters[i], victim, isKill: false);

@@ -1011,6 +1011,57 @@ namespace Moba.LaneSlice
     }
 
     [Serializable]
+    public struct HeroTelemetryStats
+    {
+        public float totalXpEarned;
+        public int totalGoldEarned;
+
+        public float heroDamageEffective;
+        public float minionDamageEffective;
+        public float monsterDamageEffective;
+
+        public float structureDamageOuter;
+        public float structureDamageInner;
+        public float structureDamageBarracks;
+        public float structureDamageCoreTower;
+        public float structureDamageCore;
+
+        public int kills;
+        public int deaths;
+        public int assists;
+
+        public float healingEffective;
+        public float overhealAmount;
+
+        public float shieldGranted;
+        public float shieldAbsorbedEffective;
+
+        public float damageMitigated;
+        public float damageTakenEffective;
+
+        public float ccSecondsApplied;
+        public int ccInstancesApplied;
+
+        public int wardsPlaced;
+        public int wardsDestroyed;
+
+        public int epicMonsterKills;
+        public int epicMonsterCaptures;
+
+        public float lanePressureScore;
+        public float manaSpent;
+        public int abilitiesCast;
+        public int uniqueMechanicProcs;
+
+        public float TotalStructureDamage =>
+            structureDamageOuter +
+            structureDamageInner +
+            structureDamageBarracks +
+            structureDamageCoreTower +
+            structureDamageCore;
+    }
+
+    [Serializable]
     public sealed class HeroSnap
     {
         public int id;
@@ -1219,6 +1270,9 @@ namespace Moba.LaneSlice
         public int bombRStreak;
         public int bombWLastWallIndex = -1;
         public float bombWLastWallCd;
+
+        // Stage 4A-R Cumulative Event-Based Telemetry
+        public HeroTelemetryStats telemetry;
     }
 
     [Serializable]
@@ -1568,6 +1622,25 @@ namespace Moba.LaneSlice
         public bool baseGatesOpen = true;
         public bool jungleUnlocked = true;
         public float jungleFirstSpawnSeconds = 60.0f;
+
+        // Stage 4A-R Team Potential Telemetry
+        public float blueCoreHpPct = 1f;
+        public float redCoreHpPct = 1f;
+        public float blueStructHpPctSum;
+        public float redStructHpPctSum;
+        public int blueStructAlive;
+        public int redStructAlive;
+        public int blueTeamGold;
+        public int redTeamGold;
+        public float blueTeamXp;
+        public float redTeamXp;
+        public int blueEpicCount;
+        public int redEpicCount;
+        public int blueBlessingCount;
+        public int redBlessingCount;
+        public float blueReadiness;
+        public float redReadiness;
+        public float lanePressureAvg;
     }
 
     public enum RosterControlKind : byte
@@ -1656,5 +1729,6 @@ namespace Moba.LaneSlice
         public int allPassiveAwakenings;
         public int bombsPlanted;
         public int bombsDetonated;
+        public HeroTelemetryStats telemetry;
     }
 }

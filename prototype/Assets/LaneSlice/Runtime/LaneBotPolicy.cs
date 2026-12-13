@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Moba.LaneSlice
@@ -196,10 +197,94 @@ namespace Moba.LaneSlice
         }
     }
 
+    [Serializable]
+    public sealed class HeroAdapterWeights
+    {
+        public int heroId;
+        public float[] macroW1 = new float[BotLearnedValueModel.V4AdapterIn * BotLearnedValueModel.V4AdapterMacroHid];
+        public float[] macroB1 = new float[BotLearnedValueModel.V4AdapterMacroHid];
+        public float[] macroW2 = new float[BotLearnedValueModel.V4AdapterMacroHid * BotLearnedValueModel.StratOut];
+        public float[] macroB2 = new float[BotLearnedValueModel.StratOut];
+
+        public float[] tacW1 = new float[BotLearnedValueModel.V4AdapterIn * BotLearnedValueModel.V4AdapterTacHid];
+        public float[] tacB1 = new float[BotLearnedValueModel.V4AdapterTacHid];
+        public float[] tacW2 = new float[BotLearnedValueModel.V4AdapterTacHid * BotLearnedValueModel.V4TacOut];
+        public float[] tacB2 = new float[BotLearnedValueModel.V4TacOut];
+
+        public static HeroAdapterWeights CreateZeroOutput(int heroId, int seed = 101)
+        {
+            var a = new HeroAdapterWeights { heroId = heroId };
+            uint s = (uint)((seed + heroId * 37 + 1) * 747796405 + 2891336453);
+            for (int i = 0; i < a.macroW1.Length; i++) a.macroW1[i] = NextSigned(ref s) * 0.14f;
+            for (int i = 0; i < a.tacW1.Length; i++) a.tacW1[i] = NextSigned(ref s) * 0.15f;
+            return a;
+        }
+
+        public HeroAdapterWeights Clone()
+        {
+            var c = new HeroAdapterWeights { heroId = heroId };
+            if (macroW1 != null) Array.Copy(macroW1, c.macroW1, Math.Min(macroW1.Length, c.macroW1.Length));
+            if (macroB1 != null) Array.Copy(macroB1, c.macroB1, Math.Min(macroB1.Length, c.macroB1.Length));
+            if (macroW2 != null) Array.Copy(macroW2, c.macroW2, Math.Min(macroW2.Length, c.macroW2.Length));
+            if (macroB2 != null) Array.Copy(macroB2, c.macroB2, Math.Min(macroB2.Length, c.macroB2.Length));
+            if (tacW1 != null) Array.Copy(tacW1, c.tacW1, Math.Min(tacW1.Length, c.tacW1.Length));
+            if (tacB1 != null) Array.Copy(tacB1, c.tacB1, Math.Min(tacB1.Length, c.tacB1.Length));
+            if (tacW2 != null) Array.Copy(tacW2, c.tacW2, Math.Min(tacW2.Length, c.tacW2.Length));
+            if (tacB2 != null) Array.Copy(tacB2, c.tacB2, Math.Min(tacB2.Length, c.tacB2.Length));
+            return c;
+        }
+
+        public bool IsValid() =>
+            macroW1 != null && macroW1.Length == BotLearnedValueModel.V4AdapterIn * BotLearnedValueModel.V4AdapterMacroHid &&
+            macroB1 != null && macroB1.Length == BotLearnedValueModel.V4AdapterMacroHid &&
+            macroW2 != null && macroW2.Length == BotLearnedValueModel.V4AdapterMacroHid * BotLearnedValueModel.StratOut &&
+            macroB2 != null && macroB2.Length == BotLearnedValueModel.StratOut &&
+            tacW1 != null && tacW1.Length == BotLearnedValueModel.V4AdapterIn * BotLearnedValueModel.V4AdapterTacHid &&
+            tacB1 != null && tacB1.Length == BotLearnedValueModel.V4AdapterTacHid &&
+            tacW2 != null && tacW2.Length == BotLearnedValueModel.V4AdapterTacHid * BotLearnedValueModel.V4TacOut &&
+            tacB2 != null && tacB2.Length == BotLearnedValueModel.V4TacOut;
+
+        private static float NextSigned(ref uint s)
+        {
+            s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+            return ((s & 0xFFFFu) / 65535f) * 2f - 1f;
+        }
+    }
+
+    [Serializable]
+    public sealed class ModelCompatibilityMetadata
+    {
+        public int schemaVersion = BotLearnedValueModel.V4SchemaVersion;
+        public string rewardVersion = "v4r_default";
+        public uint gameplayRulesHash;
+        public uint itemCatalogHash;
+        public int[] heroIds = { 0, 1, 2, 3, 4, 5 };
+        public int observationDim = BotLearnedValueModel.V4StratIn;
+        public int tacticalObservationDim = BotLearnedValueModel.V4TacIn;
+        public int macroActionDim = BotLearnedValueModel.StratOut;
+        public int tacActionDim = BotLearnedValueModel.V4TacOut;
+        public string migrationHistory = string.Empty;
+
+        public ModelCompatibilityMetadata Clone() => new ModelCompatibilityMetadata
+        {
+            schemaVersion = schemaVersion,
+            rewardVersion = rewardVersion ?? string.Empty,
+            gameplayRulesHash = gameplayRulesHash,
+            itemCatalogHash = itemCatalogHash,
+            heroIds = heroIds != null ? (int[])heroIds.Clone() : Array.Empty<int>(),
+            observationDim = observationDim,
+            tacticalObservationDim = tacticalObservationDim,
+            macroActionDim = macroActionDim,
+            tacActionDim = tacActionDim,
+            migrationHistory = migrationHistory ?? string.Empty,
+        };
+    }
+
     /// <summary>
-    /// FoW-only 3-layer tanh neural value evaluator for strategic residual deltas
-    /// (v3: 48->64->48->6 + tactical 24->32->16->1 = 7895 weights) with full backward
-    /// compatibility for v2 checkpoints (32->32->6 + 18->20->1 = 1655 weights).
+    /// FoW-only multi-version neural residual value evaluator supporting:
+    /// - v2 legacy checkpoints (32->32->6 + 18->20->1 = 1655 weights),
+    /// - v3 hero-conditioned checkpoints (48->64->48->6 + 24->32->16->1 = 7895 weights),
+    /// - v4 continual-learning modular trunk + hero adapters (64->64->48->6 + 32->32->24->13 = 9747 shared + adapters).
     /// Operates zero-allocation in inference and enforces strict zero-cheat FoW inputs.
     /// </summary>
     [Serializable]
@@ -207,6 +292,7 @@ namespace Moba.LaneSlice
     {
         public const int CurrentSchemaVersion = 3;
         public const int V2SchemaVersion = 2;
+        public const int V4SchemaVersion = 4;
 
         public const int V2StratIn = 32;
         public const int V2StratHid = 32;
@@ -230,9 +316,24 @@ namespace Moba.LaneSlice
             StratIn * StratHid + StratHid + StratHid * StratHid2 + StratHid2 + StratHid2 * StratOut + StratOut +
             TacIn * TacHid + TacHid + TacHid * TacHid2 + TacHid2 + TacHid2 * TacOut + TacOut; // 6550 + 1345 = 7895
 
+        public const int V4StratIn = 64;
+        public const int V4StratHid = 64;
+        public const int V4StratHid2 = 48;
+        public const int V4TacIn = 32;
+        public const int V4TacHid = 32;
+        public const int V4TacHid2 = 24;
+        public const int V4TacOut = 13; // 13 PlanKinds
+        public const int V4AdapterIn = 16;
+        public const int V4AdapterMacroHid = 16;
+        public const int V4AdapterTacHid = 12;
+        public const int V4SharedWeightCount =
+            V4StratIn * V4StratHid + V4StratHid + V4StratHid * V4StratHid2 + V4StratHid2 + V4StratHid2 * StratOut + StratOut +
+            V4TacIn * V4TacHid + V4TacHid + V4TacHid * V4TacHid2 + V4TacHid2 + V4TacHid2 * V4TacOut + V4TacOut; // 9747
+
         public int schemaVersion = CurrentSchemaVersion;
         public float stratBlendScale = 0.72f;
         public float tacBlendScale = 0.48f;
+        public float adapterBlendScale = 0.35f;
 
         public float[] stratW1 = new float[StratIn * StratHid];
         public float[] stratB1 = new float[StratHid];
@@ -247,6 +348,9 @@ namespace Moba.LaneSlice
         public float[] tacB2 = new float[TacHid2];
         public float[] tacW3 = new float[TacHid2 * TacOut];
         public float[] tacB3 = new float[TacOut];
+
+        public List<HeroAdapterWeights> heroAdapters = new List<HeroAdapterWeights>();
+        public ModelCompatibilityMetadata compatibility = new ModelCompatibilityMetadata();
 
         public bool IsV2ArchitectureValid() =>
             schemaVersion == V2SchemaVersion &&
@@ -274,7 +378,43 @@ namespace Moba.LaneSlice
             tacW3 != null && tacW3.Length == TacHid2 * TacOut &&
             tacB3 != null && tacB3.Length == TacOut;
 
-        public bool IsArchitectureValid() => IsV3ArchitectureValid() || IsV2ArchitectureValid();
+        public bool IsV4ArchitectureValid() =>
+            schemaVersion == V4SchemaVersion &&
+            stratW1 != null && stratW1.Length == V4StratIn * V4StratHid &&
+            stratB1 != null && stratB1.Length == V4StratHid &&
+            stratW2 != null && stratW2.Length == V4StratHid * V4StratHid2 &&
+            stratB2 != null && stratB2.Length == V4StratHid2 &&
+            stratW3 != null && stratW3.Length == V4StratHid2 * StratOut &&
+            stratB3 != null && stratB3.Length == StratOut &&
+            tacW1 != null && tacW1.Length == V4TacIn * V4TacHid &&
+            tacB1 != null && tacB1.Length == V4TacHid &&
+            tacW2 != null && tacW2.Length == V4TacHid * V4TacHid2 &&
+            tacB2 != null && tacB2.Length == V4TacHid2 &&
+            tacW3 != null && tacW3.Length == V4TacHid2 * V4TacOut &&
+            tacB3 != null && tacB3.Length == V4TacOut;
+
+        public bool IsArchitectureValid() => IsV4ArchitectureValid() || IsV3ArchitectureValid() || IsV2ArchitectureValid();
+
+        public HeroAdapterWeights FindHeroAdapter(int heroId)
+        {
+            if (heroId < 0 || heroAdapters == null) return null;
+            for (int i = 0; i < heroAdapters.Count; i++)
+            {
+                if (heroAdapters[i] != null && heroAdapters[i].heroId == heroId) return heroAdapters[i];
+            }
+            return null;
+        }
+
+        public HeroAdapterWeights EnsureHeroAdapter(int heroId, int seed = 101)
+        {
+            HeroAdapterWeights existing = FindHeroAdapter(heroId);
+            if (existing != null && existing.IsValid()) return existing;
+            if (heroAdapters == null) heroAdapters = new List<HeroAdapterWeights>();
+            if (existing != null) heroAdapters.Remove(existing);
+            HeroAdapterWeights created = HeroAdapterWeights.CreateZeroOutput(heroId, seed);
+            heroAdapters.Add(created);
+            return created;
+        }
 
         public static BotLearnedValueModel CreateZeroInitialized(int seed = 101)
         {
@@ -289,6 +429,51 @@ namespace Moba.LaneSlice
             for (int i = 0; i < m.stratW2.Length; i++) m.stratW2[i] = NextSigned(ref s) * sScale2;
             for (int i = 0; i < m.tacW1.Length; i++) m.tacW1[i] = NextSigned(ref s) * tScale1;
             for (int i = 0; i < m.tacW2.Length; i++) m.tacW2[i] = NextSigned(ref s) * tScale2;
+            return m;
+        }
+
+        public static BotLearnedValueModel CreateZeroInitializedV4(int seed = 101, int[] heroIds = null, LaneTuning tuning = null)
+        {
+            int[] ids = heroIds ?? new[] { 0, 1, 2, 3, 4, 5 };
+            var m = new BotLearnedValueModel
+            {
+                schemaVersion = V4SchemaVersion,
+                stratBlendScale = 0.72f,
+                tacBlendScale = 0.48f,
+                adapterBlendScale = 0.35f,
+                stratW1 = new float[V4StratIn * V4StratHid],
+                stratB1 = new float[V4StratHid],
+                stratW2 = new float[V4StratHid * V4StratHid2],
+                stratB2 = new float[V4StratHid2],
+                stratW3 = new float[V4StratHid2 * StratOut],
+                stratB3 = new float[StratOut],
+                tacW1 = new float[V4TacIn * V4TacHid],
+                tacB1 = new float[V4TacHid],
+                tacW2 = new float[V4TacHid * V4TacHid2],
+                tacB2 = new float[V4TacHid2],
+                tacW3 = new float[V4TacHid2 * V4TacOut],
+                tacB3 = new float[V4TacOut],
+                heroAdapters = new List<HeroAdapterWeights>(ids.Length),
+                compatibility = new ModelCompatibilityMetadata
+                {
+                    schemaVersion = V4SchemaVersion,
+                    rewardVersion = "v4r_default",
+                    gameplayRulesHash = AiSchemaManifest.ComputeGameplayRulesHash(tuning),
+                    itemCatalogHash = AiSchemaManifest.ComputeItemCatalogHash(),
+                    heroIds = (int[])ids.Clone(),
+                    observationDim = V4StratIn,
+                    tacticalObservationDim = V4TacIn,
+                    macroActionDim = StratOut,
+                    tacActionDim = V4TacOut,
+                    migrationHistory = "init_v4",
+                },
+            };
+            uint s = (uint)(seed * 747796405 + 2891336453);
+            for (int i = 0; i < m.stratW1.Length; i++) m.stratW1[i] = NextSigned(ref s) * 0.12f;
+            for (int i = 0; i < m.stratW2.Length; i++) m.stratW2[i] = NextSigned(ref s) * 0.14f;
+            for (int i = 0; i < m.tacW1.Length; i++) m.tacW1[i] = NextSigned(ref s) * 0.14f;
+            for (int i = 0; i < m.tacW2.Length; i++) m.tacW2[i] = NextSigned(ref s) * 0.16f;
+            for (int hi = 0; hi < ids.Length; hi++) m.EnsureHeroAdapter(ids[hi], seed + hi * 13);
             return m;
         }
 
@@ -325,17 +510,34 @@ namespace Moba.LaneSlice
 
         public BotLearnedValueModel Clone()
         {
-            BotLearnedValueModel copy = schemaVersion == V2SchemaVersion
-                ? CreateZeroInitializedV2(1)
-                : new BotLearnedValueModel();
+            BotLearnedValueModel copy;
+            if (schemaVersion == V2SchemaVersion)
+                copy = CreateZeroInitializedV2(1);
+            else if (schemaVersion == V4SchemaVersion)
+                copy = CreateZeroInitializedV4(1);
+            else
+                copy = new BotLearnedValueModel();
+
             copy.schemaVersion = schemaVersion;
             copy.stratBlendScale = stratBlendScale;
             copy.tacBlendScale = tacBlendScale;
-            copy.FromFlatWeights(ToFlatWeights());
+            copy.adapterBlendScale = adapterBlendScale;
+            copy.FromFlatSharedWeights(ToFlatSharedWeights());
+            copy.heroAdapters = new List<HeroAdapterWeights>(heroAdapters != null ? heroAdapters.Count : 0);
+            if (heroAdapters != null)
+            {
+                for (int i = 0; i < heroAdapters.Count; i++)
+                {
+                    if (heroAdapters[i] != null) copy.heroAdapters.Add(heroAdapters[i].Clone());
+                }
+            }
+            copy.compatibility = compatibility != null ? compatibility.Clone() : new ModelCompatibilityMetadata();
             return copy;
         }
 
-        public float[] ToFlatWeights()
+        public float[] ToFlatWeights() => ToFlatSharedWeights();
+
+        public float[] ToFlatSharedWeights()
         {
             if (IsV2ArchitectureValid())
             {
@@ -350,6 +552,24 @@ namespace Moba.LaneSlice
                 CopyInto(tacW2, w2, ref idx2);
                 CopyInto(tacB2, w2, ref idx2);
                 return w2;
+            }
+            if (IsV4ArchitectureValid())
+            {
+                var w4 = new float[V4SharedWeightCount];
+                int idx4 = 0;
+                CopyInto(stratW1, w4, ref idx4);
+                CopyInto(stratB1, w4, ref idx4);
+                CopyInto(stratW2, w4, ref idx4);
+                CopyInto(stratB2, w4, ref idx4);
+                CopyInto(stratW3, w4, ref idx4);
+                CopyInto(stratB3, w4, ref idx4);
+                CopyInto(tacW1, w4, ref idx4);
+                CopyInto(tacB1, w4, ref idx4);
+                CopyInto(tacW2, w4, ref idx4);
+                CopyInto(tacB2, w4, ref idx4);
+                CopyInto(tacW3, w4, ref idx4);
+                CopyInto(tacB3, w4, ref idx4);
+                return w4;
             }
             var w = new float[TotalWeightCount];
             if (!IsV3ArchitectureValid()) return w;
@@ -369,7 +589,9 @@ namespace Moba.LaneSlice
             return w;
         }
 
-        public void FromFlatWeights(float[] w)
+        public void FromFlatWeights(float[] w) => FromFlatSharedWeights(w);
+
+        public void FromFlatSharedWeights(float[] w)
         {
             if (w == null) return;
             if (w.Length == V2TotalWeightCount && IsV2ArchitectureValid())
@@ -400,10 +622,27 @@ namespace Moba.LaneSlice
                 CopyFrom(w, tacB2, ref idx);
                 CopyFrom(w, tacW3, ref idx);
                 CopyFrom(w, tacB3, ref idx);
+                return;
+            }
+            if (w.Length == V4SharedWeightCount && IsV4ArchitectureValid())
+            {
+                int idx4 = 0;
+                CopyFrom(w, stratW1, ref idx4);
+                CopyFrom(w, stratB1, ref idx4);
+                CopyFrom(w, stratW2, ref idx4);
+                CopyFrom(w, stratB2, ref idx4);
+                CopyFrom(w, stratW3, ref idx4);
+                CopyFrom(w, stratB3, ref idx4);
+                CopyFrom(w, tacW1, ref idx4);
+                CopyFrom(w, tacB1, ref idx4);
+                CopyFrom(w, tacW2, ref idx4);
+                CopyFrom(w, tacB2, ref idx4);
+                CopyFrom(w, tacW3, ref idx4);
+                CopyFrom(w, tacB3, ref idx4);
             }
         }
 
-        public void EvaluateStrategicDelta(float[] f, float[] outDelta6, float[] hidScratch)
+        public void EvaluateStrategicDelta(float[] f, float[] outDelta6, float[] hidScratch, int heroId = -1)
         {
             if (f == null || outDelta6 == null || outDelta6.Length < StratOut || hidScratch == null)
             {
@@ -429,29 +668,79 @@ namespace Moba.LaneSlice
                 }
                 return;
             }
-            if (!IsV3ArchitectureValid() || f.Length < StratIn || hidScratch.Length < StratHid) return;
-            for (int h = 0; h < StratHid; h++)
+            if (IsV3ArchitectureValid())
+            {
+                if (f.Length < StratIn || hidScratch.Length < StratHid) return;
+                for (int h = 0; h < StratHid; h++)
+                {
+                    float sum = stratB1[h];
+                    int row = h * StratIn;
+                    for (int i = 0; i < StratIn; i++) sum += stratW1[row + i] * f[i];
+                    hidScratch[h] = FastTanh(sum);
+                }
+                Span<float> hid2 = stackalloc float[StratHid2];
+                for (int h2 = 0; h2 < StratHid2; h2++)
+                {
+                    float sum = stratB2[h2];
+                    int row = h2 * StratHid;
+                    for (int h1 = 0; h1 < StratHid; h1++) sum += stratW2[row + h1] * hidScratch[h1];
+                    hid2[h2] = FastTanh(sum);
+                }
+                float scale = Mathf.Clamp(stratBlendScale, 0f, 1.25f);
+                for (int o = 0; o < StratOut; o++)
+                {
+                    float sum = stratB3[o];
+                    int row = o * StratHid2;
+                    for (int h2 = 0; h2 < StratHid2; h2++) sum += stratW3[row + h2] * hid2[h2];
+                    outDelta6[o] = FastTanh(sum) * scale;
+                }
+                return;
+            }
+            if (!IsV4ArchitectureValid() || f.Length < V4StratIn || hidScratch.Length < V4StratHid) return;
+            for (int h = 0; h < V4StratHid; h++)
             {
                 float sum = stratB1[h];
-                int row = h * StratIn;
-                for (int i = 0; i < StratIn; i++) sum += stratW1[row + i] * f[i];
+                int row = h * V4StratIn;
+                for (int i = 0; i < V4StratIn; i++) sum += stratW1[row + i] * f[i];
                 hidScratch[h] = FastTanh(sum);
             }
-            Span<float> hid2 = stackalloc float[StratHid2];
-            for (int h2 = 0; h2 < StratHid2; h2++)
+            Span<float> hid2V4 = stackalloc float[V4StratHid2];
+            for (int h2 = 0; h2 < V4StratHid2; h2++)
             {
                 float sum = stratB2[h2];
-                int row = h2 * StratHid;
-                for (int h1 = 0; h1 < StratHid; h1++) sum += stratW2[row + h1] * hidScratch[h1];
-                hid2[h2] = FastTanh(sum);
+                int row = h2 * V4StratHid;
+                for (int h1 = 0; h1 < V4StratHid; h1++) sum += stratW2[row + h1] * hidScratch[h1];
+                hid2V4[h2] = FastTanh(sum);
             }
-            float scale = Mathf.Clamp(stratBlendScale, 0f, 1.25f);
+            float scaleV4 = Mathf.Clamp(stratBlendScale, 0f, 1.25f);
             for (int o = 0; o < StratOut; o++)
             {
                 float sum = stratB3[o];
-                int row = o * StratHid2;
-                for (int h2 = 0; h2 < StratHid2; h2++) sum += stratW3[row + h2] * hid2[h2];
-                outDelta6[o] = FastTanh(sum) * scale;
+                int row = o * V4StratHid2;
+                for (int h2 = 0; h2 < V4StratHid2; h2++) sum += stratW3[row + h2] * hid2V4[h2];
+                outDelta6[o] = FastTanh(sum) * scaleV4;
+            }
+
+            HeroAdapterWeights adapter = FindHeroAdapter(heroId);
+            if (adapter != null && adapter.IsValid() && f.Length >= V4StratIn)
+            {
+                Span<float> aHid = stackalloc float[V4AdapterMacroHid];
+                const int BaseOff = StratIn; // [48..63] = 16 descriptor + mechanic channels
+                for (int ah = 0; ah < V4AdapterMacroHid; ah++)
+                {
+                    float sum = adapter.macroB1[ah];
+                    int row = ah * V4AdapterIn;
+                    for (int i = 0; i < V4AdapterIn; i++) sum += adapter.macroW1[row + i] * f[BaseOff + i];
+                    aHid[ah] = FastTanh(sum);
+                }
+                float aScale = Mathf.Clamp(adapterBlendScale, 0f, 0.75f);
+                for (int o = 0; o < StratOut; o++)
+                {
+                    float sum = adapter.macroB2[o];
+                    int row = o * V4AdapterMacroHid;
+                    for (int ah = 0; ah < V4AdapterMacroHid; ah++) sum += adapter.macroW2[row + ah] * aHid[ah];
+                    outDelta6[o] += FastTanh(sum) * aScale;
+                }
             }
         }
 
@@ -472,25 +761,104 @@ namespace Moba.LaneSlice
                 for (int h = 0; h < V2TacHid; h++) outSum2 += tacW2[h] * hidScratch[h];
                 return FastTanh(outSum2) * Mathf.Clamp(tacBlendScale, 0f, 0.65f);
             }
-            if (!IsV3ArchitectureValid() || f.Length < TacIn || hidScratch.Length < TacHid) return 0f;
-            for (int h = 0; h < TacHid; h++)
+            if (IsV3ArchitectureValid())
             {
-                float sum = tacB1[h];
-                int row = h * TacIn;
-                for (int i = 0; i < TacIn; i++) sum += tacW1[row + i] * f[i];
-                hidScratch[h] = FastTanh(sum);
+                if (f.Length < TacIn || hidScratch.Length < TacHid) return 0f;
+                for (int h = 0; h < TacHid; h++)
+                {
+                    float sum = tacB1[h];
+                    int row = h * TacIn;
+                    for (int i = 0; i < TacIn; i++) sum += tacW1[row + i] * f[i];
+                    hidScratch[h] = FastTanh(sum);
+                }
+                Span<float> hid2 = stackalloc float[TacHid2];
+                for (int h2 = 0; h2 < TacHid2; h2++)
+                {
+                    float sum = tacB2[h2];
+                    int row = h2 * TacHid;
+                    for (int h1 = 0; h1 < TacHid; h1++) sum += tacW2[row + h1] * hidScratch[h1];
+                    hid2[h2] = FastTanh(sum);
+                }
+                float outSum = tacB3[0];
+                for (int h2 = 0; h2 < TacHid2; h2++) outSum += tacW3[h2] * hid2[h2];
+                return FastTanh(outSum) * Mathf.Clamp(tacBlendScale, 0f, 0.90f);
             }
-            Span<float> hid2 = stackalloc float[TacHid2];
-            for (int h2 = 0; h2 < TacHid2; h2++)
+            if (IsV4ArchitectureValid())
             {
-                float sum = tacB2[h2];
-                int row = h2 * TacHid;
-                for (int h1 = 0; h1 < TacHid; h1++) sum += tacW2[row + h1] * hidScratch[h1];
-                hid2[h2] = FastTanh(sum);
+                Span<float> planDeltas = stackalloc float[V4TacOut];
+                EvaluateTacticalPlanDeltas(f, planDeltas, hidScratch, -1);
+                return planDeltas[0];
             }
-            float outSum = tacB3[0];
-            for (int h2 = 0; h2 < TacHid2; h2++) outSum += tacW3[h2] * hid2[h2];
-            return FastTanh(outSum) * Mathf.Clamp(tacBlendScale, 0f, 0.90f);
+            return 0f;
+        }
+
+        public void EvaluateTacticalPlanDeltas(float[] f, Span<float> outPlanDeltas13, float[] hidScratch, int heroId = -1)
+        {
+            if (outPlanDeltas13.Length < V4TacOut) return;
+            for (int i = 0; i < V4TacOut; i++) outPlanDeltas13[i] = 0f;
+            if (f == null || hidScratch == null) return;
+
+            if (IsV4ArchitectureValid())
+            {
+                if (f.Length < V4TacIn || hidScratch.Length < V4TacHid) return;
+                for (int h = 0; h < V4TacHid; h++)
+                {
+                    float sum = tacB1[h];
+                    int row = h * V4TacIn;
+                    for (int i = 0; i < V4TacIn; i++) sum += tacW1[row + i] * f[i];
+                    hidScratch[h] = FastTanh(sum);
+                }
+                Span<float> hid2 = stackalloc float[V4TacHid2];
+                for (int h2 = 0; h2 < V4TacHid2; h2++)
+                {
+                    float sum = tacB2[h2];
+                    int row = h2 * V4TacHid;
+                    for (int h1 = 0; h1 < V4TacHid; h1++) sum += tacW2[row + h1] * hidScratch[h1];
+                    hid2[h2] = FastTanh(sum);
+                }
+                float scale = Mathf.Clamp(tacBlendScale, 0f, 0.90f);
+                for (int o = 0; o < V4TacOut; o++)
+                {
+                    float sum = tacB3[o];
+                    int row = o * V4TacHid2;
+                    for (int h2 = 0; h2 < V4TacHid2; h2++) sum += tacW3[row + h2] * hid2[h2];
+                    outPlanDeltas13[o] = FastTanh(sum) * scale;
+                }
+
+                HeroAdapterWeights adapter = FindHeroAdapter(heroId);
+                if (adapter != null && adapter.IsValid() && f.Length >= V4TacIn)
+                {
+                    Span<float> aHid = stackalloc float[V4AdapterTacHid];
+                    const int TacAdapterOff = 16; // [16..31] = status, nearEnemyTower, 6 hero 1-hot, 8 mechanic channels
+                    for (int ah = 0; ah < V4AdapterTacHid; ah++)
+                    {
+                        float sum = adapter.tacB1[ah];
+                        int row = ah * V4AdapterIn;
+                        for (int i = 0; i < V4AdapterIn; i++) sum += adapter.tacW1[row + i] * f[TacAdapterOff + i];
+                        aHid[ah] = FastTanh(sum);
+                    }
+                    float aScale = Mathf.Clamp(adapterBlendScale, 0f, 0.65f);
+                    for (int o = 0; o < V4TacOut; o++)
+                    {
+                        float sum = adapter.tacB2[o];
+                        int row = o * V4AdapterTacHid;
+                        for (int ah = 0; ah < V4AdapterTacHid; ah++) sum += adapter.tacW2[row + ah] * aHid[ah];
+                        outPlanDeltas13[o] += FastTanh(sum) * aScale;
+                    }
+                }
+                return;
+            }
+
+            float scalarBias = EvaluateTacticalValue(f, hidScratch);
+            // Match legacy Lookahead offensive/defensive polarity for v2/v3 models
+            outPlanDeltas13[0] = scalarBias;       // CommitAllIn
+            outPlanDeltas13[1] = scalarBias;       // ShortTrade
+            outPlanDeltas13[2] = scalarBias;       // UseCombo
+            outPlanDeltas13[3] = scalarBias;       // PursueTarget
+            outPlanDeltas13[4] = -0.5f * scalarBias; // Disengage
+            outPlanDeltas13[5] = -0.5f * scalarBias; // BaitCooldowns
+            outPlanDeltas13[7] = scalarBias;       // ProtectAlly
+            outPlanDeltas13[9] = -0.5f * scalarBias; // Retreat
         }
 
         public static float FastTanhPublic(float x) => FastTanh(x);
@@ -658,13 +1026,31 @@ namespace Moba.LaneSlice
         }
     }
 
+    [Serializable]
+    public struct BotPotentialStateSnapshot
+    {
+        public float coreStructAdv;
+        public float econProgAdv;
+        public float epicBlessingAdv;
+        public float combatReadinessAdv;
+        public float lanePressureAdv;
+
+        public float blueCoreHpPct;
+        public float redCoreHpPct;
+        public int teamGoldDiff;
+        public float teamXpDiff;
+        public int teamKillsDiff;
+        public int teamStructDiff;
+    }
+
     public sealed class BotMacroDecisionSample
     {
         public float matchTime;
         public int actorHeroId;
+        public int heroId;
         public LaneTeam team;
         public BotRole role;
-        public float[] features14;
+        public float[] features14; // length 48 (v3) or 64 (v4)
         public float[] teamCtx6;
         public float[] teamCtx12;
         public float[] baseBucketScores6;
@@ -672,6 +1058,7 @@ namespace Moba.LaneSlice
         public int chosenBucket;
         public float chosenLogProb;
         public bool sampledByPolicy;
+        public bool isCommittedHold;
         public int baseBestBucket;
         public int teamGold;
         public int teamTotalGold;
@@ -685,19 +1072,59 @@ namespace Moba.LaneSlice
         public int allyTowersAlive;
         public int teamObjectives;
         public float selfXp;
+
+        // Stage 4A-R Cumulative & Relative Telemetry + Potential State + Curriculum Tags
+        public BotPotentialStateSnapshot potentialState;
+        public int selfKills;
+        public int selfAssists;
+        public float selfHealingEff;
+        public float selfShieldAbsorbed;
+        public float selfDamageMitigated;
+        public float selfCcSeconds;
+        public int selfWardsAction;
+        public float selfHeroDmgEff;
+        public float selfMonsterDmgEff;
+        public float selfMinionDmgEff;
+        public int teamDeaths;
+        public int enemyKills;
+        public int enemyTotalGold;
+        public float enemyTotalXp;
+        public int enemyObjectives;
+        public int scenarioId = -1;
+        public int encounterIndex;
+        public float encounterScore;
     }
 
     public sealed class BotTacticalDecisionSample
     {
         public float matchTime;
         public int actorHeroId;
+        public int heroId;
         public LaneTeam team;
-        public float[] features12;
+        public float[] features12; // length 24 (v3) or 32 (v4)
         public float selfHpPct;
         public float enemyHpPct;
         public int enemyActorId;
         public float predScore;
         public float expectedDmg;
+
+        // Stage 4A-R Action-Conditioned & Local Combat Telemetry + Curriculum Tags
+        public int chosenPlanKind = -1;
+        public int legalPlanMask;
+        public float[] basePlanScores13;
+        public float selfHeroDmgEff;
+        public float selfDmgTakenEff;
+        public int selfKills;
+        public int selfAssists;
+        public int selfDeaths;
+        public float selfCcSeconds;
+        public float selfHealAndShield;
+        public float allyNearbyMinHpPct = 1f;
+        public bool selfAlive = true;
+        public bool enemyAlive = true;
+        public int scenarioId = -1;
+        public int encounterIndex;
+        public float encounterScore;
     }
 
     public sealed class BotTrajectorySink
@@ -707,6 +1134,27 @@ namespace Moba.LaneSlice
         public bool TrackBothTeams;
         public int WinnerTeam = -1;
         public bool CompletedVictory;
+
+        // Stage 4A-R Terminal Transition & Curriculum Metadata
+        public float MatchEndTime;
+        public bool WasTruncated;
+        public int ScenarioId = -1;
+        public int EncounterIndex;
+        public float EncounterScore;
+        public BotPotentialStateSnapshot TerminalPotentialState;
+        public readonly System.Collections.Generic.Dictionary<int, HeroTelemetryStats> TerminalHeroStats =
+            new System.Collections.Generic.Dictionary<int, HeroTelemetryStats>();
+        public int TerminalTeamKillsBlue;
+        public int TerminalTeamKillsRed;
+        public int TerminalTeamGoldBlue;
+        public int TerminalTeamGoldRed;
+        public float TerminalTeamXpBlue;
+        public float TerminalTeamXpRed;
+        public int TerminalTeamObjBlue;
+        public int TerminalTeamObjRed;
+        public int TerminalTowersAliveBlue;
+        public int TerminalTowersAliveRed;
+
         public int TotalEvaluatedMacroDecisions;
         public int LearnedFlippedMacroDecisions;
         public int TotalEvaluatedTacticalPlans;
@@ -720,6 +1168,20 @@ namespace Moba.LaneSlice
             LearnedFlippedMacroDecisions = 0;
             TotalEvaluatedTacticalPlans = 0;
             LearnedFlippedTacticalPlans = 0;
+            MatchEndTime = 0f;
+            WasTruncated = false;
+            TerminalPotentialState = default;
+            TerminalHeroStats.Clear();
+            TerminalTeamKillsBlue = 0;
+            TerminalTeamKillsRed = 0;
+            TerminalTeamGoldBlue = 0;
+            TerminalTeamGoldRed = 0;
+            TerminalTeamXpBlue = 0f;
+            TerminalTeamXpRed = 0f;
+            TerminalTeamObjBlue = 0;
+            TerminalTeamObjRed = 0;
+            TerminalTowersAliveBlue = 0;
+            TerminalTowersAliveRed = 0;
             MacroSamples.Clear();
             TacticalSamples.Clear();
         }

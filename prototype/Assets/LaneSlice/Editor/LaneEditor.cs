@@ -88,6 +88,8 @@ namespace Moba.LaneSlice
             LaneV060Stage3BChecks.Run();
             LaneV060Stage4AChecks.Run();
             LaneV060Stage4AGrandChecks.Run();
+            LaneV060Stage4ARTelemetryChecks.Run();
+            LaneV060Stage4ARMigrationChecks.Run();
             Debug.Log("[LaneEditor] All WoodlandLane & Sylvan V2 automated checks PASSED.");
         }
 

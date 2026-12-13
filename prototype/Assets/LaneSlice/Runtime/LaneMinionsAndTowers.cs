@@ -377,6 +377,7 @@ namespace Moba.LaneSlice
                 }
                 else if (enemyTouched)
                 {
+                    closestEnemy.telemetry.uniqueMechanicProcs++;
                     PushEvent(LaneEventKind.LuisOrbDeny, closestEnemy.team, o.pos, Vector2.up, 1.0f, 0f, "DENIED");
                     orbs.RemoveAt(i);
                 }
@@ -424,6 +425,7 @@ namespace Moba.LaneSlice
                 }
             }
 
+            luis.telemetry.uniqueMechanicProcs++;
             PushEvent(LaneEventKind.LuisOrbPulse, luis.team, orb.pos, Vector2.up, r, rawHeal, $"+{Mathf.RoundToInt(rawHeal)}");
         }
 

@@ -72,6 +72,7 @@ namespace Moba.LaneSlice
                 maxHp = Mathf.Max(1, tuning.wardHitsToKill),
             };
             wards.Add(w);
+            h.telemetry.wardsPlaced++;
             PushEvent(LaneEventKind.WardPlaced, h.team, safePos, Vector2.up, 1.0f, 0f, isSentry ? "Sentry Ward" : "Observer Ward");
             reason = isSentry ? "Placed Sentry Ward." : "Placed Observer Ward.";
             return true;
@@ -115,6 +116,10 @@ namespace Moba.LaneSlice
             if (w.hp <= 0)
             {
                 wards.Remove(w);
+                if (attacker != null && attacker.team != w.team)
+                {
+                    attacker.telemetry.wardsDestroyed++;
+                }
                 PushEvent(LaneEventKind.WardDestroyed, attacker != null ? attacker.team : LaneTeam.Blue, w.pos, Vector2.up, 1.0f, 0f, "Ward Destroyed");
             }
         }

@@ -31,6 +31,8 @@
     <Compile Include="..\..\prototype\Assets\MovementLab\Runtime\MovementCourse.cs" />
 
     <!-- Exact LaneSlice pure simulation + AI + QA runtime modules -->
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneAiDescriptors.cs" />
+    <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\BotModelMigrator.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneAnomalyDetector.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBalanceProfile.cs" />
     <Compile Include="..\..\prototype\Assets\LaneSlice\Runtime\LaneBattlefieldGeometryValidator.cs" />

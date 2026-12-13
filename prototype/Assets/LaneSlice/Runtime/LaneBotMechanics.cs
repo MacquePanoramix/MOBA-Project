@@ -854,8 +854,9 @@ namespace Moba.LaneSlice
                 }
                 else
                 {
-                    // Orbwak perpendicular/away between swings
-                    Vector2 perp = new Vector2(-away.y, away.x);
+                    // Orbwalk perpendicular/away between swings with explicit team-symmetric strafe orientation
+                    float teamStrafeSign = view.Team == LaneTeam.Blue ? 1f : -1f;
+                    Vector2 perp = new Vector2(-away.y, away.x) * teamStrafeSign;
                     desired = selfPos + (away * 0.5f + perp * 0.4f + toHome * 0.25f).normalized * 2.2f;
                 }
             }
@@ -869,7 +870,8 @@ namespace Moba.LaneSlice
             if (!allowTowerDive && IsUnsafeTowerPoint(view, self.id, enemyTower, desired))
             {
                 var tPos = new Vector2(enemyTower.x, enemyTower.y);
-                Vector2 dirHome = (ownFountain - tPos).sqrMagnitude > 0.01f ? (ownFountain - tPos).normalized : Vector2.left;
+                Vector2 retreatFallback = view.Team == LaneTeam.Blue ? Vector2.left : Vector2.right;
+                Vector2 dirHome = (ownFountain - tPos).sqrMagnitude > 0.01f ? (ownFountain - tPos).normalized : retreatFallback;
                 desired = match.Map.ClampInsideLane(tPos + dirHome * (enemyTower.attackRange + 1.4f));
             }
             return desired;

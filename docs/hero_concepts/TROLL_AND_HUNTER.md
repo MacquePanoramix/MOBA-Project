@@ -3,6 +3,10 @@
 **Captured:** December 30, 2026.  
 **Working name:** The Troll & The Hunter.
 
+## Shared innate hero passive — The Duo (working name)
+
+The unique innate passive of the hero is the two-player arrangement itself: the Troll and the Hunter are permanently paired with the shared-body, two-slot, two-inventory and independent-control rules below. The Troll's missing-health regeneration and infinite health scaling are a **separate passive ability occupying one of the Troll's regular ability slots**, not the shared innate hero passive. The Hunter has Q/W/E/R active abilities and no additional separate combat passive.
+
 ## Core identity and team composition
 
 Two players cooperate as a single independently moving hero body. The large Troll carries a permanent little caravan-like platform on his back, inhabited by a small humanoid Hunter with a hunting rifle. The Hunter never dismounts. The Troll controls their physical locomotion; the Hunter uses normal MOBA aiming and ability controls to attack and support from the platform.
@@ -48,7 +52,7 @@ A cooldown-based active parry blocks one basic attack or physical-damage ability
 ### Shift — Sprint
 Traditional first-person sprint using a stamina capacity that is depleted while sprinting. Recovery begins only after a period without using sprint. Drain, delay, recharge and speed values are undecided.
 
-### Passive — Survival Instinct (working name)
+### Regular passive ability slot — Survival Instinct (working name)
 1. Health regeneration increases as health becomes lower.
 2. Permanent, uncapped maximum-health scaling from enemy takedowns involving either the Troll or the Hunter. The health benefits their shared body. Count the same enemy takedown only once even if both participated (agreed anti-double-counting rule).
 

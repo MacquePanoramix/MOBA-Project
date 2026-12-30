@@ -16,7 +16,20 @@ The duo occupies **two player/hero slots** in the game's 6v6 format. A team draf
 - Both inventories contribute fully to shared health, armor, magic resistance and health regeneration; movement-speed bonuses contribute to the Troll's movement. Offensive stats (e.g. attack damage, attack speed, ability power, cooldown reduction) apply individually to the relevant player's kit. Exact rules for special item effects, other stats, and unique passives remain open.
 - No arbitrary 50% penalty to Hunter defensive stats. Balance concentrated resources using base stats, stat growth, ability scaling and actual two-slot playtests rather than prohibiting unconventional builds.
 - Potential builds include durable Troll + marksman Hunter, offensive Troll + utility Hunter, double durability, and double damage.
-- Experience/level progression, precise death/kill/assist accounting, crowd control, resource rules beyond sprint stamina, and item proc handling still need design decisions.
+- Experience/level progression, precise death/kill/assist accounting, remaining crowd-control edge cases, resource rules beyond sprint stamina, and item proc handling still need design decisions.
+
+## Crowd control and separate perception
+
+| Effect on the shared body | Troll | Hunter |
+| --- | --- | --- |
+| Slow | Movement slowed | Can attack and cast normally |
+| Root | Cannot move | Can attack and cast normally |
+| Stun | Disabled | Disabled |
+| Knock-up | Disabled | Disabled |
+| Enemy-inflicted blindness | Affected | Affected |
+| Troll's own ultimate visual blur | Affected | Unaffected |
+
+Use the game's normal blindness semantics, adapted to each player's control scheme as necessary. The principle is **shared vulnerability, separate perception**: the Hunter remains able to see clearly and guide the Troll during the frenzy, but cannot bypass normal enemy-inflicted blindness simply by occupying the platform. Tenacity applies to shared debuffs according to the game's normal rules. Other crowd-control categories and interruption edge cases remain open.
 
 ## Troll
 
@@ -43,7 +56,7 @@ For a limited duration, the Troll enters an overwhelming hunting frenzy:
 - Increased sprint stamina capacity and recharge rate.
 - Heavy first-person visual blur, which intensifies when turning the camera, making it difficult for the Troll to track enemies.
 - The visual disadvantage is part of the actual player experience, not a simple stat penalty. Preserve normal information fairness and consider readable/accessibility-conscious presentation without removing the meaningful drawback.
-- Values and duration remain undecided; the Hunter's independent view and coordination are an intended opportunity to explore.
+- Values and duration remain undecided; the Hunter retains a clear independent view and can guide the Troll.
 
 ## Hunter
 
@@ -86,6 +99,6 @@ Ranged rifle basic attacks of modest range, not an unusually long-range marksman
 - Both players should have meaningful agency, with complementary mechanics rather than the Hunter being a passive passenger.
 - Coordination examples: hook into snare; ration thrown ahead of a running Troll; keep a target in range while the Hunter charges R; coordinate pursuit while the Troll's ultimate blurs his view.
 - Preserve counterplay: opponents can contest ration pickups, escape tether/ultimate range, intercept the shot, punish poor parry timing and exploit the duo's reduced map presence.
-- Resolve which crowd control effects on the shared body affect the Troll, the Hunter or both; independent vision/aiming and Fog of War; handling of XP, levels and kill rewards when both die; movement and item-effect edge cases; support for mixed human/bot control and eventual AI training at a later stage.
+- Resolve remaining crowd-control categories and interruption edge cases; independent vision/aiming and Fog of War; handling of XP, levels and kill rewards when both die; movement and item-effect edge cases; support for mixed human/bot control and eventual AI training at a later stage.
 - All ability names are working names; no numerical balance values finalized. This document captures design intent and clearly marked suggestions, not implementation authorization.
 - Do not modify the active Academy training workflow, default AI, hero roster, game balance, or existing source code as part of this concept-only draft.

@@ -16,7 +16,9 @@ The duo occupies **two player/hero slots** in the game's 6v6 format. A team draf
 - Both inventories contribute fully to shared health, armor, magic resistance and health regeneration; movement-speed bonuses contribute to the Troll's movement. Offensive stats (e.g. attack damage, attack speed, ability power, cooldown reduction) apply individually to the relevant player's kit. Exact rules for special item effects, other stats, and unique passives remain open.
 - No arbitrary 50% penalty to Hunter defensive stats. Balance concentrated resources using base stats, stat growth, ability scaling and actual two-slot playtests rather than prohibiting unconventional builds.
 - Potential builds include durable Troll + marksman Hunter, offensive Troll + utility Hunter, double durability, and double damage.
-- Experience/level progression, precise death/kill/assist accounting, remaining crowd-control edge cases, resource rules beyond sprint stamina, and item proc handling still need design decisions.
+- Both players have their own experience, levels, and ability progression. Apply normal proximity/shared XP rules as for two allied heroes present in the same location; do not grant both full solo experience. The Troll's level determines the body's natural defensive stat growth, while the Hunter's level determines the Hunter's own individual offensive and ability growth.
+- When the shared body dies, both players receive one death and the enemy receives two hero kills and both respective gold bounties. Keep separate kill/death/assist statistics. Detailed edge-case attribution follows normal game rules where applicable and must be designed/tested.
+- Remaining crowd-control edge cases, resource rules beyond sprint stamina, and item proc handling still need design decisions.
 
 ## Crowd control and separate perception
 
@@ -48,7 +50,7 @@ Traditional first-person sprint using a stamina capacity that is depleted while 
 
 ### Passive — Survival Instinct (working name)
 1. Health regeneration increases as health becomes lower.
-2. Permanent, uncapped maximum-health scaling from enemy takedowns involving either the Troll or the Hunter. The health benefits their shared body. Count the same takedown once even if both participated (proposed anti-double-counting safeguard; confirm exact attribution).
+2. Permanent, uncapped maximum-health scaling from enemy takedowns involving either the Troll or the Hunter. The health benefits their shared body. Count the same enemy takedown only once even if both participated (agreed anti-double-counting rule).
 
 ### Ultimate — Hunting Instinct (working name)
 For a limited duration, the Troll enters an overwhelming hunting frenzy:
@@ -99,6 +101,6 @@ Ranged rifle basic attacks of modest range, not an unusually long-range marksman
 - Both players should have meaningful agency, with complementary mechanics rather than the Hunter being a passive passenger.
 - Coordination examples: hook into snare; ration thrown ahead of a running Troll; keep a target in range while the Hunter charges R; coordinate pursuit while the Troll's ultimate blurs his view.
 - Preserve counterplay: opponents can contest ration pickups, escape tether/ultimate range, intercept the shot, punish poor parry timing and exploit the duo's reduced map presence.
-- Resolve remaining crowd-control categories and interruption edge cases; independent vision/aiming and Fog of War; handling of XP, levels and kill rewards when both die; movement and item-effect edge cases; support for mixed human/bot control and eventual AI training at a later stage.
+- Resolve remaining crowd-control categories and interruption edge cases; independent vision/aiming and Fog of War; remaining XP, level and kill-attribution edge cases; movement and item-effect edge cases; support for mixed human/bot control and eventual AI training at a later stage.
 - All ability names are working names; no numerical balance values finalized. This document captures design intent and clearly marked suggestions, not implementation authorization.
 - Do not modify the active Academy training workflow, default AI, hero roster, game balance, or existing source code as part of this concept-only draft.
